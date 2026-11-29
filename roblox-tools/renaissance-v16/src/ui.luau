@@ -27,7 +27,7 @@ function UI.mount(hub, bridge, scope)
     local player = bridge.player
     local pg = player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui",10)
     assert(pg,"PlayerGui unavailable")
-    local u = { visible = true, rows = {}, records = {}, nextText = 0, nextFit = 0,
+    local u = { visible = true, closed = false, rows = {}, records = {}, nextText = 0, nextFit = 0,
         tab = hub.settings.tab, lastPoint = nil,pages={},pageView=nil }
     local palette = {
         bg = Color3.fromRGB(12,17,28), side = Color3.fromRGB(15,22,36),
@@ -75,6 +75,13 @@ function UI.mount(hub, bridge, scope)
     local folder = Instance.new("Folder")
     scope:add(function() folder:Destroy() end)
     folder.Name,folder.Parent = gui.Name .. "_Outlines",bridge.Workspace
+    scope:add(function()
+        u.closed=true
+        if u.pageView and u.pageView.close then pcall(u.pageView.close,u.pageView) end
+        u.pageView=nil
+        table.clear(u.records)
+        table.clear(u.rows)
+    end)
     local frame = round(make("Frame",{Size = UDim2.fromOffset(704,505),
         Position = UDim2.fromScale(.5,.5), AnchorPoint = Vector2.new(.5,.5),
         BackgroundColor3 = palette.bg, BorderSizePixel = 0, Active = true},gui),15)
@@ -129,15 +136,14 @@ function UI.mount(hub, bridge, scope)
         end)
     end
     local function draw()
+        if u.closed or hub.closed or not frame.Parent then return end
         if u.pageView and u.pageView.close then pcall(u.pageView.close,u.pageView) end
         u.pageView=nil
         for _, child in ipairs(cards:GetChildren()) do child:Destroy() end
         cards.CanvasPosition=Vector2.new(0,0)
         u.rows,u.combatReadout,u.finderReadout,u.hippoReadout,u.testsReadout,u.testsToggle = {},nil,nil,nil,nil,nil
         title.Text = string.upper(u.tab)
-        subtitle.Text=u.tab=="Survival" and "Local stamina settings; server fatigue remains native."
-            or u.tab=="Movement" and "Endurance movement is experimental; peer view unverified."
-            or "Simple controls. Native gameplay remains in charge."
+        subtitle.Text="Simple controls. Native gameplay remains in charge."
         if u.pages[u.tab] then
             u.pageView=u.pages[u.tab]:mount(cards,{
                 text=text,button=button,palette=palette,make=make,card=card})
@@ -169,11 +175,7 @@ function UI.mount(hub, bridge, scope)
             u.testsToggle.Activated:Connect(function()
                 if hub.active then hub.tests:setEnabled(not hub.tests.enabled);u.nextText=0 end
             end)
-            local cross=button(cards,"ONE-SHOT TURTLE / CRUSHER REQUEST",0,258,490,34)
-            cross.Activated:Connect(function()
-                if hub.active then hub.tests:crossSpecies();u.nextText=0 end
-            end)
-            info(300,"CONTROLLED TRIAL","Only while naturally resting as Turtle in FERAL v2412. No shell or reduced damage is claimed.",64)
+            info(258,"OBSERVED RESULTS","Saved reports distinguish local settings from observed gameplay results.",64)
         elseif u.tab == "Vision" then
             row("esp",0); row("tags",57); row("voice",114)
             local c = card(171,52)
@@ -198,8 +200,8 @@ function UI.mount(hub, bridge, scope)
             u.finderReadout = info(317,"PLAYER FINDER","Waiting for replicated players.",48)
         else
             local order = u.tab == "Survival"
-                and {"stamina","recovery","escape","robloxAFK","survivalAFK","minigame"}
-                or {"climb","flight","mobility","speed","enduranceMove","leap","zoom"}
+                and {"recovery","escape","robloxAFK","survivalAFK","minigame"}
+                or {"climb","flight","mobility","speed","leap","zoom"}
             for i,id in ipairs(order) do row(id,(i-1)*57) end
         end
         for name,btn in pairs(tabs) do btn.BackgroundColor3 = name == u.tab and Color3.fromRGB(27,111,98) or palette.panel end
@@ -214,7 +216,8 @@ function UI.mount(hub, bridge, scope)
         end)
     end
     function u:selectTab(name)
-        if not tabs[name] then return false end
+        if self.closed or hub.closed or not tabs[name] then return false end
+        if self.tab==name then return true end
         self.tab,hub.settings.tab=name,name
         draw();if hub.active then hub:save() end
         return true
@@ -235,6 +238,7 @@ function UI.mount(hub, bridge, scope)
         return registration
     end
     function u:toggle()
+        if self.closed or hub.closed or not frame.Parent then return end
         self.visible = not self.visible
         self.drag=nil
         frame.Visible = self.visible
@@ -244,13 +248,14 @@ function UI.mount(hub, bridge, scope)
         if self.visible then hub:stopWalk("menu opened") end
     end
     function u:contains(point)
-        if not gui.Enabled then return false end
+        if self.closed or not gui.Parent or not gui.Enabled then return false end
         local surface=self.visible and frame or launcher
         if not surface.Visible then return false end
         local p,s = surface.AbsolutePosition,surface.AbsoluteSize
         return point.X >= p.X and point.X <= p.X+s.X and point.Y >= p.Y and point.Y <= p.Y+s.Y
     end
     function u:fit()
+        if self.closed or hub.closed or not frame.Parent then return end
         local camera=bridge.Workspace.CurrentCamera
         local amount,centre=UI.fit(camera and camera.ViewportSize,self.windowCentre)
         if not amount then return end
@@ -303,7 +308,24 @@ function UI.mount(hub, bridge, scope)
         Size = UDim2.fromOffset(15,15),AnchorPoint = Vector2.new(.5,.5),Visible = false},gui),50)
     local dotStroke = make("UIStroke",{Thickness = 1.5,Transparency = .05,Color = palette.same},dot)
     u.dot,u.dotStroke=dot,dotStroke
+    local function destroyVisual(record,key)
+        local object=record[key]
+        if object then object:Destroy();record[key]=nil end
+    end
     function u:syncTracked(tracked)
+        if self.closed or hub.closed or not gui.Parent or not frame.Parent or not folder.Parent then return end
+        local registry=hub.registry.byId
+        local wantESP,wantTags=registry.esp.requested,registry.tags.requested
+        self.visualESP,self.visualTags=wantESP,wantTags
+        -- The bridge retains player metadata for the finder and combat.
+        -- Allocate only the visual objects actually requested by the user.
+        if not wantESP and not wantTags then
+            for char,record in pairs(self.records) do
+                destroyVisual(record,"highlight");destroyVisual(record,"label")
+                self.records[char]=nil
+            end
+            return
+        end
         local keep = {}
         for _, target in ipairs(tracked) do
             if not target.player or bridge.Players:GetPlayerFromCharacter(target.char) ~= target.player then continue end
@@ -311,30 +333,45 @@ function UI.mount(hub, bridge, scope)
             keep[char] = true
             local record = self.records[char]
             if not record then
+                record={}
+                self.records[char]=record
+            end
+            if wantESP and not record.highlight then
                 local highlight = Instance.new("Highlight")
                 highlight.Name,highlight.Adornee = "Outline",char
                 highlight.FillTransparency,highlight.OutlineTransparency = 1,0
                 highlight.Enabled,highlight.Parent = false,folder
+                record.highlight=highlight
+                record.hp,record.maxHP,record.healthColour=nil,nil,nil
+            elseif not wantESP then destroyVisual(record,"highlight") end
+            if wantTags and not record.label then
                 local label = text(gui,"",0,0,180,18,11)
                 label.TextXAlignment, label.AnchorPoint = Enum.TextXAlignment.Center,Vector2.new(.5,1)
-                record = { highlight = highlight,label = label }
-                self.records[char] = record
-            end
+                label.Visible=false
+                record.label=label
+                record.x,record.y=nil,nil
+            elseif not wantTags then destroyVisual(record,"label") end
             record.target = target
-            record.head=char:FindFirstChild("Head")
+            record.head=wantTags and char:FindFirstChild("Head") or nil
         end
         for char,record in pairs(self.records) do
             if not keep[char] then
-                record.highlight:Destroy(); record.label:Destroy()
+                destroyVisual(record,"highlight");destroyVisual(record,"label")
                 self.records[char] = nil
             end
         end
     end
     function u:render(dt,now)
+        if self.closed or hub.closed or not gui.Parent or not frame.Parent then return end
+        local registry = hub.registry.byId
+        if self.visualESP~=registry.esp.requested or self.visualTags~=registry.tags.requested then
+            self:syncTracked(bridge.tracked)
+        end
         local camera = bridge.Workspace.CurrentCamera
         if not camera then
             for _,record in pairs(self.records) do
-                assign(record.highlight,"Enabled",false);assign(record.label,"Visible",false)
+                if record.highlight then assign(record.highlight,"Enabled",false) end
+                if record.label then assign(record.label,"Visible",false) end
             end
             assign(dot,"Visible",false)
             self.lastPoint,self.lastTarget=nil,nil
@@ -344,7 +381,6 @@ function UI.mount(hub, bridge, scope)
             self.nextFit = now+.5
             self:fit()
         end
-        local registry = hub.registry.byId
         for char,record in pairs(self.records) do
             local target = record.target
             local valid = target.player and target.player.Parent~=nil and target.player.Character==char
@@ -352,8 +388,8 @@ function UI.mount(hub, bridge, scope)
                 and target.hum and target.hum.Parent ~= nil and target.hum.Health > 0
             valid=valid==true
             local colour = palette[target.affiliation] or palette.unknown
-            assign(record.highlight,"FillTransparency",1)
-            if valid and registry.esp.requested then
+            if record.highlight then assign(record.highlight,"FillTransparency",1) end
+            if valid and record.highlight then
                 local hp,maxHP=target.hum.Health,target.hum.MaxHealth
                 if record.hp~=hp or record.maxHP~=maxHP then
                     record.hp,record.maxHP=hp,maxHP
@@ -362,16 +398,16 @@ function UI.mount(hub, bridge, scope)
                 assign(record.highlight,"OutlineColor",record.healthColour)
                 assign(record.highlight,"DepthMode",hub.settings.walls and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded)
             end
-            assign(record.highlight,"Enabled",valid and registry.esp.requested)
+            if record.highlight then assign(record.highlight,"Enabled",valid and registry.esp.requested) end
             local projected,onScreen
-            if valid and registry.tags.requested then
+            if valid and record.label then
                 local head=record.head
                 local pos=head and head.Parent and head:IsA("BasePart") and head.Position+Vector3.new(0,head.Size.Y*.65,0)
                     or target.root.Position+Vector3.new(0,target.root.Size.Y*.6+1,0)
                 projected,onScreen=camera:WorldToViewportPoint(pos)
             end
             local show=valid and registry.tags.requested and onScreen==true and projected.Z>0
-            assign(record.label,"Visible",show)
+            if record.label then assign(record.label,"Visible",show) end
             if show then
                 local x,y = math.clamp(projected.X,90,math.max(90,camera.ViewportSize.X-90)),math.max(20,projected.Y-6)
                 if not record.x or math.abs(x-record.x)>=.25 or math.abs(y-record.y)>=.25 then
@@ -432,8 +468,10 @@ function UI.mount(hub, bridge, scope)
         if self.testsToggle then assign(self.testsToggle,"Text",hub.tests.enabled and "RECORDING: ON" or "RECORDING: PAUSED") end
     end
     function u:activate()
+        if self.closed or hub.closed or not gui.Parent then return false end
         gui.Enabled = true
         hub.policy.menuOpen = self.visible
+        return true
     end
     draw()
     return u

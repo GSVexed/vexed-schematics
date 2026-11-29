@@ -89,10 +89,21 @@ function Driver.new(player,nav,manual)
     function d:close()
         if self.closed then return end
         self.closed=true
-        nav:stop(nav.desiredHum,nav.desiredRoot,"DRIVER_CLOSED")
-        if self.controls and self.controls.moveFunction==self.wrapper then
-            self.controls.moveFunction=self.original
+        if self.binding then self.binding.active=false end
+        self.cleanupErrors={}
+        local function cleanup(fn)
+            local ok,why=pcall(fn)
+            if not ok then table.insert(self.cleanupErrors,tostring(why):sub(1,180)) end
         end
+        cleanup(function()nav:stop(nav.desiredHum,nav.desiredRoot,"DRIVER_CLOSED")end)
+        -- stop() may fail before reaching its own key release. Restoration of
+        -- the player's callback must run independently of either native step.
+        cleanup(function()if type(nav.releaseKeys)=="function" then nav:releaseKeys() end end)
+        cleanup(function()
+            if self.controls and self.controls.moveFunction==self.wrapper then
+                self.controls.moveFunction=self.original
+            end
+        end)
     end
     return d
 end

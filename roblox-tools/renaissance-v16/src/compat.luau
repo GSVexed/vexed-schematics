@@ -3,8 +3,8 @@
 -- biteCooldown and toggleFeed instructions unchanged. See compatibility.json.
 local Compat = {}
 local layouts = {
-    [2412]={wolfTiming=true,feedTiming=true,hippoFinish=true,hippoMovement=true,debugStamina=true},
-    [2415]={wolfTiming=true,feedTiming=true,hippoFinish=true,hippoMovement=true,debugStamina=false},
+    [2412]={wolfTiming=true,feedTiming=true,hippoFinish=true,hippoMovement=true},
+    [2415]={wolfTiming=true,feedTiming=true,hippoFinish=true,hippoMovement=true},
 }
 function Compat.layout(version,name)
     return layouts[version]~=nil and layouts[version][name]==true
@@ -14,11 +14,6 @@ function Compat.has(b,name)
     local finite=b.Core.finite
     if name=="wolfTiming" or name=="feedTiming" or name=="hippoFinish" then
         return Compat.layout(game.PlaceVersion,name)
-    elseif name=="debugStamina" then
-        if Compat.layout(game.PlaceVersion,name) then return true end
-        if game.PlaceVersion~=2415 or type(b.RunService.IsStudio)~="function" then return false end
-        local ok,studio=pcall(b.RunService.IsStudio,b.RunService)
-        return ok and studio==true
     elseif name=="biteCadence" then
         local s=b:config("Species")
         return type(s)=="table" and type(s.biteCooldown)=="function" and type(s.DEFAULT)=="string"

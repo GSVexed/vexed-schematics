@@ -202,6 +202,10 @@ function Voice.new(players,localPlayer)
     end
     function v:setEnabled(on)
         if self.closed then return false end
+        if on~=true and not self.started then
+            self.enabled=false
+            return true
+        end
         if not self.started then self:start() end
         self.enabled=on==true
         if self.enabled then

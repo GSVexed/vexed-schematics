@@ -1,25 +1,29 @@
-# FERAL Renaissance 16.4.3-rc1
+# FERAL Renaissance 16.5.0-rc1
 
-Build 2415 hub candidate based on 16.4.2. It targets the reported exhausted-sprint slowdown by requesting both a sampled local pace and the held keyboard movement direction after native WolfMove. Local Stamina Conservation is on by default for new settings; an explicit saved OFF remains OFF. Automatic diagnostic writes now back off after a failure rather than retrying every frame, and normal saves run at most every 30 seconds.
+Cleanup release based on 16.4.3 and the later desktop-helper idle-write fix.
 
-The published loader pins an immutable source commit. All 240 local Luau checks pass, covering failed-write backoff, fatigue direction replay and cleanup along with the earlier combat and Territory regressions. The hosted client, Windows helper, Amber and v15 checks pass. The installed Windows helper is retained. Other-player visibility, server acceptance, actual infinite stamina and a live frame-time improvement remain unverified. The floating production loader and earlier pinned launchers are unchanged. See [release instructions](docs/RELEASE.md) for the launcher and rollback.
+The infinite-stamina/local-conservation controls, the experimental endurance movement override, and the obsolete Turtle/Crusher trial have been removed. Native stamina, fatigue and movement observations remain available to recovery, diagnostics and Territory. Existing settings retain their remaining ON/OFF preferences and discard the retired options.
 
-- [Investigation](docs/INVESTIGATION.md)
-- [Complete feature matrix](docs/FEATURE_MATRIX.md)
-- [Per-module compatibility and all 19 legacy checks](docs/compatibility.json)
-- [Source recovery and unchanged-module evidence](docs/source-recovery.json)
-- [Automated Luau test results](test-results.json)
-- [Current verification](docs/PERFORMANCE_VERIFICATION.json), [prior candidate](docs/POLISH_VERIFICATION.json), [endurance experiment](docs/ENDURANCE_VERIFICATION.json) and [earlier candidate receipts](docs/verification.json)
-- [Release and rollback instructions](docs/RELEASE.md)
+Outline ESP and Name Tags now allocate objects independently and only when enabled. Selecting the current menu tab avoids rebuilding it and writing settings again. An initially disabled hearing feature avoids listener setup. Diagnostic save/encoding failures stay inside diagnostics, failed clipboard fallback reports its actual result, and paused recording avoids unnecessary snapshots.
 
-The helper's `--self-test` checks its Windows input ABI and the actual hold-state implementation without installing hooks or generating input. `install.ps1` compiles with the machine's existing .NET Framework compiler, saves the previous helper and starts the on-demand task in the already active desktop. No boot/logon trigger is added. Ctrl+Alt+F12 pauses the helper.
+Territory shutdown now attempts all input restoration and listener cleanup even if one native step fails. A candidate whose GUI disappears while staged cannot activate invisibly. Held left-mouse bite controls, normal minigame priority, rollback versions and Territory's default OFF are preserved.
 
-To restore the saved helper, run the installed `%LOCALAPPDATA%\FERALInputBridge\rollback.ps1`. It checks the saved executable's hash and the task's executable path before replacing anything. The previous hub loader remains independently usable; settings files are not deleted.
+- [Release and rollback](docs/RELEASE.md)
+- [Current feature matrix](docs/FEATURE_MATRIX.md)
+- [Verification record](docs/CLEANUP_VERIFICATION.json)
+- [Regression results](test-results.json)
+- [Historical build investigation](docs/INVESTIGATION.md)
 
-To reproduce client checks with the pinned official Luau tools:
+## Reproduce the release checks
+
+Use the official Luau source commit `97b2f4bf9cd935bed666f3e643a3b749b4d22f38`, matching the validation workflow.
 
 ```sh
+python3 roblox-tools/renaissance-v16/build.py
+python3 roblox-tools/renaissance-v16/build_loader.py --source-ref SOURCE_COMMIT_SHA
 python3 roblox-tools/renaissance-v16/run_tests.py --luau /path/to/luau --compiler /path/to/luau-compile
 ```
 
-The report labels client effects, native observations and server outcomes separately. In particular, 2415 restricts the old stamina debug flag to Studio and exposes server fatigue. Existing local drain controls are retained, but unlimited server-recognized stamina is unproven.
+The loader pins an immutable source commit and checks the bundle identity before replacing an active hub. The release gate requires the loader, all expected modules, deterministic artifacts and passing behavioral scenarios. Mocked checks do not prove live gameplay results or a real FPS improvement.
+
+The Windows helper source includes the previous idle-write fix. PC installation is tracked separately in the release verification record; a source change alone is not evidence of installation.

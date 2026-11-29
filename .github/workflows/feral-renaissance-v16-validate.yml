@@ -2,9 +2,9 @@ name: FERAL Renaissance v16 regression gate
 on:
   push:
     branches: ['renaissance/**']
-    paths: ['roblox-tools/renaissance-v16/src/**', 'roblox-tools/renaissance-v16/tests/**', 'roblox-tools/renaissance-v16/helper/**', 'roblox-tools/renaissance-v16/build.py', 'roblox-tools/renaissance-v16/run_tests.py', 'roblox-tools/renaissance-v16/bootstrap.luau', 'roblox-tools/renaissance-v16/manifest.json', 'roblox-tools/renaissance-v16/chunks/**', 'roblox-tools/feral-renaissance-v16.4*', '.github/workflows/feral-renaissance-v16-validate.yml']
+    paths: ['roblox-tools/renaissance-v16/src/**', 'roblox-tools/renaissance-v16/tests/**', 'roblox-tools/renaissance-v16/helper/**', 'roblox-tools/renaissance-v16/build.py', 'roblox-tools/renaissance-v16/run_tests.py', 'roblox-tools/renaissance-v16/build_loader.py', 'roblox-tools/renaissance-v16/bootstrap.luau', 'roblox-tools/renaissance-v16/manifest.json', 'roblox-tools/renaissance-v16/chunks/**', 'roblox-tools/feral-renaissance-v16.*', '.github/workflows/feral-renaissance-v16-validate.yml']
   pull_request:
-    paths: ['roblox-tools/renaissance-v16/src/**', 'roblox-tools/renaissance-v16/tests/**', 'roblox-tools/renaissance-v16/helper/**', 'roblox-tools/renaissance-v16/build.py', 'roblox-tools/renaissance-v16/run_tests.py', 'roblox-tools/renaissance-v16/bootstrap.luau', 'roblox-tools/renaissance-v16/manifest.json', 'roblox-tools/renaissance-v16/chunks/**', 'roblox-tools/feral-renaissance-v16.4*']
+    paths: ['roblox-tools/renaissance-v16/src/**', 'roblox-tools/renaissance-v16/tests/**', 'roblox-tools/renaissance-v16/helper/**', 'roblox-tools/renaissance-v16/build.py', 'roblox-tools/renaissance-v16/run_tests.py', 'roblox-tools/renaissance-v16/build_loader.py', 'roblox-tools/renaissance-v16/bootstrap.luau', 'roblox-tools/renaissance-v16/manifest.json', 'roblox-tools/renaissance-v16/chunks/**', 'roblox-tools/feral-renaissance-v16.*', '.github/workflows/feral-renaissance-v16-validate.yml']
 permissions:
   contents: read
 jobs:
@@ -22,7 +22,19 @@ jobs:
       - name: Compile recovered modules and run regression scenarios
         run: python3 roblox-tools/renaissance-v16/run_tests.py --luau /tmp/feral-luau/luau --compiler /tmp/feral-luau/luau-compile
       - name: Verify deterministic bundle and manifest
-        run: git diff --exit-code -- roblox-tools/feral-renaissance-v16.4.0-rc1.lua roblox-tools/feral-renaissance-v16.4.1-exp1.lua roblox-tools/feral-renaissance-v16.4.2-rc1.lua roblox-tools/feral-renaissance-v16.4.3-rc1.lua roblox-tools/renaissance-v16/manifest.json roblox-tools/renaissance-v16/chunks/
+        run: |
+          python3 - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          manifest_path=Path('roblox-tools/renaissance-v16/manifest.json')
+          manifest=json.loads(manifest_path.read_text())
+          stem='roblox-tools/feral-renaissance-v'+manifest['version']
+          paths=[stem+'.lua',stem+'-loader.lua',str(manifest_path)]
+          paths.extend(part['path'] for part in manifest['chunks'])
+          paths.extend('roblox-tools/'+name for name in manifest['rollback_protected'])
+          subprocess.run(['git','ls-files','--error-unmatch','--',*paths],check=True,stdout=subprocess.DEVNULL)
+          subprocess.run(['git','diff','--exit-code','--',*paths],check=True)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

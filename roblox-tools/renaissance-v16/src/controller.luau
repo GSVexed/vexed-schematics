@@ -61,7 +61,6 @@ function Controller.new(M,bridge,options)
         if not feature.permanent and not feature.linked then h.registry:request(feature.id,h.settings.states[feature.id]) end
     end
     h.features = M.features.new(Core,bridge,h.registry)
-    h.endurance = M.endurance.new(Core,bridge)
     h.grab = M.grab.new()
     h.grabInput = M.grab_input.new(bridge,h.token)
     h.recovery = M.recovery.new(bridge,h.policy,h.ledger)
@@ -139,7 +138,6 @@ function Controller.new(M,bridge,options)
         self.combatInput:cancel()
         self:disarmDesktopHold(bridge.clock())
         self:stopWalk("window focus changed")
-        if not focused then self.endurance:reset() end
     end
     function h:observeCombatAbility(s,now)
         if not s.alive then return end
@@ -303,7 +301,6 @@ function Controller.new(M,bridge,options)
             self:disarmDesktopHold(now)
         end
         if id=="attackSpeed" then bridge.biteTiming=nil;self.combatInput.nextAttempt=0;self.combatInput:resetRate() end
-        if id=="enduranceMove" then self.endurance:setEnabled(on) end
         if id=="voice" then self.voice:setEnabled(on) end
         self.features.nextReconcile = 0
         local s = bridge:snapshot(now,false)
@@ -320,7 +317,6 @@ function Controller.new(M,bridge,options)
     function h:characterChanged(generation)
         local now = bridge.clock()
         bridge:paintHippoGait(nil)
-        self.endurance:reset()
         self.recovery:release("animal changed",now)
         self.recovery:clearPose()
         self.recovery.lastAutomaticCharacter,self.recovery.previous = nil,nil
@@ -352,7 +348,6 @@ function Controller.new(M,bridge,options)
         self.rescue:cancel("animal changed")
         self:stopWalk("animal changed")
         self:clearFlight()
-        self.features:releaseFlag()
         self.features.nextReconcile = 0
         self.climbQueue,self.guide,self.transactions,self.lastIntent = nil,nil,{},nil
         self.snapshot=nil
@@ -1102,24 +1097,8 @@ function Controller.new(M,bridge,options)
             ok and "idle input sent; retention unverified" or "virtual input unavailable")
         self.ledger:event("idle_input_attempt",now,{callSucceeded = ok})
     end
-    function h:ackEndurance(s)
-        local r = self.registry
-        local endurance=r.byId.enduranceMove
-        local active=endurance.requested
-            and (self.endurance.owned~=nil or self.endurance.directionRequested==true)
-        local state=not endurance.requested and "OFF" or game.PlaceVersion~=2415 and "UNAVAILABLE"
-            or (not s or not s.alive) and "WAITING"
-            or bridge.clock()<self.endurance.suspendedUntil and "PAUSED"
-            or active and "PARTIAL" or self.endurance.baseline and "ARMED" or "WAITING"
-        r:ack("enduranceMove",active,state,
-            endurance.requested and self.endurance.status or endurance.detail,
-            {localSpeed=self.endurance.observedSpeed,peerVerified=false,corrections=self.endurance.corrections,
-                nativeOverwrites=self.endurance.nativeOverwrites,
-                directionRequested=self.endurance.directionRequested==true})
-    end
     function h:ackLocal(s)
         local r = self.registry
-        self:ackEndurance(s)
         local zoom=r.byId.zoom
         local zoomApplied=self.zoom:set(self.active and zoom.requested)
         r:ack("zoom",zoomApplied,not zoom.requested and "OFF" or zoomApplied and "CLIENT" or "UNAVAILABLE",self.zoom.reason)
@@ -1210,14 +1189,6 @@ function Controller.new(M,bridge,options)
         if r.byId.minigame.requested and self.grab.active then
             r.byId.minigame.reason=string.format("P %d · G %d · M %d · %d presses · native grades only",
                 self.grab.grades.perfect,self.grab.grades.good,self.grab.grades.miss,self.grab.presses)
-        end
-        if r.byId.stamina.requested and r.byId.stamina.applied then
-            local item=self.ledger.staminaObservation
-            r.byId.stamina.reason=(s.locomotion or "Animal").." client profile"
-                ..(item and item.seconds>=1 and string.format(" · observed %+.2f/s",item.rate) or " · watching stamina")
-                ..(s.serverTired and " · server fatigue reported" or not bridge:capability("debugStamina")
-                    and " · server fatigue and ability costs remain native" or "")
-            r.byId.stamina.observed=item or "unmeasured"
         end
         r.byId.flight.observed = s.flying and "native local flight flag" or "unknown"
         r.byId.climb.observed = s.climbing and "native local climb flag" or "unknown"
@@ -1606,6 +1577,7 @@ function Controller.new(M,bridge,options)
         end
     end
     function h:render(dt)
+        if self.closed or not self.active then return end
         if self.grab.enabled and self.grab.pending then
             self:pumpGrab(bridge:grabSnapshot(bridge.clock()),true)
             self:updateGrabWake()
@@ -1615,8 +1587,6 @@ function Controller.new(M,bridge,options)
             bridge:refreshGuide(self.snapshot,self.features.originalCombat,self.features.combat,self.guide)
         end
         self.features:paintHippoGait()
-        self.endurance:render(self.snapshot,bridge.clock(),self.windowFocused)
-        self:ackEndurance(self.snapshot)
         self.ui:render(dt,bridge.clock())
         self.recovery:afterAnimationFrame(bridge.clock())
     end
@@ -1639,9 +1609,8 @@ function Controller.new(M,bridge,options)
     end
     function h:activate()
         assert(self.ready and not self.closed,"candidate not staged")
-        self.ui:activate()
+        assert(self.ui:activate()~=false,"UI activation unavailable")
         self.active = true
-        self.endurance:setEnabled(self.registry.byId.enduranceMove.requested)
         self.zoom:set(self.registry.byId.zoom.requested)
         -- The earlier stand-alone trial must not apply a second attenuation scale.
         -- Automatically retire it before the integrated owner starts.
@@ -1666,7 +1635,6 @@ function Controller.new(M,bridge,options)
             function() if self.territory then self.territory.close() end end,
             function() self.zoom:close() end,
             function() self.voice:close() end,
-            function() self.endurance:close() end,
             function() self:cancelGrabWake() end,
             function() self.recovery:close(bridge.clock()) end,
             function() self.grabInput:close() end,

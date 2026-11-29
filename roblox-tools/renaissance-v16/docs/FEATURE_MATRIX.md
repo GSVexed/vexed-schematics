@@ -1,10 +1,11 @@
-# FERAL Renaissance 16.4.3-rc1 feature matrix
+# FERAL Renaissance 16.5.0-rc1 feature matrix
 
-All 29 registry entries and integrated Territory remain present. Offline simulations do not establish live server outcomes.
+The active registry has 27 retained entries. Territory remains integrated and OFF by default. Native stamina observations remain available for diagnostics and normal navigation; the stamina mutation features are removed.
+
+Client simulations verify code behavior, cleanup and packaging. They do not establish live server acceptance, combat damage, recovery multipliers or FPS gains.
 
 | Feature | Status | Evidence and limits |
 |---|---|---|
-| Local Stamina Conservation | partial client support | Reversible local drain controls now default ON for new settings; saved OFF retained; server fatigue and ability costs remain native. |
 | Active Recovery + Fast Effects | preserved; gameplay pending | Native Rest/effect signaling retained; HP and condition progress remain observations, with no fabricated multiplier success. |
 | Fast Negative-Effect Recovery | preserved; gameplay pending | Native Rest/effect signaling retained; HP and condition progress remain observations, with no fabricated multiplier success. |
 | Roblox Anti-AFK | preserved; gameplay pending | existing behavior retained; full source compiled |
@@ -21,16 +22,21 @@ All 29 registry entries and integrated Territory remain present. Offline simulat
 | Flight Assistance | preserved; gameplay pending | existing behavior retained; full source compiled |
 | Movement Assistance | preserved; gameplay pending | existing behavior retained; full source compiled |
 | Speed Assistance | preserved; gameplay pending | existing behavior retained; full source compiled |
-| Endurance Movement (experimental) | local request; peer view unverified | Healthy native sprint sampled on 2415; guarded local WalkSpeed and held W/A/S/D direction requests after native movement. It reports ARMED/PARTIAL/PAUSED/N/A and backs off on sustained slow motion. Server and peer results remain unverified. |
 | Jump / Leap Assistance | preserved; gameplay pending | existing behavior retained; full source compiled |
 | Zoom Unlock | preserved; gameplay pending | existing behavior retained; full source compiled |
-| Outline ESP | preserved; gameplay pending | existing behavior retained; full source compiled |
+| Outline ESP | allocation and lifecycle fixed; gameplay pending | Objects exist only while their individual feature is enabled. Independent toggles, reload and shutdown behavior verified in the mocked client. |
 | Faction / Health Colours | preserved; gameplay pending | existing behavior retained; full source compiled |
-| Name Tags | preserved; gameplay pending | existing behavior retained; full source compiled |
-| Extended Proximity Hearing | preserved; gameplay pending | Existing local 25% rolloff extension retained; depends on exposed Roblox audio objects; no live hearing-range test. |
+| Name Tags | allocation and lifecycle fixed; gameplay pending | Objects exist only while their individual feature is enabled. Independent toggles, reload and shutdown behavior verified in the mocked client. |
+| Extended Proximity Hearing | disabled-start overhead removed; gameplay pending | Explicit OFF avoids initial player/character listeners. Later enable and shutdown are covered by client regressions; audible range remains a live observation. |
 | Long-Range Player Finder | preserved; gameplay pending | existing behavior retained; full source compiled |
 | Right Shift Menu Toggle | preserved; gameplay pending | existing behavior retained; full source compiled |
 | Saved Settings | preserved; gameplay pending | existing behavior retained; full source compiled |
 | Move During Charge | adapted; gameplay pending | Audited 2415 layouts admitted; current profile/player/remote validation and native fatigue constraints retained. |
 | Smart Crusher Release | adapted; gameplay pending | Audited 2415 layouts admitted; current profile/player/remote validation and native fatigue constraints retained. |
 | Integrated Territory 0.8.0 | gait guard adapted; journeys pending | All 12 integrated modules recovered and compiled; current scaled gait interface restored; navigation/hunting/care remain native and need live journey validation. |
+
+## Removed
+
+- **Local Stamina Conservation / infinite stamina**: Old debug flag is Studio-only in audited 2415. Local consumption edits did not establish unlimited server stamina; user requested removal.
+- **Endurance Movement (experimental)**: Retired the unverified default-on WalkSpeed/direction workaround along with the stamina feature; native movement owns fatigue behavior.
+- **Turtle/Crusher trial**: Visible action rejected every audited build except 2412; removed the obsolete experiment and its delayed requests.

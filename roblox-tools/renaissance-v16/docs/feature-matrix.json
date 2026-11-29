@@ -1,15 +1,6 @@
 {
-  "version": "16.4.3-rc1",
+  "version": "16.5.0-rc1",
   "features": [
-    {
-      "id": "stamina",
-      "feature": "Local Stamina Conservation",
-      "group": "Survival",
-      "status": "partial client support; no infinite stamina claim",
-      "evidence_and_limits": "Reversible local drain controls default ON for new settings; saved OFF preserved. Server fatigue and ability costs remain native.",
-      "offline_compiled": true,
-      "live_gameplay_verified": false
-    },
     {
       "id": "recovery",
       "feature": "Active Recovery + Fast Effects",
@@ -155,15 +146,6 @@
       "live_gameplay_verified": false
     },
     {
-      "id": "enduranceMove",
-      "feature": "Endurance Movement (experimental)",
-      "group": "Movement",
-      "status": "guarded local pace and direction request; peer view unverified",
-      "evidence_and_limits": "Samples healthy native sprint on build 2415. While fatigued on land, requests sampled WalkSpeed and replays physically held W/A/S/D after native WolfMove. Pauses on protected actions and sustained slow movement, resamples changed gait, restores only its own speed. No server stamina edit or peer acceptance proof.",
-      "offline_compiled": true,
-      "live_gameplay_verified": false
-    },
-    {
       "id": "leap",
       "feature": "Jump / Leap Assistance",
       "group": "Movement",
@@ -185,8 +167,8 @@
       "id": "esp",
       "feature": "Outline ESP",
       "group": "Vision",
-      "status": "preserved; gameplay pending",
-      "evidence_and_limits": "existing behavior retained; full source compiled",
+      "status": "allocation and lifecycle fixed; gameplay pending",
+      "evidence_and_limits": "Objects exist only while their individual feature is enabled. Independent toggles, reload and shutdown behavior verified in the mocked client.",
       "offline_compiled": true,
       "live_gameplay_verified": false
     },
@@ -203,8 +185,8 @@
       "id": "tags",
       "feature": "Name Tags",
       "group": "Vision",
-      "status": "preserved; gameplay pending",
-      "evidence_and_limits": "existing behavior retained; full source compiled",
+      "status": "allocation and lifecycle fixed; gameplay pending",
+      "evidence_and_limits": "Objects exist only while their individual feature is enabled. Independent toggles, reload and shutdown behavior verified in the mocked client.",
       "offline_compiled": true,
       "live_gameplay_verified": false
     },
@@ -212,8 +194,8 @@
       "id": "voice",
       "feature": "Extended Proximity Hearing",
       "group": "Vision",
-      "status": "preserved; gameplay pending",
-      "evidence_and_limits": "Existing local 25% rolloff extension retained; depends on exposed Roblox audio objects; no live hearing-range test.",
+      "status": "disabled-start overhead removed; gameplay pending",
+      "evidence_and_limits": "Explicit OFF avoids initial player/character listeners. Later enable and shutdown are covered by client regressions; audible range remains a live observation.",
       "offline_compiled": true,
       "live_gameplay_verified": false
     },
@@ -270,6 +252,23 @@
       "evidence_and_limits": "All 12 integrated modules recovered and compiled; current scaled gait interface restored; navigation/hunting/care remain native and need live journey validation.",
       "offline_compiled": true,
       "live_gameplay_verified": false
+    }
+  ],
+  "removed": [
+    {
+      "id": "stamina",
+      "feature": "Local Stamina Conservation / infinite stamina",
+      "reason": "Old debug flag is Studio-only in audited2415. Local consumption edits did not establish unlimited server stamina; user requested removal."
+    },
+    {
+      "id": "enduranceMove",
+      "feature": "Endurance Movement (experimental)",
+      "reason": "Retired the unverified default-on WalkSpeed/direction workaround along with the stamina feature; native movement owns fatigue behavior."
+    },
+    {
+      "id": "crossSpecies",
+      "feature": "Turtle/Crusher trial",
+      "reason": "Visible action rejected every audited build except2412; removed the obsolete experiment and its delayed requests."
     }
   ]
 }

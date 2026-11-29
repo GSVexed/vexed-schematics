@@ -26,12 +26,7 @@ local function boot(settings)
     assert(h.active,h.lastError or "not active")
     return w,h
 end
-local function enduranceBoot()
-    local w=Mock.new();w.env.game.PlaceVersion=2415
-    local h=load(w,{settings={states={enduranceMove=true,stamina=false}}})
-    w:step(.02);assert(h.active,h.lastError or "not active")
-    return w,h
-end
+local releaseVersion=modules().release.version
 local E=Mock.Enum
 
 test("failed diagnostic writes back off instead of retrying every frame",function()
@@ -64,200 +59,15 @@ test("failed diagnostic writes back off instead of retrying every frame",functio
     h:close();eq(w:connections(),0)
 end)
 
-test("29 features retain local conservation, experimental endurance and linked recovery",function()
+test("27 retained features omit retired stamina controls and keep linked recovery",function()
     local M=modules();local r=M.core.registry()
-    eq(#r.order,29);eq(r.byId.stamina.title,"Local Stamina Conservation")
-    eq(r.byId.enduranceMove.title,"Endurance Movement (experimental)")
+    eq(#r.order,27);eq(r.byId.stamina,nil);eq(r.byId.enduranceMove,nil)
     local defaults=M.settings.sanitize(nil,M.core.specs)
-    eq(defaults.states.stamina,true);eq(defaults.states.enduranceMove,true)
-    eq(M.settings.sanitize({states={stamina=false,enduranceMove=false}},M.core.specs).states.stamina,false)
+    eq(defaults.states.stamina,nil);eq(defaults.states.enduranceMove,nil)
+    eq(defaults.states.recovery,true);eq(defaults.states.holdBite,true)
     r:request("reach",false);eq(r.byId.reach.requested,false)
     eq(r.byId.recovery.requested,false);r:request("recovery",true);eq(r.byId.effects.requested,true)
     for _,id in ipairs({"territory","hunger","talon","nightVision","performance","diagnostics"}) do eq(r.byId[id],nil) end
-end)
-test("endurance uses a healthy native sprint sample and releases its own speed",function()
-    local w,h=enduranceBoot()
-    eq(h.registry.byId.enduranceMove.state,"WAITING")
-    w.keys={[E.KeyCode.LeftShift]=true}
-    w.player:SetAttribute("HudSprint",true)
-    w.player.Character:SetAttribute("Stamina",80)
-    w.player.Character:SetAttribute("StaminaMax",100)
-    w.hum.MoveDirection=Mock.V3.new(1,0,0)
-    w.hum.WalkSpeed=32;w:step(.02)
-    close(h.endurance.baseline,32)
-    w.player.Character:SetAttribute("FeralSrvTired",true)
-    w.hum.WalkSpeed=13;w:step(.02)
-    close(w.hum.WalkSpeed,32)
-    eq(h.registry.byId.enduranceMove.state,"PARTIAL")
-    eq(h.registry.byId.enduranceMove.observed.peerVerified,false)
-    h:set("enduranceMove",false);close(w.hum.WalkSpeed,13)
-    h:close();eq(w:connections(),0)
-end)
-test("endurance yields to native changes, menu, ability and respawn",function()
-    local w,h=enduranceBoot()
-    w.keys={[E.KeyCode.LeftShift]=true}
-    w.player:SetAttribute("HudSprint",true)
-    local old=w.player.Character
-    old:SetAttribute("Stamina",80);old:SetAttribute("StaminaMax",100)
-    w.hum.MoveDirection=Mock.V3.new(1,0,0)
-    w.hum.WalkSpeed=29;w:step(.02)
-    old:SetAttribute("FeralSrvTired",true);w.hum.WalkSpeed=12;w:step(.02)
-    close(w.hum.WalkSpeed,29)
-    w.hum.WalkSpeed=11;h:set("enduranceMove",false)
-    close(w.hum.WalkSpeed,11) -- another owner/native controller replaced us
-    h:set("enduranceMove",true);w:step(.02);close(w.hum.WalkSpeed,11)
-    old:SetAttribute("FeralSrvTired",nil);w.hum.WalkSpeed=29;w:step(.02)
-    old:SetAttribute("FeralSrvTired",true);w.hum.WalkSpeed=12;w:step(.02)
-    w.player:SetAttribute("FeralMenuOpen",true);w:step(.02);close(w.hum.WalkSpeed,12)
-    w.player:SetAttribute("FeralMenuOpen",nil)
-    old:SetAttribute("FeralCrushAt",3);w:step(.02);close(w.hum.WalkSpeed,12)
-    old:SetAttribute("FeralCrushAt",nil);w:step(.02);close(w.hum.WalkSpeed,29)
-    local oldHum=w.hum;w:spawn("Hippo");w:step(.02)
-    close(oldHum.WalkSpeed,12);eq(h.endurance.baseline,nil)
-    h:close();eq(w:connections(),0)
-end)
-test("endurance never guesses a sprint speed and suspends on abrupt movement",function()
-    local w,h=enduranceBoot()
-    w.keys={[E.KeyCode.LeftShift]=true}
-    w.hum.MoveDirection=Mock.V3.new(1,0,0)
-    w.player.Character:SetAttribute("FeralSrvTired",true)
-    w.hum.WalkSpeed=11;w:step(.02)
-    close(w.hum.WalkSpeed,11);eq(h.endurance.baseline,nil)
-    w.player.Character:SetAttribute("FeralSrvTired",nil)
-    w.player.Character:SetAttribute("Stamina",80);w.player.Character:SetAttribute("StaminaMax",100)
-    w.player:SetAttribute("HudSprint",true);w.hum.WalkSpeed=30;w:step(.02)
-    w.player.Character:SetAttribute("FeralSrvTired",true);w.hum.WalkSpeed=12;w:step(.02)
-    close(w.hum.WalkSpeed,30)
-    w.root.Position=Mock.V3.new(1000,3,0);w:step(.02)
-    close(w.hum.WalkSpeed,12);eq(h.endurance.corrections,1)
-    w.hum.WalkSpeed=12;w:step(.02);close(w.hum.WalkSpeed,12)
-    h:close();eq(w:connections(),0)
-end)
-test("endurance backs off when a local speed request leaves movement slow",function()
-    local w,h=enduranceBoot()
-    w.keys={[E.KeyCode.LeftShift]=true}
-    w.hum.MoveDirection=Mock.V3.new(1,0,0)
-    w.player:SetAttribute("HudSprint",true)
-    w.player.Character:SetAttribute("Stamina",80)
-    w.player.Character:SetAttribute("StaminaMax",100)
-    w.hum.WalkSpeed=32;w:step(.02)
-    w.player.Character:SetAttribute("FeralSrvTired",true)
-    w.root.AssemblyLinearVelocity=Mock.V3.new(15,0,0)
-    w.hum.WalkSpeed=13;w:advance(1.7)
-    close(w.hum.WalkSpeed,13)
-    assert(h.endurance.status:find("Local movement below sampled pace",1,true))
-    assert(h.endurance.suspendedUntil>w.time)
-    h:close();eq(w:connections(),0)
-end)
-test("endurance yields to build guard, native sprint ban and fatigue recovery",function()
-    local w,h=enduranceBoot()
-    w.keys={[E.KeyCode.LeftShift]=true};w.hum.MoveDirection=Mock.V3.new(1,0,0)
-    w.player:SetAttribute("HudSprint",true)
-    local char=w.player.Character
-    char:SetAttribute("Stamina",80);char:SetAttribute("StaminaMax",100)
-    w.hum.WalkSpeed=32;w:step(.02);close(h.endurance.baseline,32)
-    char:SetAttribute("FeralSrvTired",true);char:SetAttribute("FeralNoSprint",true)
-    w.hum.WalkSpeed=13;w:step(.02);close(w.hum.WalkSpeed,32)
-    char:SetAttribute("FeralSrvTired",nil);char:SetAttribute("StaminaOut",true)
-    w.hum.WalkSpeed=13;w:step(.02);close(w.hum.WalkSpeed,13)
-    char:SetAttribute("StaminaOut",nil);char:SetAttribute("FeralSrvTired",true)
-    char:SetAttribute("FeralNoSprint",nil);w:step(.02);close(w.hum.WalkSpeed,32)
-    char:SetAttribute("FeralSrvTired",nil);w:step(.02)
-    close(w.hum.WalkSpeed,13);close(h.endurance.baseline,32)
-    assert(h.endurance.status:find("Waiting for native sprint",1,true))
-    w.env.game.PlaceVersion=2416;w:step(.02)
-    eq(h.endurance.baseline,nil);close(w.hum.WalkSpeed,13)
-    eq(h.registry.byId.enduranceMove.state,"UNAVAILABLE")
-    assert(h.endurance.status:find("build 2415",1,true))
-    h.ui:selectTab("Movement");w:advance(.3)
-    eq(h.ui.rows.enduranceMove.toggle.Text,"N/A")
-    h:close();eq(w:connections(),0)
-end)
-test("endurance tolerates native speed writes when actual movement continues",function()
-    local w,h=enduranceBoot()
-    w.keys={[E.KeyCode.LeftShift]=true};w.hum.MoveDirection=Mock.V3.new(1,0,0)
-    w.root.AssemblyLinearVelocity=Mock.V3.new(32,0,0)
-    w.player:SetAttribute("HudSprint",true)
-    local char=w.player.Character
-    char:SetAttribute("Stamina",80);char:SetAttribute("StaminaMax",100)
-    w.hum.WalkSpeed=32;w:step(.02)
-    char:SetAttribute("FeralSrvTired",true)
-    for _=1,7 do w.hum.WalkSpeed=13;w:step(.02) end
-    close(w.hum.WalkSpeed,32)
-    eq(h.endurance.nativeOverwrites,6)
-    eq(h.registry.byId.enduranceMove.applied,true)
-    eq(h.registry.byId.enduranceMove.state,"PARTIAL")
-    w:advance(.5);close(w.hum.WalkSpeed,32)
-    h.ui:selectTab("Movement");w:advance(.3)
-    eq(h.ui.rows.enduranceMove.toggle.Text,"PARTIAL")
-    h:close();eq(w:connections(),0)
-end)
-test("endurance restores physical movement intent after native fatigue zeros it",function()
-    local w,h=enduranceBoot()
-    w.keys={[E.KeyCode.LeftShift]=true,[E.KeyCode.W]=true}
-    w.hum.MoveDirection=Mock.V3.new(0,0,-1)
-    w.player:SetAttribute("HudSprint",true)
-    w.hum.WalkSpeed=32;w:step(.02)
-    close(h.endurance.baseline,32)
-    w.player.Character:SetAttribute("FeralSrvTired",true)
-    w.root.AssemblyLinearVelocity=Mock.V3.new(0,0,-32)
-    w.renders.WolfMove={priority=101,fn=function()
-        w.hum.WalkSpeed=0
-        w.hum:Move(Mock.V3.new(),false)
-    end}
-    w:step(.02)
-    close(w.hum.WalkSpeed,32)
-    close(w.hum.MoveDirection.Z,-1)
-    eq(w.lastMoveRelative,true)
-    eq(h.endurance.directionRequested,true)
-    eq(h.registry.byId.enduranceMove.state,"PARTIAL")
-    w:step(.02);close(w.hum.MoveDirection.Z,-1)
-    assert(w.moveCalls>=4)
-    w.player:SetAttribute("FeralMenuOpen",true);w:step(.02)
-    close(w.hum.WalkSpeed,0);close(w.hum.MoveDirection.Magnitude,0)
-    w.player:SetAttribute("FeralMenuOpen",nil);w:step(.02)
-    close(w.hum.WalkSpeed,32);close(w.hum.MoveDirection.Z,-1)
-    h:set("enduranceMove",false)
-    assert(w.hum.WalkSpeed==0,"disable speed: "..tostring(w.hum.WalkSpeed))
-    w:step(.02)
-    assert(w.hum.MoveDirection.Magnitude==0,"disable direction: "..tostring(w.hum.MoveDirection.Magnitude))
-    eq(h.registry.byId.enduranceMove.state,"OFF")
-    w.renders.WolfMove=nil
-    h:close();eq(w:connections(),0)
-end)
-test("endurance discards a sprint sample when the humanoid changes",function()
-    local w,h=enduranceBoot()
-    w.keys={[E.KeyCode.LeftShift]=true};w.hum.MoveDirection=Mock.V3.new(1,0,0)
-    w.player:SetAttribute("HudSprint",true)
-    w.hum.WalkSpeed=32;w:step(.02)
-    w.player.Character:SetAttribute("FeralSrvTired",true)
-    w.hum.WalkSpeed=13;w:step(.02);close(w.hum.WalkSpeed,32)
-    local old=w.hum
-    old.Parent=nil
-    local replacement=w.env.Instance.new("Humanoid")
-    replacement.Parent=w.player.Character
-    old.Parent=w.player.Character -- the new Humanoid is first, while the previous one remains present
-    replacement.MoveDirection=Mock.V3.new(1,0,0);replacement.WalkSpeed=12
-    w.hum=replacement;w:step(.02)
-    close(old.WalkSpeed,13);close(replacement.WalkSpeed,12)
-    eq(h.endurance.baseline,nil)
-    eq(h.registry.byId.enduranceMove.state,"WAITING")
-    h:close();eq(w:connections(),0)
-end)
-test("endurance forgets a higher sprint pace after a healthy gait change",function()
-    local w,h=enduranceBoot()
-    w.keys={[E.KeyCode.LeftShift]=true};w.hum.MoveDirection=Mock.V3.new(1,0,0)
-    w.player:SetAttribute("HudSprint",true)
-    w.hum.WalkSpeed=32;w:step(.02);close(h.endurance.baseline,32)
-    w.hum.WalkSpeed=20;w:step(.02)
-    eq(h.endurance.baseline,nil);close(w.hum.WalkSpeed,20)
-    eq(h.registry.byId.enduranceMove.state,"WAITING")
-    w:advance(.4);eq(h.endurance.baseline,nil)
-    w:advance(.3);close(h.endurance.baseline,20)
-    w.root.AssemblyLinearVelocity=Mock.V3.new(20,0,0)
-    w.player.Character:SetAttribute("FeralSrvTired",true)
-    w.hum.WalkSpeed=9;w:step(.02);close(w.hum.WalkSpeed,20)
-    h:close();eq(w:connections(),0)
 end)
 test("lease transaction rolls back earlier fields on rejection",function()
     local M=modules();local l=M.core.leases();local first={value=4}
@@ -291,7 +101,7 @@ test("cleanup runs every owner despite one failure and is idempotent",function()
 end)
 test("legacy settings migrate ON and OFF and ignore removed features",function()
     local M=modules();local p=M.settings.sanitize({states={endurance=true,recovery=false,tags=false,nightVision=true,walls=true},range=900},M.core.specs)
-    eq(p.states.stamina,true);eq(p.states.recovery,false);eq(p.states.tags,false);eq(p.states.nightVision,nil);eq(p.walls,true);eq(p.range,900)
+    eq(p.states.stamina,nil);eq(p.states.endurance,nil);eq(p.states.recovery,false);eq(p.states.tags,false);eq(p.states.nightVision,nil);eq(p.walls,true);eq(p.range,900)
 end)
 test("settings reject malformed values and impossible range",function()
     local M=modules();local p=M.settings.sanitize({states={esp="yes",speed=1,leap=false},range=1/0,tab="removed"},M.core.specs)
@@ -328,7 +138,7 @@ test("all opt-in client features wire together and clean exactly",function()
     local M=modules();local states={}
     for _,spec in ipairs(M.core.specs) do if not spec.permanent and not spec.linked then states[spec[1]]=true end end
     local w,h=boot(states);w:advance(1.5)
-    assert(h.active,h.lastError);eq(h.registry.byId.stamina.applied,true);eq(h.registry.byId.effects.applied,true)
+    assert(h.active,h.lastError);eq(h.registry.byId.speed.applied,true);eq(h.registry.byId.effects.applied,true)
     eq(w.configs.NeedsConfig.HEALTH_NO_REGEN_IN_COMBAT,true)
     close(w.configs.StatusConfig.INJURY.HEAL*w.configs.StatusConfig.INJURY.REST_MULT,.45*4)
     h:close();eq(w:connections(),0);close(w.configs.CombatConfig.REACH,1.45)
@@ -349,9 +159,15 @@ test("late render attach failure unwinds GUI listeners and CAS",function()
     eq(pcall(load,w,{}),false);eq(retired,0);eq(w:connections(),0);eq(w:count("ScreenGui"),0)
 end)
 test("stage-only live preflight has no config or remote effects",function()
-    local w=Mock.new();local h=load(w,{stageOnly=true,settings={states={recovery=true,stamina=true}}})
+    local w=Mock.new();local h=load(w,{stageOnly=true,settings={states={recovery=true,speed=true}}})
     eq(h.ready,true);eq(h.active,false);eq(#w.calls,0);close(w.configs.CombatConfig.REACH,1.45)
     w:advance(.2);eq(#w.calls,0);h:close();eq(w:connections(),0)
+end)
+test("a staged candidate cannot activate after its GUI disappears",function()
+    local w=Mock.new();local h=load(w,{stageOnly=true})
+    h.ui.gui:Destroy()
+    eq(pcall(h.activate,h),false);eq(h.active,false)
+    h:close();eq(w:connections(),0);eq(w:count("ScreenGui"),0)
 end)
 test("hot reload closes old controller once and leaves one GUI and scheduler",function()
     local w,h=boot({esp=true,tags=false});w:enemy(2);w:advance(.2)
@@ -360,12 +176,6 @@ test("hot reload closes old controller once and leaves one GUI and scheduler",fu
     eq(h.closed,true);eq(oldGUI._destroyed,true);eq(w:count("ScreenGui"),1)
     eq(w:connections(),count);assert(newer.active,newer.lastError)
     newer:close();eq(w:connections(),0);eq(w:count("Highlight"),0)
-end)
-test("respawn restores old flag and applies new character once",function()
-    local w,h=boot({stamina=true,recovery=true});local old=w.player.Character
-    eq(old:GetAttribute("WolfDbgNoStamina"),true);local char=w:spawn("BaldEagle");w:advance(.1)
-    eq(old:GetAttribute("WolfDbgNoStamina"),nil);eq(char:GetAttribute("WolfDbgNoStamina"),true)
-    eq(h.grab.active,false);eq(h.climbQueue,nil);h:close();eq(w:connections(),0)
 end)
 test("manual Rest survives recovery disable and shutdown",function()
     local w=Mock.new();w.player.Character:SetAttribute("WolfRest",true);w.hum.Health=80
@@ -675,11 +485,11 @@ test("manual mouse control is never swallowed after virtual idle pulse",function
 end)
 test("hollow ESP and tags OFF persist across tracking refresh and respawn",function()
     local w,h=boot({esp=true,tags=false,biteHelper=true});local p,char=w:enemy(2);w:advance(.3)
-    local rec=h.ui.records[char];assert(rec);eq(rec.highlight.FillTransparency,1);eq(rec.label.Visible,false)
+    local rec=h.ui.records[char];assert(rec);eq(rec.highlight.FillTransparency,1);eq(rec.label,nil)
     w.blocked=true;w:advance(.3);assert(h.active,h.lastError)
     h:set("tags",true);w:advance(.1);eq(rec.label.Visible,true)
     h:set("tags",false);w:spawn("Wolf");w:advance(.3)
-    eq(rec.label.Visible,false);eq(rec.highlight.FillTransparency,1);h:close()
+    eq(rec.label,nil);eq(rec.highlight.FillTransparency,1);h:close()
 end)
 test("hollow ESP follows current health while names retain pack hue without numeric metadata",function()
     local w,h=boot({esp=true,tags=true});local p,char,hum=w:enemy(2);hum.Health=20;w:advance(.3)
@@ -712,9 +522,9 @@ test("external config conflict fails visibly and restores unrelated fields",func
     h:close()
 end)
 test("cleanup continues when a controller throws",function()
-    local w,h=boot({stamina=true});h.recovery.close=function()error("broken owner")end
+    local w,h=boot({speed=true});h.recovery.close=function()error("broken owner")end
     h:close();eq(w:connections(),0);eq(w:count("ScreenGui"),0)
-    close(w.configs.NeedsConfig.STAMINA_REGEN,1.31);eq(#h.cleanupErrors,1)
+    close(w.configs.NeedsConfig.RUN_SPEED,1);eq(#h.cleanupErrors,1)
 end)
 test("ordinary Rest renewal does not accumulate recurrence failures",function()
     local w=Mock.new();w.nativeRestEcho=true;w.hum.Health=50
@@ -731,12 +541,12 @@ test("streamed replacement config releases stale table and patches current one",
     close(replacement.RUN_SPEED,1)
 end)
 test("runtime error closes owned loops and restores all patches",function()
-    local w,h=boot({speed=true,stamina=true});h.ui.render=function()error("injected render failure")end
+    local w,h=boot({speed=true});h.ui.render=function()error("injected render failure")end
     w:step(.02);eq(h.closed,true);eq(w:connections(),0);close(w.configs.NeedsConfig.RUN_SPEED,1)
     eq(w:count("ScreenGui"),0)
 end)
 test("shutdown makes public action entry points inert",function()
-    local w,h=boot({stamina=true,robloxAFK=true,minigame=true})
+    local w,h=boot({speed=true,robloxAFK=true,minigame=true})
     h:close();local calls,pulses=#w.calls,w.idlePulses or 0
     eq(h:set("speed",true),false);h:idle();h:tick()
     h:nativeEvent("grab","begin",{f=5})
@@ -1528,28 +1338,21 @@ test("the action coordinator gives minigames, capture and actual attack the prop
     s.ability=false;eq(p:activity(s,10),"feeding");s.feeding=false;s.swimming=true
     eq(p:allowed("recovery",s,10,"health"),true)
 end)
-test("stamina covers native swim, climb and venom consumption inputs with exact restoration",function()
-    local w=Mock.new();local n=w.configs.NeedsConfig;n.SWIM_DRAIN_MULT=1.15;n.WATER_DRAIN_NONSWIM=1.5
-    local climb=w.configs.PassiveConfig.CLIMBER
-    climb.levels={{stamina="drain",drain=1},{stamina="trot"},{stamina="walk"}}
-    climb.CLIMB_SPRINT={Python={DRAIN=.8,SPEED=1.5}}
-    w:addConfig("VenomConfig",{SPRINT_DRAIN=.15,OTHER_DRAIN=.06,BITE_DRAIN=.025})
-    local v=w.configs.StatusConfig.VENOM;v.STAMINA_BASE=.1;v.STAMINA_PER_POINT=.02
-    local h=load(w,{settings={states={stamina=true,climb=true}}});w:advance(.2)
-    eq(n.SWIM_DRAIN_MULT,0);eq(n.WATER_DRAIN_NONSWIM,0);eq(climb.levels[1].stamina,"walk")
-    eq(climb.levels[1].drain,0);eq(climb.CLIMB_SPRINT.Python.DRAIN,0);eq(climb.CLIMB_SPRINT.Python.SPEED,1.5)
-    eq(w.configs.VenomConfig.BITE_DRAIN,0);eq(v.STAMINA_PER_POINT,0);eq(w.player.Character:GetAttribute("Stamina"),80)
-    h:close();eq(n.SWIM_DRAIN_MULT,1.15);eq(n.WATER_DRAIN_NONSWIM,1.5);eq(climb.levels[1].stamina,"drain")
-    eq(climb.levels[1].drain,1);eq(climb.CLIMB_SPRINT.Python.DRAIN,.8);eq(v.STAMINA_PER_POINT,.02)
+test("equal aliased feature intents coalesce while genuinely conflicting values are rejected",function()
+    local M=modules();local t={drain=1}
+    local plan=M.features.uniquePlan({{target=t,key="drain",value=0,kind="number"},{target=t,key="drain",value=0,kind="number"}})
+    eq(#plan,1);eq(t.drain,1)
+    local bad,why=M.features.uniquePlan({{target=t,key="drain",value=0,kind="number"},{target=t,key="drain",value=1,kind="number"}})
+    eq(bad,nil);assert(why:find("conflicting aliased",1,true));eq(t.drain,1)
 end)
-test("nested native climbing replacement retires the old stamina profile",function()
-    local w=Mock.new();local old={{stamina="drain",drain=1}}
-    w.configs.PassiveConfig.CLIMBER.levels=old
-    local h=load(w,{settings={states={stamina=true}}});w:advance(.2);eq(old[1].drain,0)
-    local replacement={{stamina="drain",drain=2}};w.configs.PassiveConfig.CLIMBER.levels=replacement;w:advance(1.4)
-    eq(old[1].drain,1);eq(old[1].stamina,"drain");eq(replacement[1].drain,0)
-    h:close();eq(replacement[1].drain,2)
+
+test("case-distinct feature fields remain separate and kind conflicts remain errors",function()
+    local M=modules();local t={drain=1,DRAIN=.8}
+    local p=M.features.uniquePlan({{target=t,key="drain",value=0,kind="number"},{target=t,key="DRAIN",value=0,kind="number"}})
+    eq(#p,2)
+    eq(M.features.uniquePlan({{target=t,key="drain",value=0,kind="number"},{target=t,key="drain",value=0}}),nil)
 end)
+
 test("recent stamina measurements expire and exclude gait, species and capacity transitions",function()
     local M=modules();local l=M.core.ledger();local char={}
     local function sample(now,value,locomotion,species,maximum)
@@ -1722,14 +1525,6 @@ test("disabling during a temporary native read failure restores the active manua
     h:set("minigame",false);assert(w.cas:GetAllBoundActionInfo().FeralGrabV2Press)
     w:advance(.5);eq(h.grab.presses,0);eq(next(w.timers),nil);h:close()
 end)
-test("replacing one native level retires its old stamina lease without changing the other levels",function()
-    local w=Mock.new();local levels={{stamina="drain",drain=1},{stamina="trot"}}
-    w.configs.PassiveConfig.CLIMBER.levels=levels
-    local h=load(w,{settings={states={stamina=true}}});w:advance(.2);local old=levels[1]
-    levels[1]={stamina="drain",drain=2};w:advance(1.4)
-    eq(old.drain,1);eq(old.stamina,"drain");eq(levels[1].drain,0);eq(levels[2].stamina,"trot")
-    h:close();eq(levels[1].drain,2)
-end)
 test("a replaced minigame remote invalidates the cached controller identity",function()
     local w=Mock.new();w:enableNativeGrab();local h=load(w,{settings={states={minigame=true}}});w:advance(.2)
     local old=h.bridge.grabController;assert(old);local r=w:remote("FeralGrabV2");r:Destroy()
@@ -1738,48 +1533,6 @@ test("a replaced minigame remote invalidates the cached controller identity",fun
     assert(current~=old);h:close()
 end)
 
-test("aliased native climb levels no longer reject the whole stamina profile",function()
-    local w=Mock.new();local shared={stamina="drain",drain=1}
-    w.configs.PassiveConfig.CLIMBER.levels={shared,shared,{stamina="walk"}}
-    local h=load(w,{settings={states={stamina=true}}});w:advance(.2)
-    eq(h.registry.byId.stamina.applied,true);eq(h.features.leases:valid("stamina"),true)
-    eq(w.player.Character:GetAttribute("WolfDbgNoStamina"),true)
-    eq(w.configs.NeedsConfig.STAMINA_SPRINT_DRAIN,0);eq(shared.drain,0);eq(shared.stamina,"walk")
-    local seen={}
-    for _,entry in ipairs(h.features.leases.owners.stamina)do
-        seen[entry.target]=seen[entry.target] or {};eq(seen[entry.target][entry.key],nil);seen[entry.target][entry.key]=true
-    end
-    h:close();eq(shared.drain,1);eq(shared.stamina,"drain")
-    close(w.configs.NeedsConfig.STAMINA_SPRINT_DRAIN,.94);eq(w.player.Character:GetAttribute("WolfDbgNoStamina"),nil)
-end)
-test("aliased species climb-sprint profiles share one reversible stamina field",function()
-    local w=Mock.new();local shared={DRAIN=.8,SPEED=1.5}
-    w.configs.PassiveConfig.CLIMBER.CLIMB_SPRINT={Python=shared,Eagle=shared}
-    local h=load(w,{settings={states={stamina=true}}});w:advance(.2)
-    eq(h.registry.byId.stamina.applied,true);eq(shared.DRAIN,0);eq(shared.SPEED,1.5)
-    h:set("stamina",false);eq(shared.DRAIN,.8);eq(w.player.Character:GetAttribute("WolfDbgNoStamina"),nil);h:close()
-end)
-test("equal aliased stamina intents coalesce while genuinely conflicting values are rejected",function()
-    local M=modules();local t={drain=1}
-    local plan=M.features.uniquePlan({{target=t,key="drain",value=0,kind="number"},{target=t,key="drain",value=0,kind="number"}})
-    eq(#plan,1);eq(t.drain,1)
-    local bad,why=M.features.uniquePlan({{target=t,key="drain",value=0,kind="number"},{target=t,key="drain",value=1,kind="number"}})
-    eq(bad,nil);assert(why:find("conflicting aliased",1,true));eq(t.drain,1)
-end)
-test("case-distinct stamina fields remain separate and kind conflicts remain errors",function()
-    local M=modules();local t={drain=1,DRAIN=.8}
-    local p=M.features.uniquePlan({{target=t,key="drain",value=0,kind="number"},{target=t,key="DRAIN",value=0,kind="number"}})
-    eq(#p,2)
-    eq(M.features.uniquePlan({{target=t,key="drain",value=0,kind="number"},{target=t,key="drain",value=0}}),nil)
-end)
-test("shared stamina profiles still release and rearm across a new animal",function()
-    local w=Mock.new();local shared={stamina="drain",drain=1}
-    w.configs.PassiveConfig.CLIMBER.levels={shared,shared,shared}
-    local h=load(w,{settings={states={stamina=true}}});w:advance(.2);local old=w.player.Character
-    w:spawn("Hippo");w:advance(.2);eq(old:GetAttribute("WolfDbgNoStamina"),nil)
-    eq(w.player.Character:GetAttribute("WolfDbgNoStamina"),true);eq(h.registry.byId.stamina.applied,true)
-    h:close();eq(shared.drain,1);eq(shared.stamina,"drain")
-end)
 
 test("Hippo Crusher Bite releases native trot speed cap without affecting other species",function()
     local w=Mock.new()
@@ -1839,7 +1592,7 @@ end)
 
 test("Renaissance candidate presents its actual version in the active controller",function()
     local w=Mock.new();local h=load(w)
-    eq(h.version,"16.4.3-rc1")
+    eq(h.version,releaseVersion)
     h:close()
 end)
 
@@ -2016,27 +1769,6 @@ test("2415 supports audited private layouts while unknown builds keep them disab
     end
     eq(M.compat.layout(2415,"debugStamina"),false)
 end)
-test("2415 stamina keeps consumption leases without writing an ineffective debug flag",function()
-    local w=Mock.new();w.env.game.PlaceVersion=2415
-    local h=load(w,{settings={states={stamina=true}}});w:advance(.2)
-    eq(w.configs.NeedsConfig.STAMINA_SPRINT_DRAIN,0)
-    eq(w.player.Character:GetAttribute("WolfDbgNoStamina"),nil)
-    eq(w.player.Character:GetAttribute("Stamina"),80)
-    eq(h.registry.byId.stamina.state,"PARTIAL");eq(h.registry.byId.stamina.applied,true)
-    w.player.Character:SetAttribute("FeralSrvTired",true);w:advance(1.4)
-    assert(h.registry.byId.stamina.reason:find("server fatigue",1,true))
-    eq(w.player.Character:GetAttribute("FeralSrvTired"),true)
-    h:close();close(w.configs.NeedsConfig.STAMINA_SPRINT_DRAIN,.94)
-end)
-test("2415 stamina respawn preserves resources and exact original consumption values",function()
-    local w=Mock.new();w.env.game.PlaceVersion=2415
-    local h=load(w,{settings={states={stamina=true}}});w:advance(.2)
-    for _,species in ipairs({"Hippo","Wolf","Vulture"}) do
-        w:spawn(species);w:advance(.2);eq(w.player.Character:GetAttribute("Stamina"),80)
-        eq(w.player.Character:GetAttribute("WolfDbgNoStamina"),nil)
-    end
-    h:close();close(w.configs.FlightConfig.FLAP_DRAIN,.85)
-end)
 test("2415 original feed state reader still checks current player and remote identity",function()
     local w=Mock.new();w.env.game.PlaceVersion=2415;w:enableNativeActions()
     local h=load(w);w.player.Character:SetAttribute("FeedCan","drink")
@@ -2193,7 +1925,9 @@ if type(LOADER)=="string" and #LOADER>0 then
         local requests=0
         w.env.game.HttpGet=function(_,url)
             requests+=1
-            assert(url:find("/757700f484350b02565e49efa7677a2837b15c37/",1,true),"unexpected loader source URL")
+            local sourceRef=LOADER:match("vexed%-schematics/([a-f0-9]+)/")
+            assert(sourceRef and #sourceRef==40,"loader must pin a full source commit")
+            assert(url:find("/"..sourceRef.."/",1,true),"unexpected loader source URL")
             if mode=="offline" then error("network unavailable") end
             local part=tonumber(url:match("/part%-(%d+)%.lua$"))
             if part then
@@ -2202,19 +1936,22 @@ if type(LOADER)=="string" and #LOADER>0 then
                 return BUNDLE:sub(offset,offset+CHUNK_SIZES[part]-1)
             end
             if mode=="chunks" or mode=="missing" then return "truncated" end
-            if mode=="tampered" then return (BUNDLE:gsub("16%.4%.3%-rc1","16.4.3-rc2",1)) end
+            if mode=="tampered" then
+                local pos=assert(BUNDLE:find(releaseVersion,1,true))
+                return BUNDLE:sub(1,pos-1)..string.rep("x",#releaseVersion)..BUNDLE:sub(pos+#releaseVersion)
+            end
             return BUNDLE
         end
         return function()return requests end
     end
     test("pinned loader starts the complete candidate with desktop hold enabled",function()
         local w=Mock.new();local requests=fetchMock(w,"full")
-        local h=assert(w.env.loadstring(LOADER))();eq(h.version,"16.4.3-rc1");eq(h.leftHoldBridge,true)
+        local h=assert(w.env.loadstring(LOADER))();eq(h.version,releaseVersion);eq(h.leftHoldBridge,true)
         eq(requests(),1);h:close();eq(w:connections(),0)
     end)
     test("pinned loader reconstructs every verified chunk after a truncated full fetch",function()
         local w=Mock.new();local requests=fetchMock(w,"chunks")
-        local h=assert(w.env.loadstring(LOADER))();eq(h.version,"16.4.3-rc1")
+        local h=assert(w.env.loadstring(LOADER))();eq(h.version,releaseVersion)
         eq(requests(),1+#CHUNK_SIZES);h:close();eq(w:connections(),0)
     end)
     test("missing source chunk leaves the active hub and its hooks intact",function()
@@ -2238,5 +1975,325 @@ if type(LOADER)=="string" and #LOADER>0 then
         h:close()
     end)
 end
+-- Inject before suite summary. These cases use its existing helpers and mocks.
+test("retired stamina settings stay removed through load and save without losing retained preferences",function()
+    local M,w=modules()
+    local old={schema=15,states={stamina=true,endurance=true,enduranceMove=true,
+        recovery=false,reach=false,zoom=false,holdBite=false,esp=true},range=900,walls=true,tab="Movement"}
+    local http=w.env.game:GetService("HttpService")
+    w.env.writefile(M.settings.path,http:JSONEncode(old))
+    local h=load(w)
+    w:step(.02);assert(h.active,h.lastError)
+    for _,id in ipairs({"stamina","endurance","enduranceMove"}) do
+        eq(h.settings.states[id],nil);eq(h.registry.byId[id],nil)
+    end
+    for _,id in ipairs({"recovery","reach","zoom","holdBite"}) do
+        eq(h.settings.states[id],false);eq(h.registry.byId[id].requested,false)
+    end
+    eq(h.settings.states.esp,true);eq(h.settings.range,900);eq(h.settings.walls,true)
+    eq(h.settings.tab,"Movement");eq(h.settingsOrigin,"loaded")
+    assert(h:save())
+    local saved=http:JSONDecode(w.env.readfile(M.settings.path))
+    for _,id in ipairs({"stamina","endurance","enduranceMove"}) do eq(saved.states[id],nil) end
+    eq(saved.states.recovery,false);eq(saved.states.esp,true)
+    h:close();eq(w:connections(),0)
+end)
+
+test("default hub preserves native stamina costs and tired movement across respawn",function()
+    local w=Mock.new();w.env.game.PlaceVersion=2415
+    local needs=w.configs.NeedsConfig
+    needs.SWIM_DRAIN_MULT=1.15;needs.WATER_DRAIN_NONSWIM=1.5
+    needs.BURST={ENABLED=true,DRAIN=.8,SPEED=1.5}
+    local climb=w.configs.PassiveConfig.CLIMBER
+    climb.levels={{stamina="drain",drain=1},{stamina="trot",drain=2},{stamina="walk",drain=3}}
+    climb.CLIMB_SPRINT={Wolf={DRAIN=.7,SPEED=1.4}}
+    local venom={SPRINT_DRAIN=.12,OTHER_DRAIN=.05,BITE_DRAIN=.02}
+    w:addConfig("VenomConfig",venom)
+    w.configs.StatusConfig.VENOM.STAMINA_BASE=.3
+    w.configs.StatusConfig.VENOM.STAMINA_PER_POINT=.1
+    local old=w.player.Character
+    w.keys={[E.KeyCode.LeftShift]=true,[E.KeyCode.W]=true}
+    w.player:SetAttribute("HudSprint",true)
+    w.hum.WalkSpeed=32;w.hum.MoveDirection=Mock.V3.new(0,0,-1)
+    local h=load(w)
+    w:advance(.3);assert(h.active,h.lastError)
+    local function costsUnchanged()
+        close(needs.STAMINA_REGEN,1.31);close(needs.STAMINA_REGEN_DELAY,.8)
+        close(needs.STAMINA_SPRINT_DRAIN,.94);close(needs.STAMINA_JUMP_COST,6)
+        close(needs.STAMINA_LOW_NEEDS,.5);close(needs.SWIM_DRAIN_MULT,1.15)
+        close(needs.WATER_DRAIN_NONSWIM,1.5);close(needs.BURST.DRAIN,.8)
+        close(w.configs.FlightConfig.FLAP_DRAIN,.85)
+        eq(climb.levels[1].stamina,"drain");close(climb.levels[1].drain,1)
+        close(climb.CLIMB_SPRINT.Wolf.DRAIN,.7)
+        close(venom.SPRINT_DRAIN,.12);close(venom.OTHER_DRAIN,.05);close(venom.BITE_DRAIN,.02)
+        close(w.configs.StatusConfig.VENOM.STAMINA_BASE,.3)
+        close(w.configs.StatusConfig.VENOM.STAMINA_PER_POINT,.1)
+    end
+    costsUnchanged();close(w.hum.WalkSpeed,32)
+    old:SetAttribute("Stamina",0);old:SetAttribute("StaminaOut",true)
+    old:SetAttribute("FeralSrvTired",true)
+    w.hum.WalkSpeed=11;w.hum.MoveDirection=Mock.V3.new()
+    local moves=w.moveCalls or 0
+    w:advance(1.6)
+    close(w.hum.WalkSpeed,11);eq(w.hum.MoveDirection.Magnitude,0)
+    eq(w.moveCalls or 0,moves);eq(old:GetAttribute("Stamina"),0)
+    eq(old:GetAttribute("StaminaMax"),100);eq(old:GetAttribute("WolfDbgNoStamina"),nil)
+    costsUnchanged()
+    local fresh=w:spawn("BaldEagle")
+    fresh:SetAttribute("Stamina",23);fresh:SetAttribute("FeralSrvTired",true)
+    w.hum.WalkSpeed=9
+    w:advance(1.6);assert(h.active,h.lastError)
+    costsUnchanged();close(w.hum.WalkSpeed,9)
+    eq(fresh:GetAttribute("Stamina"),23);eq(fresh:GetAttribute("StaminaMax"),100)
+    eq(fresh:GetAttribute("FeralSrvTired"),true);eq(fresh:GetAttribute("WolfDbgNoStamina"),nil)
+    eq(h.endurance,nil);eq(h.features.leases.owners.stamina,nil)
+    h:close();costsUnchanged();eq(w:connections(),0)
+end)
+
+test("clipboard fallback reports failed local writes and only claims a successful retry",function()
+    local w,h=boot()
+    w.env.setclipboard=function() error("clipboard unavailable") end
+    w.writeBlocked=true
+    eq(h.tests:copy(),false);eq(h.tests.saved,false)
+    assert(h.tests.notice:find("Clipboard unavailable",1,true))
+    assert(not h.tests.notice:find("report saved locally",1,true))
+    assert(h.tests.notice:find("Could not save",1,true))
+    w.writeBlocked=false
+    eq(h.tests:copy(),false);eq(h.tests.saved,true)
+    assert(h.tests.notice:find("report saved locally",1,true))
+    assert(w.stored[h.tests.path]~=nil)
+    h:close();eq(w:connections(),0)
+end)
+
+test("diagnostic report construction failure backs off without stopping gameplay",function()
+    local w,h=boot()
+    local report=h.tests.report
+    local attempts=0
+    h.tests.report=function()
+        attempts+=1
+        error("observation unavailable")
+    end
+    h.tests.dirty=true;h.tests.nextSave=w.time
+    w:step(.02)
+    assert(h.active,h.lastError);eq(h.closed,false)
+    eq(h.tests.saved,false);eq(h.tests.saveFailures,1);eq(attempts,1)
+    assert(h.tests.nextSave>w.time+14)
+    w:advance(2);eq(attempts,1);assert(h.active,h.lastError)
+    w:advance(14);eq(attempts,2);eq(h.tests.saveFailures,2)
+    assert(h.tests.nextSave>w.time+28)
+    h.tests.report=report;h.tests.nextSave=w.time
+    w:step(.02)
+    assert(h.active,h.lastError);eq(h.tests.saved,true);eq(h.tests.saveFailures,0)
+    h:close();eq(w:connections(),0)
+end)
+
+test("diagnostic serialization errors remain local and respect retry backoff",function()
+    local w,h=boot()
+    local http=w.env.game:GetService("HttpService")
+    local encode=http.JSONEncode
+    local attempts=0
+    http.JSONEncode=function(self,value)
+        if type(value)=="table" and value.schema=="FERAL_RENAISSANCE_TESTS_V1" then
+            attempts+=1;error("diagnostic JSON encoding failed")
+        end
+        return encode(self,value)
+    end
+    h.tests.dirty=true;h.tests.nextSave=w.time
+    w:step(.02)
+    assert(h.active,h.lastError);eq(h.tests.saved,false)
+    eq(h.tests.saveFailures,1);eq(attempts,1)
+    w:advance(2);eq(attempts,1);assert(h.active,h.lastError)
+    eq(h.tests:copy(),false)
+    assert(h.tests.notice:find("encoding failed",1,true))
+    http.JSONEncode=encode
+    h.tests.nextSave=w.time;w:step(.02)
+    eq(h.tests.saved,true);eq(h.tests.saveFailures,0)
+    h:close();eq(w:connections(),0)
+end)
+
+test("paused diagnostic callbacks avoid snapshots and resume recording on demand",function()
+    local w,h=boot()
+    h.tests:setEnabled(false)
+    local snapshot=h.tests.snapshot
+    local count=0
+    h.tests.snapshot=function(self)
+        count+=1
+        return snapshot(self)
+    end
+    local char=w.player.Character
+    local before=#h.tests.events
+    char:SetAttribute("FeralSafeUntil",w.time+1001)
+    h.tests:feedback("hit",{a=char,v=char,dmg=2})
+    h.tests:hippoReply("start",char,nil,nil,.5,false)
+    w:step(.02)
+    eq(count,0);eq(#h.tests.events,before)
+    h.tests:setEnabled(true)
+    count=0;before=#h.tests.events
+    char:SetAttribute("FeralSafeUntil",w.time+1002)
+    h.tests:feedback("hit",{a=char,v=char,dmg=3})
+    assert(count>=2);assert(#h.tests.events>=before+2)
+    h.tests.snapshot=snapshot
+    h:close();eq(w:connections(),0)
+end)
+
+test("diagnostics expose no expired cross-species action on supported captures",function()
+    for _,version in ipairs({2412,2415}) do
+        local w=Mock.new();w.env.game.PlaceVersion=version
+        local h=load(w);w:step(.02)
+        assert(h.active,h.lastError)
+        eq(h.tests.crossSpecies,nil);eq(h.tests.release,nil)
+        eq(h.tests.pending,nil);eq(h.tests:report().oneShotAttempts,nil)
+        h.ui:selectTab("Test Features")
+        for _,object in ipairs(w.objects) do
+            if not object._destroyed and object:IsA("TextButton") then
+                local label=string.lower(object.Text or "")
+                assert(not label:find("turtle",1,true),"obsolete Turtle trial button remains")
+                assert(not label:find("crusher",1,true),"obsolete Crusher trial button remains")
+            end
+        end
+        h:close();eq(w:connections(),0)
+    end
+end)
+
+test("disabled visual features create no overlays while player tracking remains available",function()
+    local w,h=boot({esp=false,tags=false,biteHelper=false})
+    local labels=w:count("TextLabel")
+    for i=1,30 do w:enemy(2,Mock.V3.new(i,3,-20)) end
+    w:advance(.3)
+    eq(#h.bridge.tracked,24);eq(h.bridge.replicatedCount,30)
+    eq(next(h.ui.records),nil);eq(w:count("Highlight"),0);eq(w:count("TextLabel"),labels)
+    w:resetMetrics()
+    for _=1,20 do h.ui:render(.016,w.time) end
+    eq(w.metrics.projections,0)
+    h:close();eq(w:connections(),0)
+end)
+
+test("outline and tag toggles own independent objects and reconcile before the next scan",function()
+    local w,h=boot({esp=true,tags=false})
+    local _,char,hum=w:enemy(2);w:advance(.3)
+    local record=h.ui.records[char]
+    assert(record.highlight);eq(record.label,nil)
+    local oldHighlight=record.highlight
+    h.nextScan=w.time+10
+    h:set("tags",true);h.ui:render(.016,w.time)
+    local label=record.label;assert(label and label.Visible)
+    eq(record.highlight,oldHighlight)
+    h:set("esp",false);h.ui:render(.016,w.time)
+    eq(record.highlight,nil);eq(oldHighlight._destroyed,true);eq(record.label,label)
+    hum.Health=20
+    h:set("esp",true);h.ui:render(.016,w.time)
+    assert(record.highlight and record.highlight~=oldHighlight)
+    eq(record.highlight.FillTransparency,1);eq(record.highlight.OutlineColor.R,1)
+    close(record.highlight.OutlineColor.G,.4)
+    h:set("tags",false);h.ui:render(.016,w.time)
+    eq(record.label,nil);eq(label._destroyed,true);eq(w:count("Highlight"),1)
+    eq(#h.bridge.tracked,1);h:close()
+end)
+
+test("repeated visual toggles and hub reload keep only the current visual owners",function()
+    local w,h=boot({esp=false,tags=false})
+    local _,char=w:enemy(2);w:advance(.3)
+    local labels=w:count("TextLabel")
+    for _=1,8 do
+        h:set("esp",true);h:set("tags",true);h.ui:render(.016,w.time)
+        assert(h.ui.records[char]);eq(w:count("Highlight"),1);eq(w:count("TextLabel"),labels+1)
+        h:set("esp",false);h:set("tags",false);h.ui:render(.016,w.time)
+        eq(next(h.ui.records),nil);eq(w:count("Highlight"),0);eq(w:count("TextLabel"),labels)
+        eq(#h.bridge.tracked,1)
+    end
+    local nextHub=load(w,{settings={states={esp=true,tags=true}}});w:advance(.3)
+    eq(h.closed,true);eq(h.ui.closed,true);eq(next(h.ui.records),nil)
+    assert(nextHub.ui.records[char]);eq(w:count("Highlight"),1);eq(w:count("ScreenGui"),1)
+    nextHub:close();eq(w:count("Highlight"),0);eq(w:count("ScreenGui"),0);eq(w:connections(),0)
+end)
+
+test("selecting the current menu tab avoids rebuilding controls and rewriting settings",function()
+    local w,h=boot()
+    local writes=0;local original=w.env.writefile
+    w.env.writefile=function(...)
+        writes+=1
+        return original(...)
+    end
+    local created=#w.objects
+    for _=1,8 do eq(h.ui:selectTab(h.ui.tab),true) end
+    eq(writes,0);eq(#w.objects,created)
+    eq(h.ui:selectTab("Vision"),true);assert(writes>0)
+    local saved,objects=writes,#w.objects
+    for _=1,8 do eq(h.ui:selectTab("Vision"),true) end
+    eq(writes,saved);eq(#w.objects,objects)
+    h:close()
+end)
+
+test("unloaded UI cannot recreate visuals or write destroyed controls",function()
+    local w,h=boot({esp=true,tags=true})
+    w:enemy(2);w:advance(.3)
+    h:close();eq(h.ui.closed,true);eq(next(h.ui.records),nil)
+    local objects=#w.objects;w:resetMetrics()
+    h.ui:syncTracked(h.bridge.tracked);h.ui:render(.016,w.time);h.ui:fit();h.ui:toggle()
+    eq(h.ui:selectTab("Vision"),false);eq(h.ui:activate(),false)
+    eq(h.ui:contains(Mock.V2.new(5,5)),false)
+    eq(#w.objects,objects);eq(next(w.metrics.writes),nil)
+    eq(w:count("Highlight"),0);eq(w:count("ScreenGui"),0);eq(w:connections(),0)
+end)
+
+test("visual disable still destroys overlays when the camera is temporarily missing",function()
+    local w,h=boot({esp=true,tags=true})
+    w:enemy(2);w:advance(.3);eq(w:count("Highlight"),1)
+    w.workspace.CurrentCamera=nil
+    h:set("esp",false);h:set("tags",false);h.ui:render(.016,w.time)
+    eq(next(h.ui.records),nil);eq(w:count("Highlight"),0);assert(h.active)
+    eq(#h.bridge.tracked,1);h:close()
+end)
+
+test("Territory bridge cleanup disconnects every listener despite independent native failures",function()
+    local M,w=modules();local b=M.amber_bridge.new({})
+    local realConnections=table.clone(b.connections)
+    local released,afterFailure=0,0
+    b.recover=function()error("injected recovery cleanup failure")end
+    b.releaseInputs=function()released+=1 end
+    b.stop=function()error("injected navigation cleanup failure")end
+    table.insert(b.connections,{Disconnect=function()error("injected listener cleanup failure")end})
+    table.insert(b.connections,{Disconnect=function()afterFailure+=1 end})
+    b:close()
+    eq(b.closed,true);eq(released,1);eq(afterFailure,1);eq(#b.connections,0);eq(#b.cleanupErrors,3)
+    for _,connection in ipairs(realConnections) do eq(connection.Connected,false) end
+    b:close();eq(released,1);eq(afterFailure,1);eq(w:connections(),0)
+end)
+
+test("Territory driver restores the native callback and releases keys after stop fails",function()
+    local M,w=modules()
+    local scripts=w.new("PlayerScripts");scripts.Name="PlayerScripts";scripts.Parent=w.player
+    local original=function()return "original movement"end
+    local controls={moveFunction=original}
+    local module=w.new("ModuleScript");module.Name="PlayerModule"
+    module.ModuleValue={GetControls=function()return controls end};module.Parent=scripts
+    local released=0
+    local nav={stop=function()error("injected stop failure")end,releaseKeys=function()released+=1 end}
+    local driver=M.amber_driver.new(w.player,nav)
+    local wrapper=driver.wrapper;assert(wrapper and controls.moveFunction==wrapper)
+    driver:close()
+    eq(driver.closed,true);eq(driver.binding.active,false);eq(controls.moveFunction,original)
+    eq(released,1);eq(#driver.cleanupErrors,1)
+    eq(wrapper(w.player,Mock.V3.new(1,0,0),false),"original movement")
+    driver:close();eq(released,1)
+end)
+
+test("disabled hearing creates no player listeners and a later enable still attaches correctly",function()
+    local M,w=modules()
+    local attached,detached=0,0
+    local signal={Connect=function()
+        attached+=1
+        return {Disconnect=function()detached+=1 end}
+    end}
+    local localPlayer={}
+    local remote={CharacterAdded=signal,CharacterRemoving=signal,ChildAdded=signal}
+    local players={PlayerAdded=signal,PlayerRemoving=signal,GetPlayers=function()return {localPlayer,remote}end}
+    local voice=M.voice.new(players,localPlayer)
+    eq(voice:setEnabled(false),true);eq(voice.started,false);eq(attached,0)
+    eq(voice:setEnabled(true),true);eq(voice.started,true);assert(attached>0)
+    local count=attached;voice:close();eq(detached,count)
+    local unused=M.voice.new(players,localPlayer);unused:close();eq(attached,count);eq(detached,count)
+end)
+
 print(string.format("RENAISSANCE_TEST_RESULT total=%d passed=%d failed=%d",tests,tests-#failures,#failures))
 if #failures>0 then error(table.concat(failures,"\n"),0) end

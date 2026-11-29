@@ -8,7 +8,6 @@ function Settings.sanitize(raw, specs)
     for _, spec in ipairs(specs) do
         if not spec.permanent and not spec.linked then
             local value = src[spec[1]]
-            if spec[1] == "stamina" and value == nil then value = src.endurance end
             result.states[spec[1]] = value == true or value == nil and spec.default == true
         end
     end
@@ -27,7 +26,6 @@ function Settings.recognized(raw, specs)
     for _,spec in ipairs(specs) do
         if not spec.permanent and not spec.linked and type(raw.states[spec[1]])=="boolean" then return true end
     end
-    if type(raw.states.endurance)=="boolean" then return true end
     return raw.schema==Settings.schema and next(raw.states)==nil
         and (raw.range==300 or raw.range==600 or raw.range==900)
         and type(raw.walls)=="boolean" and type(raw.tab)=="string"

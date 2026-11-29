@@ -1144,8 +1144,17 @@ function Bridge.new(nav)
     function b:close()
         if self.closed then return end
         self.closed=true;self.manualButtons={};self.manualStick=false
-        self:recover(nil,false);self:releaseInputs();self:stop("unloaded")
-        for _,c in ipairs(self.connections) do c:Disconnect() end
+        self.cleanupErrors={}
+        local function cleanup(fn)
+            local ok,why=pcall(fn)
+            if not ok then table.insert(self.cleanupErrors,tostring(why):sub(1,180)) end
+        end
+        -- One rejected native cleanup must not retain the remaining inputs
+        -- or listeners after the owner has already been marked closed.
+        cleanup(function()self:recover(nil,false)end)
+        cleanup(function()self:releaseInputs()end)
+        cleanup(function()self:stop("unloaded")end)
+        for _,c in ipairs(self.connections) do cleanup(function()c:Disconnect()end) end
         self.connections={}
     end
     return b

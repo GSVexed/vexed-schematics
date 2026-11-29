@@ -8,7 +8,7 @@ local SCHEMA = "FERAL_RENAISSANCE_TESTS_V1"
 function Tests.new(Core,bridge,hub)
     local t = { active = false, closed = false, enabled = true, path = PATH,
         events = {}, samples = {}, species = {}, biteTimes = {}, biteCount = 0,
-        dirty = true, saved = false, attempts = 0,
+        dirty = true, saved = false,
         nextSave = 0, nextSample = 0, saveFailures = 0, notice = "Recording starts with the hub",
         characterScope = Core.scope() }
     local io = bridge:io()
@@ -107,7 +107,9 @@ function Tests.new(Core,bridge,hub)
         end
         for _,key in ipairs({"Species","WolfRest","WolfRestAt","FeralSafeUntil","FeralCrushAt","FeralCrushBiteAt"}) do
             local connection=char:GetAttributeChangedSignal(key):Connect(function()
-                if bridge.player.Character==char then self:record("attribute_"..key,self:snapshot()) end
+                if self.active and self.enabled and bridge.player.Character==char then
+                    self:record("attribute_"..key,self:snapshot())
+                end
             end)
             self.characterScope:add(function() connection:Disconnect() end)
         end
@@ -122,7 +124,7 @@ function Tests.new(Core,bridge,hub)
         end
     end
     function t:feedback(kind,data)
-        if kind~="hit" or type(data)~="table" then return end
+        if not self.active or not self.enabled or kind~="hit" or type(data)~="table" then return end
         local char=bridge.player.Character
         if not char or data.v~=char and data.a~=char then return end
         self:record("server_hit_reply",{direction=data.v==char and "incoming" or "outgoing",
@@ -130,6 +132,7 @@ function Tests.new(Core,bridge,hub)
             species=self:snapshot().species,rest=attr(char,"WolfRest")==true})
     end
     function t:hippoReply(kind,actor,_,_,strength,hit)
+        if not self.active or not self.enabled then return end
         local mine=actor==bridge.player.Character
         if mine then
             self:record("hippo_server_reply",{kind=kind=="cancel" and "cancel" or kind=="release" and "release"
@@ -137,60 +140,6 @@ function Tests.new(Core,bridge,hub)
                 strength=finite(strength) and strength or nil,
                 hit=type(hit)=="boolean" and hit or nil,snapshot=self:snapshot()})
         end
-        if mine and kind=="cancel" and self.pending then
-            self.pending=nil
-            self:record("crusher_cancel_observed",{acceptance="unverified"})
-        end
-    end
-    function t:release(reason)
-        local pending=self.pending
-        if not pending then return false end
-        self.pending=nil
-        if bridge.player.Character~=pending.char or not pending.char.Parent then
-            self:record("crusher_release_skipped",{reason="character changed"})
-            return false
-        end
-        local now=bridge:serverNow()
-        local sent=now and bridge:fire("FeralHippo","release",now)==true or false
-        self:record("crusher_release_requested",
-            {sent=sent,reason=reason,heldFor=now and now-pending.at or nil,
-                serverAcceptance="unverified",snapshot=self:snapshot()})
-        return sent
-    end
-    function t:crossSpecies()
-        if not self.active or not self.enabled or self.attempts>0 then
-            self.notice="One attempt per hub run";return false
-        end
-        if game.PlaceId~=108901361810209 or game.PlaceVersion~=2412 then
-            self.notice="Game version changed; test request disabled"
-            self:record("trial_version_blocked",{placeVersion=game.PlaceVersion})
-            return false
-        end
-        local snapshot=self:snapshot()
-        local char=bridge.player.Character
-        local now=bridge:serverNow()
-        local readyAt=bridge:attribute(bridge.player,"FeralLungeReadyAt")
-        if snapshot.species~="SnappingTurtle" or not snapshot.rest
-            or not finite(snapshot.restAt) or not now or now-snapshot.restAt<1.25
-            or not self.hum or self.hum.Health<=0 then
-            self.notice="Rest as Turtle for 1.25 seconds first"
-            return false
-        end
-        if finite(readyAt) and now<readyAt-.05 then
-            self.notice="Ability cooldown active";return false
-        end
-        self.attempts=1
-        local pending={char=char,at=now}
-        self.pending=pending
-        local sent=bridge:fire("FeralHippo","start",now)==true
-        self:record("crusher_start_requested",
-            {sent=sent,serverAcceptance="unverified",snapshot=snapshot})
-        if not sent then self.pending=nil;self.notice="Crusher request unavailable";return false end
-        self.notice="Crusher request sent; observing server"
-        task.delay(6.1,function()
-            if self.active and self.pending==pending then self:release("timed one-shot") end
-        end)
-        return true
     end
     function t:featureStates()
         local states={}
@@ -262,7 +211,7 @@ function Tests.new(Core,bridge,hub)
             events=events,samples=self.samples,species=self.species,snapshot=self:snapshot(),
             features=self:featureStates(),ledgerCounts=counts,ledgerRates=rates,
             biteCadence=self:biteCadence(),middleRepeat=hub.combatInput:middleReport(),leftHold=hub:desktopHoldReport(),
-            recording=self.enabled,oneShotAttempts=self.attempts,reportPath=PATH}
+            recording=self.enabled,reportPath=PATH}
     end
     function t:bridgeReport() return self:report(true) end
     function t:save()
@@ -272,9 +221,12 @@ function Tests.new(Core,bridge,hub)
         -- even a missing file API cannot turn into a per-frame save loop.
         self.nextSave=now+30
         if not io.available then
+            self.saved=false
             self.notice="Local file writing unavailable";return false
         end
-        local ok,result=pcall(io.write,PATH,self:report())
+        -- Report construction is part of the diagnostic operation too. A
+        -- failed optional observation must not escape into the gameplay tick.
+        local ok,result=pcall(function() return io.write(PATH,self:report()) end)
         self.saved=ok and result~=false
         if self.saved then
             self.dirty=false
@@ -288,14 +240,15 @@ function Tests.new(Core,bridge,hub)
         return self.saved
     end
     function t:copy()
-        local ok,raw=pcall(bridge.HttpService.JSONEncode,bridge.HttpService,self:report())
+        local ok,raw=pcall(function() return bridge.HttpService:JSONEncode(self:report()) end)
         if not ok then self.notice="Report encoding failed";return false end
         if type(setclipboard)=="function" then
             local copied=pcall(setclipboard,raw)
             if copied then self.notice="Report copied to clipboard";return true end
         end
-        self:save()
-        self.notice="Clipboard unavailable; report saved locally"
+        local saved=self:save()
+        if saved then self.notice="Clipboard unavailable; report saved locally"
+        else self.notice="Clipboard unavailable; "..self.notice end
         return false
     end
     function t:setEnabled(on)
@@ -333,7 +286,6 @@ function Tests.new(Core,bridge,hub)
     end
     function t:close()
         if self.closed then return end
-        if self.pending then self:release("hub unload") end
         self:record("session_stopped",self:snapshot())
         self:save()
         self.active=false;self.closed=true

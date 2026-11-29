@@ -21,7 +21,7 @@ function Features.uniquePlan(plan)
     return result
 end
 function Features.new(Core, bridge, registry)
-    local f = { leases = Core.leases(), originalCombat = nil, combat = nil, flag = nil,
+    local f = { leases = Core.leases(), originalCombat = nil, combat = nil,
         nextReconcile = 0, configIdentity = {}, failures = {} }
     local function entry(target, key, value, kind)
         return { target = target, key = key, value = value, kind = kind }
@@ -30,34 +30,6 @@ function Features.new(Core, bridge, registry)
         if type(t) ~= "table" then return false end
         for _, key in ipairs(keys) do if not Core.finite(t[key]) then return false end end
         return true
-    end
-    function f:releaseFlag()
-        local flag = self.flag
-        self.flag = nil
-        if flag then bridge:restoreAttribute(flag.char, "WolfDbgNoStamina", true, flag.before) end
-    end
-    function f:flagCharacter(s, on)
-        -- 2415 reads this flag only inside IsStudio gates. Keep the independent
-        -- consumption leases, and never paint an ineffective flag as unlimited.
-        on=on and bridge:capability("debugStamina")
-        if self.flag and (not on or not s.alive or self.flag.char ~= s.char) then self:releaseFlag() end
-        if not on or self.flagConflict~=s.char then self.flagConflict=nil end
-        if on and s.alive then
-            if self.flagConflict==s.char then return false end
-            if self.flag then
-                if bridge:attribute(s.char,"WolfDbgNoStamina")==true then return true end
-                -- The game/another owner replaced our value. Never repeatedly
-                -- overwrite it; keep the independently valid config profile.
-                self.flag,self.flagConflict=nil,s.char
-                return false
-            end
-            local before=bridge:attribute(s.char,"WolfDbgNoStamina")
-            if bridge:setAttribute(s.char,"WolfDbgNoStamina",true) then
-                self.flag={char=s.char,before=before};return true
-            end
-            return false
-        end
-        return not on
     end
     function f:plan(id)
         local n = bridge:config("NeedsConfig")
@@ -152,51 +124,6 @@ function Features.new(Core, bridge, registry)
                 return native*1.35
             end))
             return plan
-        elseif id == "stamina" then
-            if not numeric(n, { "STAMINA_REGEN", "STAMINA_REGEN_DELAY", "STAMINA_SPRINT_DRAIN",
-                "STAMINA_JUMP_COST", "STAMINA_LOW_NEEDS" }) then return nil, "NeedsConfig stamina schema unavailable" end
-            local plan = {
-                entry(n,"STAMINA_REGEN",n.STAMINA_REGEN*3,"number"),
-                entry(n,"STAMINA_REGEN_DELAY",0,"number"),
-                entry(n,"STAMINA_SPRINT_DRAIN",0,"number"),
-                entry(n,"STAMINA_JUMP_COST",0,"number"),
-                entry(n,"STAMINA_LOW_NEEDS",1,"number"),
-            }
-            local flight = bridge:config("FlightConfig")
-            if numeric(flight, { "FLAP_DRAIN" }) then table.insert(plan,entry(flight,"FLAP_DRAIN",0,"number")) end
-            -- v2412 WolfController has distinct swim, climb and venom paths.
-            -- Change only recognised consumption inputs; preserve native
-            -- species abilities, immunity, resource values and damage rules.
-            local function zero(t,key)
-                if type(t)=="table" and Core.finite(t[key]) and t[key]>=0 then
-                    table.insert(plan,entry(t,key,0,"number"))
-                end
-            end
-            zero(n,"SWIM_DRAIN_MULT");zero(n,"WATER_DRAIN_NONSWIM")
-            -- v2412 NeedsConfig.BURST has its own finite DRAIN scalar.
-            -- Keep native start eligibility, speed, animation and stamina values.
-            zero(n.BURST,"DRAIN")
-            local passive=bridge:config("PassiveConfig")
-            local climber=passive and passive.CLIMBER
-            if type(climber)=="table" then
-                for level=1,3 do
-                    local profile=type(climber.levels)=="table" and climber.levels[level]
-                    if type(profile)=="table" then
-                        zero(profile,"drain")
-                        if profile.stamina=="drain" then table.insert(plan,entry(profile,"stamina","walk","string")) end
-                    end
-                end
-                if type(climber.CLIMB_SPRINT)=="table" then
-                    for species,profile in pairs(climber.CLIMB_SPRINT) do
-                        if type(species)=="string" then zero(profile,"DRAIN") end
-                    end
-                end
-            end
-            local venom=bridge:config("VenomConfig")
-            for _,key in ipairs({"SPRINT_DRAIN","OTHER_DRAIN","BITE_DRAIN"}) do zero(venom,key) end
-            local status=bridge:config("StatusConfig")
-            for _,key in ipairs({"STAMINA_BASE","STAMINA_PER_POINT"}) do zero(status and status.VENOM,key) end
-            return Features.uniquePlan(plan)
         elseif id == "attackSpeed" then
             local species=bridge:config("Species")
             if not bridge:capability("biteCadence") or type(species)~="table" or type(species.biteCooldown)~="function" then
@@ -466,9 +393,9 @@ function Features.new(Core, bridge, registry)
     function f:reconcile(s, now, force)
         if not force and now < self.nextReconcile then return end
         self.nextReconcile = now+1.25
-        for _, id in ipairs({ "reach","stamina","recovery","effects","mobility","speed","leap","climb","attackSpeed" }) do
+        for _, id in ipairs({ "reach","recovery","effects","mobility","speed","leap","climb","attackSpeed" }) do
             local dependencies = {
-                reach = {"CombatConfig"},stamina = {"NeedsConfig","FlightConfig","PassiveConfig","VenomConfig","StatusConfig"},
+                reach = {"CombatConfig"},
                 attackSpeed = {"Species"},
                 recovery = {"NeedsConfig"},effects = {"StatusConfig"},
                 mobility = {"NeedsConfig","StatusConfig"},speed = {"NeedsConfig"},
@@ -478,23 +405,6 @@ function Features.new(Core, bridge, registry)
             for _,name in ipairs(dependencies[id]) do
                 identity[name] = bridge:config(name) or false
                 if self.configIdentity[id] and self.configIdentity[id][name] ~= identity[name] then changed = true end
-            end
-            if id=="stamina" then
-                local passive=identity.PassiveConfig
-                local climb=type(passive)=="table" and type(passive.CLIMBER)=="table" and passive.CLIMBER
-                identity.climb=climb or false
-                identity.levels=climb and climb.levels or false
-                identity.sprint=climb and climb.CLIMB_SPRINT or false
-                identity.venom=type(identity.StatusConfig)=="table" and identity.StatusConfig.VENOM or false
-                identity.burst=type(identity.NeedsConfig)=="table" and identity.NeedsConfig.BURST or false
-                for _,name in ipairs({"climb","levels","sprint","venom","burst"}) do
-                    if self.configIdentity[id] and self.configIdentity[id][name]~=identity[name] then changed=true end
-                end
-                for level=1,3 do
-                    local name="climbLevel"..level
-                    identity[name]=climb and type(climb.levels)=="table" and climb.levels[level] or false
-                    if self.configIdentity[id] and self.configIdentity[id][name]~=identity[name] then changed=true end
-                end
             end
             local function reference(key,value)
                 identity[key]=value or false
@@ -518,22 +428,6 @@ function Features.new(Core, bridge, registry)
             elseif id=="reach" then
                 local combat=identity.CombatConfig
                 for _,key in ipairs({"HIT2","BITE_CONE_ADD"}) do reference(key,type(combat)=="table" and combat[key]) end
-            end
-            if id=="stamina" then
-                local sprint=identity.sprint
-                local count=0
-                if type(sprint)=="table" then
-                    for species,profile in pairs(sprint) do
-                        if type(species)=="string" then
-                            count+=1;reference("sprint:"..species,profile)
-                        end
-                    end
-                end
-                reference("sprintCount",count)
-                -- Removed profiles must also retire their ownership.
-                for key in pairs(self.configIdentity[id] or {}) do
-                    if type(key)=="string" and key:sub(1,7)=="sprint:" and identity[key]==nil then changed=true end
-                end
             end
             if changed then self.leases:release(id);self.failures[id] = nil end
             self.configIdentity[id] = identity
@@ -580,19 +474,9 @@ function Features.new(Core, bridge, registry)
             end
         end
         self:reconcileHippo(s)
-        local stamina = registry.byId.stamina
-        if not self:flagCharacter(s,stamina.requested and stamina.applied) and stamina.requested then
-            registry:ack("stamina",false,"PARTIAL","local config applied; character flag unavailable")
-        end
-        if stamina.requested and self.leases:valid("stamina") and not bridge:capability("debugStamina") then
-            registry:ack("stamina",true,"PARTIAL",s.serverTired and
-                "local drain controls applied; game reports server fatigue" or
-                "local drain controls applied; server fatigue and ability costs remain native")
-        end
     end
     function f:close()
         bridge:paintHippoGait(nil)
-        self:releaseFlag()
         self.leases:close()
     end
     return f

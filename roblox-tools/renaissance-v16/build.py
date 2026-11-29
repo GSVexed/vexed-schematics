@@ -3,7 +3,7 @@
 import hashlib,json,re
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
-VERSION='16.4.3-rc1'
+VERSION='16.5.0-rc1'
 DEST=ROOT.parent/f'feral-renaissance-v{VERSION}.lua'
 PROTECTED={
     'feral-renaissance-v16.3.2.lua':'2ff67bdc354de536eb3085828414709542c9da38c1e42b50f0fdc85052ab0ec8',
@@ -14,6 +14,8 @@ PROTECTED={
     'feral-renaissance-v16.4.1-exp1-loader.lua':'d2256f36f0340f3d18bb201613e12c9c1cab07537b35726b7eec0a33ff3871c5',
     'feral-renaissance-v16.4.2-rc1.lua':'3b06c5f8e3790f67b744b0a263fb58003481c007165183d8b0e0ae1e310f8f1e',
     'feral-renaissance-v16.4.2-rc1-loader.lua':'65dabd7cd958a961641c67d861faf193aa5eaba729c906c20e3f12497c4a1134',
+    'feral-renaissance-v16.4.3-rc1.lua':'90dc59c0f0720a2ddec91bc9336e34c5d11e63e1d5f91f76814c5f3666c67277',
+    'feral-renaissance-v16.4.3-rc1-loader.lua':'36ff6ce16e92f585d174f5f15a57804ff24ac90f73586174aa8559f2aab77887',
 }
 def sha(raw): return hashlib.sha256(raw).hexdigest()
 def build():
