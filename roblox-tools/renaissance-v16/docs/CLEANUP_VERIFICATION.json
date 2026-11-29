@@ -17,9 +17,17 @@
   "runtime_exit_code": 0,
   "compiled_files": 33,
   "loader_path": "roblox-tools/feral-renaissance-v16.5.0-rc1-loader.lua",
-  "hosted_validation": "pending",
+  "hosted_validation": {
+    "run_id": 46238022763,
+    "commit": "eaf299737dacab7cd3caad730c359c1b6f79c432",
+    "conclusion": "success",
+    "client_job_id": 141268273781,
+    "helper_job_id": 141268274056,
+    "client_scenarios": 239,
+    "helper_transition_cycles": 10000
+  },
   "pc_deployment": "pending readiness check",
-  "helper_installation": "not performed by this source release",
+  "helper_installation": "pending scoped installation; installer now accepts16.5 reports and can require the exact client fingerprint",
   "live_gameplay_verified": false,
   "live_frame_time_improvement_measured": false,
   "limits": [
@@ -27,5 +35,12 @@
     "The endurance workaround was removed as unverified, not proved universally impossible.",
     "Source-only helper idle-write fix does not establish installation on the PC.",
     "Historical16.3.1 report is not release verification."
-  ]
+  ],
+  "loader_commit": "eaf299737dacab7cd3caad730c359c1b6f79c432",
+  "remote_bytes_verified": true,
+  "pc_readiness": {
+    "run_id": 46237745753,
+    "status": "ONE_CONNECTED_CLIENT",
+    "authenticated": true
+  }
 }

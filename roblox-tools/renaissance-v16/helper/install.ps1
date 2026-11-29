@@ -1,4 +1,5 @@
 # Scoped, on-demand installation of a reversible user-level input helper.
+param([string]$ExpectedClientVersion='', [string]$ExpectedSourceFingerprint='')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $taskName='FERAL Left Hold Bridge (on demand)'
@@ -39,7 +40,9 @@ $workspace=$null
 foreach ($f in @($reports | Sort-Object LastWriteTimeUtc -Descending | Select-Object -Unique)) {
     try {
         $r=[IO.File]::ReadAllText($f.FullName)|ConvertFrom-Json
-        if ($r.schema -ceq 'FERAL_RENAISSANCE_TESTS_V1' -and $r.version -cmatch '^16\.(2|3|4)\.[0-9]+(-rc[0-9]+)?$') {$workspace=$f.DirectoryName;break}
+        $versionMatches=(!$ExpectedClientVersion -or $r.version -ceq $ExpectedClientVersion)
+        $fingerprintMatches=(!$ExpectedSourceFingerprint -or $r.sourceFingerprint -ceq $ExpectedSourceFingerprint)
+        if ($r.schema -ceq 'FERAL_RENAISSANCE_TESTS_V1' -and $r.version -cmatch '^16\.(2|3|4|5)\.[0-9]+(-rc[0-9]+)?$' -and $versionMatches -and $fingerprintMatches) {$workspace=$f.DirectoryName;break}
     } catch {}
 }
 if (!$workspace) {throw 'Recent matching hub report not found in the existing workspace'}
@@ -68,14 +71,19 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rollback.ps1') -Destination (Jo
 $backupExe=Join-Path $backup 'FERALLeftHoldBridge.exe'
 $backupHash=if(Test-Path -LiteralPath $backupExe){(Get-FileHash -LiteralPath $backupExe -Algorithm SHA256).Hash.ToLowerInvariant()}else{$null}
 [IO.File]::WriteAllText((Join-Path $backup 'manifest.json'),(@{exe_sha256=$backupHash}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
-try {
+$expectedExe=[IO.Path]::GetFullPath($exe)
 $previous=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+if ($previous -and (@($previous.Actions).Count -ne 1 -or
+    [string]::IsNullOrWhiteSpace($previous.Actions[0].Execute) -or
+    [IO.Path]::GetFullPath($previous.Actions[0].Execute) -ine $expectedExe)) {
+    throw 'Existing scheduled task action differs; refusing to stop or replace an unrelated task'
+}
+try {
 if ($previous) {
     if ($previous.State -eq 'Running') {Stop-ScheduledTask -TaskName $taskName;Start-Sleep -Milliseconds 300}
 }
 # The one-shot scheduled task can report Ready after launching its UI process.
 # Stop only the verified FERAL helper executable in this same user session.
-$expectedExe=[IO.Path]::GetFullPath($exe)
 $running=@(Get-CimInstance Win32_Process -Filter "Name='FERALLeftHoldBridge.exe'" |
     Where-Object {$_.SessionId -eq $client.SessionId})
 foreach ($p in $running) {
@@ -112,7 +120,7 @@ if (!$ready) {Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContin
 Write-Output 'FERAL_LEFT_HOLD_INSTALL=RUNNING_INTERACTIVE'
 Write-Output 'FERAL_LEFT_HOLD_AUTOSTART=NONE'
 Write-Output 'FERAL_LEFT_HOLD_EMERGENCY_TOGGLE=CTRL_ALT_F12'
-$receipt=[ordered]@{schema='FERAL_LEFT_HOLD_INSTALL_V2';version='16.4.0-rc1';utc=[DateTime]::UtcNow.ToString('o');
+$receipt=[ordered]@{schema='FERAL_LEFT_HOLD_INSTALL_V2';version='16.4.0-rc1';client_release='16.5.0-rc1';utc=[DateTime]::UtcNow.ToString('o');
     status='RUNNING_INTERACTIVE';source_sha256=(Get-FileHash -LiteralPath (Join-Path $dir 'LeftHoldBridge.cs') -Algorithm SHA256).Hash.ToLowerInvariant();
     exe_sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant();
     rollback_available=($null -ne $backupHash);autostart=$false;gameplay_actions=0}
