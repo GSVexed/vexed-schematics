@@ -26,4 +26,4 @@ python3 roblox-tools/renaissance-v16/run_tests.py --luau /path/to/luau --compile
 
 The loader pins an immutable source commit and checks the bundle identity before replacing an active hub. The release gate requires the loader, all expected modules, deterministic artifacts and passing behavioral scenarios. Mocked checks do not prove live gameplay results or a real FPS improvement.
 
-The Windows helper source includes the previous idle-write fix. PC installation is tracked separately in the release verification record; a source change alone is not evidence of installation.
+The Windows helper source includes the idle-write fix and its installer accepts the 16.5 release. Installation and gameplay checks are separate from source/build validation; see the [helper notes](helper/IDLE_FIX.md).

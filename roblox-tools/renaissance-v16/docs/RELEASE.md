@@ -18,6 +18,14 @@ The retained hub has 27 registry entries and 30 source modules. Territory remain
 
 Use the [16.5.0-rc1 launcher](../../feral-renaissance-v16.5.0-rc1-loader.lua) provided with this release. The launcher pins source commit `68e4fd0fc37bda2c6698df05b0c6bccb6282250d`. Its source commit and validation receipts are recorded in `CLEANUP_VERIFICATION.json`. Earlier launchers remain immutable and continue to load their original versions.
 
+For a future session, run this exact immutable launcher:
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/eaf299737dacab7cd3caad730c359c1b6f79c432/roblox-tools/feral-renaissance-v16.5.0-rc1-loader.lua"))()
+```
+
+Press **Right Shift** to open or close the menu.
+
 ## Rollback
 
 The previous 16.4.3 release remains available from its original immutable launcher:
@@ -32,4 +40,6 @@ For an installed desktop helper, the existing `%LOCALAPPDATA%\FERALInputBridge\r
 
 The current local gate passes **239/239 behavioral scenarios**, compiles **33 files**, and checks all **30 source modules**. The current report records fresh official-Luau compilation and behavioral scenarios, including disabled-visual allocation, settings migration, diagnostic failures, injected cleanup failures and loader failure handling. Earlier test counts describe earlier releases; the new suite removes retired behavior tests and adds regression coverage for the cleanup.
 
-A passing mocked suite establishes tested code behavior. Live server acceptance, sustained gameplay, damage/recovery effectiveness and real frame-time improvements still need direct observation. The old local report from 16.3.1 is historical evidence and cannot verify this release.
+A passing mocked suite establishes tested code behavior. [Hosted launcher validation](https://github.com/GSVexed/vexed-schematics/actions/runs/46238022763) and [hosted installer validation](https://github.com/GSVexed/vexed-schematics/actions/runs/46238295169) passed. Their public run identities are recorded in `CLEANUP_VERIFICATION.json`.
+
+These build checks do not establish live server acceptance, sustained gameplay, damage/recovery effectiveness or an FPS improvement. PC installation and diagnostic records are maintained separately from this public source-validation record.

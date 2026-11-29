@@ -17,6 +17,7 @@
   "runtime_exit_code": 0,
   "compiled_files": 33,
   "loader_path": "roblox-tools/feral-renaissance-v16.5.0-rc1-loader.lua",
+  "loader_commit": "eaf299737dacab7cd3caad730c359c1b6f79c432",
   "hosted_validation": {
     "run_id": 46238022763,
     "commit": "eaf299737dacab7cd3caad730c359c1b6f79c432",
@@ -26,21 +27,19 @@
     "client_scenarios": 239,
     "helper_transition_cycles": 10000
   },
-  "pc_deployment": "pending readiness check",
-  "helper_installation": "pending scoped installation; installer now accepts16.5 reports and can require the exact client fingerprint",
+  "remote_bytes_verified": true,
   "live_gameplay_verified": false,
   "live_frame_time_improvement_measured": false,
+  "scope": "Source, packaging and public hosted validation; PC diagnostics are recorded separately.",
+  "helper_installer_validation": {
+    "commit": "a008b6dfe29dd8ab9fccb3087023d43e584098dc",
+    "run_id": 46238295169,
+    "conclusion": "success"
+  },
   "limits": [
-    "Tests use a mocked Roblox client; they do not prove live server acceptance.",
+    "The behavioral scenarios use a mocked Roblox client; they do not prove live server acceptance.",
     "The endurance workaround was removed as unverified, not proved universally impossible.",
-    "Source-only helper idle-write fix does not establish installation on the PC.",
-    "Historical16.3.1 report is not release verification."
-  ],
-  "loader_commit": "eaf299737dacab7cd3caad730c359c1b6f79c432",
-  "remote_bytes_verified": true,
-  "pc_readiness": {
-    "run_id": 46237745753,
-    "status": "ONE_CONNECTED_CLIENT",
-    "authenticated": true
-  }
+    "Bundle size is measured; live frame-time improvement is not measured.",
+    "A passing helper build does not by itself establish installation or successful gameplay on a particular PC."
+  ]
 }
