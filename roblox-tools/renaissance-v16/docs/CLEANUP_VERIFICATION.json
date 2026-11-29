@@ -1,0 +1,31 @@
+{
+  "version": "16.5.0-rc1",
+  "source_commit": "68e4fd0fc37bda2c6698df05b0c6bccb6282250d",
+  "source_baseline_commit": "a2158f1a221c76406de3461ae63cc471e69c465f",
+  "bundle_sha256": "3383c609c1c2aa71e8853da4065d8683d9029e052ae9412c54439d58d0271f1a",
+  "bundle_bytes": 614448,
+  "previous_bundle_bytes": 632803,
+  "bundle_bytes_removed": 18355,
+  "module_count": 30,
+  "registry_entries": 27,
+  "official_luau_commit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "local_regressions": {
+    "total": 239,
+    "passed": 239,
+    "failed": 0
+  },
+  "runtime_exit_code": 0,
+  "compiled_files": 33,
+  "loader_path": "roblox-tools/feral-renaissance-v16.5.0-rc1-loader.lua",
+  "hosted_validation": "pending",
+  "pc_deployment": "pending readiness check",
+  "helper_installation": "not performed by this source release",
+  "live_gameplay_verified": false,
+  "live_frame_time_improvement_measured": false,
+  "limits": [
+    "Tests use a mocked Roblox client; they do not prove live server acceptance.",
+    "The endurance workaround was removed as unverified, not proved universally impossible.",
+    "Source-only helper idle-write fix does not establish installation on the PC.",
+    "Historical16.3.1 report is not release verification."
+  ]
+}

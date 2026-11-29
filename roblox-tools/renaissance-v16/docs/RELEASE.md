@@ -16,7 +16,7 @@ The retained hub has 27 registry entries and 30 source modules. Territory remain
 
 ## Loading
 
-Use the pinned 16.5.0-rc1 launcher provided with this release. Its source commit and validation receipts are recorded in `CLEANUP_VERIFICATION.json`. Earlier launchers remain immutable and continue to load their original versions.
+Use the [16.5.0-rc1 launcher](../../feral-renaissance-v16.5.0-rc1-loader.lua) provided with this release. The launcher pins source commit `68e4fd0fc37bda2c6698df05b0c6bccb6282250d`. Its source commit and validation receipts are recorded in `CLEANUP_VERIFICATION.json`. Earlier launchers remain immutable and continue to load their original versions.
 
 ## Rollback
 
@@ -30,6 +30,6 @@ For an installed desktop helper, the existing `%LOCALAPPDATA%\FERALInputBridge\r
 
 ## Evidence and limits
 
-The current report records fresh official-Luau compilation and behavioral scenarios, including disabled-visual allocation, settings migration, diagnostic failures, injected cleanup failures and loader failure handling. Earlier test counts describe earlier releases; the new suite removes retired behavior tests and adds regression coverage for the cleanup.
+The current local gate passes **239/239 behavioral scenarios**, compiles **33 files**, and checks all **30 source modules**. The current report records fresh official-Luau compilation and behavioral scenarios, including disabled-visual allocation, settings migration, diagnostic failures, injected cleanup failures and loader failure handling. Earlier test counts describe earlier releases; the new suite removes retired behavior tests and adds regression coverage for the cleanup.
 
 A passing mocked suite establishes tested code behavior. Live server acceptance, sustained gameplay, damage/recovery effectiveness and real frame-time improvements still need direct observation. The old local report from 16.3.1 is historical evidence and cannot verify this release.
