@@ -190,7 +190,15 @@ local function setup(options)
         local controller = program() self:drain() return controller
     end
     function fixture:tag(id)
-        local tag = pg:FindFirstChild("VexedJailbreakName_" .. tostring(id))
+        local tag
+        for _, player in ipairs(self.players) do
+            if player.UserId == id and player.Character then
+                for _, part in ipairs(player.Character:GetChildren()) do
+                    tag = part:FindFirstChild("VexedJailbreakName_" .. tostring(id))
+                    if tag then break end
+                end
+            end
+        end
         return tag, tag and tag:FindFirstChild("Name")
     end
     return fixture
@@ -199,6 +207,7 @@ end
 local f = setup()
 local c = f:execute()
 local tag, label = f:tag(2)
+check(not tag:IsDescendantOf(f.pg) and not label.Active and not label.Interactable, "World labels introduced PlayerGui input surfaces")
 check(label.Text == "Raven  \194\183  $12,500", "Criminal bounty missing or incorrectly formatted")
 check(select(2, f:tag(3)).Text == "Officer", "Police should not show a bounty")
 check(not f:tag(1), "Local player was included")
@@ -238,8 +247,9 @@ check(f.unrelatedGui.Enabled, "Unrelated purchase window was affected")
 local again = f:execute()
 check(not c.running and again.running and f.hooks == 0, "Reload installed hooks or left the old instance running")
 local names = 0
-for _, child in ipairs(f.pg:GetChildren()) do if child.Name:find("VexedJailbreakName_", 1, true) then names = names + 1 end end
+for _, player in ipairs(f.players) do if f:tag(player.UserId) then names = names + 1 end end
 check(names == 3, "Reload duplicated overhead labels")
+for _, child in ipairs(f.pg:GetChildren()) do check(not child.Name:find("VexedJailbreakName_", 1, true), "Reload added PlayerGui labels") end
 again.Destroy() f:drain()
 check(f.lp.CameraMaxZoomDistance == 60 and not f:tag(2), "Unload did not restore zoom and remove visuals")
 check(hp.DisplayDistanceType == "Viewer", "Unload did not restore native humanoid display")

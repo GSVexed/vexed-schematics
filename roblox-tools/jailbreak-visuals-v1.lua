@@ -1,4 +1,4 @@
--- Jailbreak Visuals v1.1.1. No menu. Built against the captured v1592 client.
+-- Jailbreak Visuals v1.1.2. No menu. Built against the captured v1592 client.
 -- Outlines and names use Roblox rendering; there are no per-player frame loops.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 245662005 and game.PlaceId ~= 606849621 then return end
@@ -13,10 +13,10 @@ local env = type(getgenv) == "function" and getgenv() or _G
 local previous = env.VEXED_JAILBREAK_VISUALS
 if type(previous) == "table" and type(previous.Destroy) == "function" then previous.Destroy() end
 
-local VERSION = "1.1.1"
+local VERSION = "1.1.2"
 local ZOOM_LIMIT = 100000
 local NEUTRAL = Color3.fromRGB(222, 226, 235)
-local root, bountySource, bountyConnection, playerGui
+local root, bountySource, bountyConnection
 local bountyMap = {}
 local connections, entries = {}, {}
 local originalZoom = localPlayer.CameraMaxZoomDistance
@@ -213,12 +213,7 @@ refresh = function(entry)
         highlight.Parent = root
         entry.highlight = highlight
     end
-    playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
-    if not playerGui then
-        if entry.tag then entry.tag:Destroy() entry.tag, entry.label = nil, nil end
-        return
-    end
-    if not entry.tag or entry.tag.Parent ~= playerGui then
+    if not entry.tag or entry.tag.Parent ~= anchor then
         if entry.tag then entry.tag:Destroy() end
         local tag = Instance.new("BillboardGui")
         tag.Name = "VexedJailbreakName_" .. tostring(player.UserId)
@@ -229,6 +224,7 @@ refresh = function(entry)
         local label = Instance.new("TextLabel")
         label.Name = "Name"
         label.BackgroundTransparency, label.BorderSizePixel = 1, 0
+        label.Active, label.Selectable, label.Interactable = false, false, false
         label.Size, label.Position = UDim2.new(1, -12, 1, -8), UDim2.fromOffset(6, 0)
         label.Font, label.TextSize = Enum.Font.GothamMedium, 14
         label.TextScaled, label.TextWrapped, label.RichText = false, false, false
@@ -236,7 +232,7 @@ refresh = function(entry)
         label.TextStrokeColor3, label.TextStrokeTransparency = Color3.fromRGB(9, 12, 18), 0.3
         label.TextColor3 = teamColor(player)
         label.Parent = tag
-        tag.Parent = playerGui
+        tag.Parent = anchor
         entry.tag, entry.label = tag, label
     end
     entry.tag.Adornee = anchor
