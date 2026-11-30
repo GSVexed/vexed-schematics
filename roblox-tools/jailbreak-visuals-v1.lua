@@ -1,4 +1,4 @@
--- Jailbreak Visuals v1.1.0. No menu. Built against the captured v1592 client.
+-- Jailbreak Visuals v1.1.1. No menu. Built against the captured v1592 client.
 -- Outlines and names use Roblox rendering; there are no per-player frame loops.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 245662005 and game.PlaceId ~= 606849621 then return end
@@ -13,8 +13,8 @@ local env = type(getgenv) == "function" and getgenv() or _G
 local previous = env.VEXED_JAILBREAK_VISUALS
 if type(previous) == "table" and type(previous.Destroy) == "function" then previous.Destroy() end
 
-local VERSION = "1.1.0"
-local ZOOM_LIMIT = 1000000
+local VERSION = "1.1.1"
+local ZOOM_LIMIT = 100000
 local NEUTRAL = Color3.fromRGB(222, 226, 235)
 local root, bountySource, bountyConnection, playerGui
 local bountyMap = {}
@@ -270,14 +270,18 @@ local function add(player)
     refresh(entry)
 end
 
-local zoomQueued = false
+local zoomQueued, zoomWriting, zoomApplied = false, false, nil
 local function unlockZoom()
-    if controller.running and localPlayer.CameraMaxZoomDistance < ZOOM_LIMIT then
-        localPlayer.CameraMaxZoomDistance = ZOOM_LIMIT
+    local target = zoomApplied or ZOOM_LIMIT
+    if controller.running and not zoomWriting and localPlayer.CameraMaxZoomDistance < target then
+        zoomWriting = true
+        local ok = pcall(function() localPlayer.CameraMaxZoomDistance = target end)
+        if ok then zoomApplied = math.min(ZOOM_LIMIT, localPlayer.CameraMaxZoomDistance) end
+        zoomWriting = false
     end
 end
 connect(localPlayer:GetPropertyChangedSignal("CameraMaxZoomDistance"), function()
-    if zoomQueued or not controller.running then return end
+    if zoomQueued or zoomWriting or not controller.running then return end
     zoomQueued = true
     task.defer(function() zoomQueued = false unlockZoom() end)
 end)
@@ -343,7 +347,7 @@ function controller.Destroy()
     for player in pairs(entries) do players[#players + 1] = player end
     for _, player in ipairs(players) do remove(player) end
     if root then root:Destroy() end
-    if localPlayer.CameraMaxZoomDistance == ZOOM_LIMIT then localPlayer.CameraMaxZoomDistance = originalZoom end
+    if zoomApplied and localPlayer.CameraMaxZoomDistance == zoomApplied then localPlayer.CameraMaxZoomDistance = originalZoom end
     if env.VEXED_JAILBREAK_VISUALS == controller then env.VEXED_JAILBREAK_VISUALS = nil end
 end
 

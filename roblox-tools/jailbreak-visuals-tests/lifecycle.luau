@@ -31,7 +31,15 @@ local function new(class, name, parent, props)
         end,
         __newindex = function(self, key, item)
             local old = self._props[key]
-            if old == item then return end
+            local requested = item
+            if key == "CameraMaxZoomDistance" then
+                self._props.zoomWriteCount = (self._props.zoomWriteCount or 0) + 1
+                if self._props.nativeZoomCap then item = math.min(item, self._props.nativeZoomCap) end
+            end
+            if old == item then
+                if requested ~= item and self._props.notifyClampedWrites then event(self, "property:" .. key):Fire() end
+                return
+            end
             self._props[key] = item
             if key == "Parent" then
                 if old then
@@ -115,6 +123,7 @@ local function setup(options)
             Team = team, TeamColor = team.TeamColor, Neutral = false, CameraMaxZoomDistance = 60})
     end
     local lp = player(1, "Local", police)
+    if options.nativeZoomCap then lp.nativeZoomCap, lp.notifyClampedWrites = options.nativeZoomCap, true end
     local pg = new("PlayerGui", "PlayerGui", lp)
     local others = {player(2, "Raven", criminalTeam), player(3, "Officer", police), player(4, "Prisoner", prisoner)}
     fixture.players = {lp, others[1], others[2], others[3]}
@@ -250,5 +259,16 @@ for _, height in ipairs({100, 500, 120, 520}) do
     check(f.kaliWindow.Size[2] == height, "Add-on interfered with another hub resizing")
 end
 check(setup({wrongGame = true}):execute() == nil, "Wrong game guard failed")
+local clamped = setup({nativeZoomCap = 50000})
+local bounded = clamped:execute()
+check(clamped.lp.CameraMaxZoomDistance == 50000, "Native zoom clamp was not honoured")
+local writes = clamped.lp.zoomWriteCount
+for _ = 1, 3 do
+    check(coroutine.resume(clamped.workers[1]), "Clamped zoom maintenance failed")
+    clamped:drain()
+end
+check(clamped.lp.zoomWriteCount == writes, "Clamped zoom generated endless retries")
+bounded.Destroy() clamped:drain()
+check(clamped.lp.CameraMaxZoomDistance == 60, "Native zoom clamp prevented cleanup")
 print("PASS: bounty updates and team changes; respawn, partial streaming and revival;")
-print("      zoom reset, hook-free nitro handling, legacy restoration, Kali resizing, reload and unload.")
+print("      bounded zoom retries, hook-free nitro handling, legacy restoration, Kali resizing, reload and unload.")

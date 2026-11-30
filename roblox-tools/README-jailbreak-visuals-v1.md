@@ -1,4 +1,4 @@
-# Jailbreak Visuals v1.1.0
+# Jailbreak Visuals v1.1.1
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/jailbreak-visuals-v1.lua"))()
@@ -6,7 +6,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schemat
 
 A menu-free visual add-on for Jailbreak. Each other player gets a hollow, through-wall outline in their actual team colour. One compact matching name sits above the head; criminals also show a known current bounty, formatted with commas. No health, distance, boxes, or body-centred text are added.
 
-The native camera zoom allowance increases to 1,000,000 studs. The script re-applies the allowance after resets and retains the existing camera controls. There is no script distance cutoff for names or outlines. Roblox streaming, geometry rendering and highlight allocation still determine what can actually be drawn; a character that is absent from the client cannot be outlined.
+The native camera zoom allowance uses the supported maximum (100,000 studs in the current client). The setter remembers the accepted engine limit and ignores its own property-change signals, preventing a clamp from generating endless deferred updates. The script re-applies the allowance after resets and retains the existing camera controls. There is no script distance cutoff for names or outlines. Roblox streaming, geometry rendering and highlight allocation still determine what can actually be drawn; a character that is absent from the client cannot be outlined.
 
 ## Bounty and popup behaviour
 
