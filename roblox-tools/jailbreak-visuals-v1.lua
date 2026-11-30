@@ -1,4 +1,4 @@
--- Jailbreak Visuals v1.0.0. No menu. Built against the captured v1592 client.
+-- Jailbreak Visuals v1.1.0. No menu. Built against the captured v1592 client.
 -- Outlines and names use Roblox rendering; there are no per-player frame loops.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 245662005 and game.PlaceId ~= 606849621 then return end
@@ -13,7 +13,7 @@ local env = type(getgenv) == "function" and getgenv() or _G
 local previous = env.VEXED_JAILBREAK_VISUALS
 if type(previous) == "table" and type(previous.Destroy) == "function" then previous.Destroy() end
 
-local VERSION = "1.0.0"
+local VERSION = "1.1.0"
 local ZOOM_LIMIT = 1000000
 local NEUTRAL = Color3.fromRGB(222, 226, 235)
 local root, bountySource, bountyConnection, playerGui
@@ -22,6 +22,30 @@ local connections, entries = {}, {}
 local originalZoom = localPlayer.CameraMaxZoomDistance
 local controller = {version = VERSION, running = true, nitroBlocked = 0}
 env.VEXED_JAILBREAK_VISUALS = controller
+
+-- Retire only the old add-on's hook. Preserve any later hook installed by another hub.
+local legacyHooks = env.VEXED_JAILBREAK_NITRO_HOOKS
+if type(legacyHooks) == "table" then
+    local hook = type(hookfunction) == "function" and hookfunction or env.hookfunction
+    local getUpvalues = debug and debug.getupvalues
+    for target, record in pairs(legacyHooks) do
+        if type(record) == "table" then
+            record.owner, record.boosting = nil, nil
+            if type(hook) == "function" and type(getUpvalues) == "function" and type(record.original) == "function" then
+                local ok, values = pcall(getUpvalues, target)
+                local isOurs = false
+                if ok and type(values) == "table" then
+                    for _, value in pairs(values) do if value == record then isOurs = true break end end
+                end
+                if isOurs then
+                    local restored = pcall(hook, target, record.original)
+                    if restored then legacyHooks[target] = nil end
+                end
+            end
+        end
+    end
+    if next(legacyHooks) == nil then env.VEXED_JAILBREAK_NITRO_HOOKS = nil end
+end
 
 local function disconnect(bucket)
     for _, connection in ipairs(bucket) do connection:Disconnect() end
@@ -259,9 +283,8 @@ connect(localPlayer:GetPropertyChangedSignal("CameraMaxZoomDistance"), function(
 end)
 unlockZoom()
 
--- The captured client opens NitroShopGui from VehicleUtils.NitroShopVisible.
--- Its automatic empty-fuel request occurs after the vehicle's Nitro flag is set.
-local vehicleUtils, nitroGui, nitroGuiConnection, nitroHook
+-- Observe only NitroShopGui. Do not replace functions or handle another hub's GUI.
+local vehicleUtils, nitroGui, nitroGuiConnection
 local nitroClosing = false
 local function boosting()
     if not vehicleUtils or type(vehicleUtils.GetLocalVehiclePacket) ~= "function" then return false end
@@ -271,10 +294,22 @@ end
 local function dismissNitro()
     if nitroClosing or not controller.running or not nitroGui or not nitroGui.Enabled or not boosting() then return end
     nitroClosing = true
+    local closingGui = nitroGui
     nitroGui.Enabled = false
+    controller.nitroBlocked = controller.nitroBlocked + 1
     task.defer(function()
-        if controller.running and vehicleUtils and type(vehicleUtils.NitroShopVisible) == "function" then
-            pcall(vehicleUtils.NitroShopVisible, false)
+        if controller.running and closingGui == nitroGui then
+            local container = closingGui:FindFirstChild("Container")
+            local button = container and container:FindFirstChild("Close")
+            local fire = type(firesignal) == "function" and firesignal or env.firesignal
+            local closed = false
+            if button and button:IsA("GuiButton") and type(fire) == "function" then
+                closed = pcall(fire, button.MouseButton1Down)
+            end
+            -- This closes the same native nitro window through its existing API.
+            if not closed and vehicleUtils and type(vehicleUtils.NitroShopVisible) == "function" then
+                pcall(vehicleUtils.NitroShopVisible, false)
+            end
         end
         nitroClosing = false
     end)
@@ -295,37 +330,6 @@ local function bindNitro()
         nitroGui = candidate and candidate:IsA("ScreenGui") and candidate or nil
         if nitroGui then nitroGuiConnection = nitroGui:GetPropertyChangedSignal("Enabled"):Connect(dismissNitro) end
     end
-    if not nitroHook and vehicleUtils and type(vehicleUtils.NitroShopVisible) == "function" then
-        local hook = type(hookfunction) == "function" and hookfunction or env.hookfunction
-        if type(hook) == "function" then
-            local registry = env.VEXED_JAILBREAK_NITRO_HOOKS
-            if type(registry) ~= "table" then registry = {} env.VEXED_JAILBREAK_NITRO_HOOKS = registry end
-            local target = vehicleUtils.NitroShopVisible
-            local installed = registry[target]
-            if not installed then
-                installed = {owner = nil, boosting = nil}
-                local original
-                local function filtered(show, ...)
-                    local owner = installed.owner
-                    if owner and owner.running and show and installed.boosting and installed.boosting() then
-                        owner.nitroBlocked = owner.nitroBlocked + 1
-                        return nil
-                    end
-                    return original(show, ...)
-                end
-                local ok, value = pcall(hook, target, filtered)
-                if ok and type(value) == "function" then
-                    original = value
-                    installed.original = original
-                    registry[target] = installed
-                else installed = nil end
-            end
-            if installed then
-                installed.owner, installed.boosting = controller, boosting
-                nitroHook = installed
-            end
-        end
-    end
     dismissNitro()
 end
 
@@ -335,7 +339,6 @@ function controller.Destroy()
     disconnect(connections)
     if bountyConnection then bountyConnection:Disconnect() end
     if nitroGuiConnection then nitroGuiConnection:Disconnect() end
-    if nitroHook and nitroHook.owner == controller then nitroHook.owner, nitroHook.boosting = nil, nil end
     local players = {}
     for player in pairs(entries) do players[#players + 1] = player end
     for _, player in ipairs(players) do remove(player) end

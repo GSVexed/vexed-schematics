@@ -26,7 +26,7 @@ local function new(class, name, parent, props)
             if methods[key] then return methods[key] end
             if key == "ChildAdded" or key == "ChildRemoved" or key == "AncestryChanged"
                 or key == "HealthChanged" or key == "CharacterAdded" or key == "CharacterRemoving"
-                or key == "PlayerAdded" or key == "PlayerRemoving" then return event(self, key) end
+                or key == "PlayerAdded" or key == "PlayerRemoving" or key == "MouseButton1Down" then return event(self, key) end
             return self._props[key]
         end,
         __newindex = function(self, key, item)
@@ -60,6 +60,7 @@ end
 function methods:IsA(class)
     return self.ClassName == class or (class == "BasePart" and self.ClassName == "Part")
         or (class == "ValueBase" and (self.ClassName == "NumberValue" or self.ClassName == "StringValue"))
+        or (class == "GuiButton" and (self.ClassName == "TextButton" or self.ClassName == "ImageButton"))
 end
 function methods:IsDescendantOf(parent)
     local value = self.Parent
@@ -132,23 +133,42 @@ local function setup(options)
     local vehicle = new("Folder", "Vehicle", services.ReplicatedStorage)
     local module = new("ModuleScript", "VehicleUtils", vehicle)
     local nitroGui = new("ScreenGui", "NitroShopGui", pg, {Enabled = false})
+    local nitroContainer = new("Frame", "Container", nitroGui)
+    local closeButton = new("TextButton", "Close", nitroContainer)
     local unrelatedGui = new("ScreenGui", "UnrelatedPurchaseWindow", pg, {Enabled = true})
+    local kaliGui = new("ScreenGui", "Kali", pg)
+    local kaliWindow = new("Frame", "Main", kaliGui, {Size = {550, 500}})
     fixture.packet, fixture.nativeRequests, fixture.hooks = {Nitro = false}, 0, 0
     local replacement
     local function native(show) fixture.nativeRequests = fixture.nativeRequests + 1 nitroGui.Enabled = show end
+    closeButton.MouseButton1Down:Connect(function() native(false) end)
     local function target(...) if replacement then return replacement(...) else return native(...) end end
     local utils = {NitroShopVisible = target, GetLocalVehiclePacket = function() return fixture.packet end}
     env.require = function(value) check(value == module, "Unexpected module execution") return utils end
-    env.hookfunction = options.noHook and false or function(fn, filtered)
-        check(fn == target and not replacement, "Duplicate or unrelated hook")
+    env.hookfunction = function(fn, filtered)
+        check(fn == target, "Unrelated hook")
         fixture.hooks = fixture.hooks + 1
+        local previous = replacement or native
         replacement = filtered
-        return native
+        return previous
     end
-    if options.noHook then env.hookfunction = false end
+    env.firesignal = function(event, ...) event:Fire(...) end
+    if options.noSignal then env.firesignal = false end
+    env.debug = table.clone(debug)
+    env.debug.getupvalues = function(fn)
+        if fn == target and fixture.legacyRecord then return {fixture.legacyRecord, native} end
+        return {}
+    end
+    if options.legacy then
+        local record = {owner = {running = true}, original = native}
+        replacement = function(show) if record.owner and show then return end return native(show) end
+        fixture.legacyRecord = record
+        env.VEXED_JAILBREAK_NITRO_HOOKS = {[target] = record}
+    end
     fixture.lp, fixture.pg, fixture.others, fixture.source = lp, pg, others, source
     fixture.criminalTeam, fixture.police, fixture.nitroGui = criminalTeam, police, nitroGui
     fixture.unrelatedGui, fixture.utils, fixture.character = unrelatedGui, utils, character
+    fixture.kaliWindow = kaliWindow
     function fixture:drain()
         local n = 0
         while #pending > 0 do
@@ -173,7 +193,7 @@ local tag, label = f:tag(2)
 check(label.Text == "Raven  \194\183  $12,500", "Criminal bounty missing or incorrectly formatted")
 check(select(2, f:tag(3)).Text == "Officer", "Police should not show a bounty")
 check(not f:tag(1), "Local player was included")
-check(f.hooks == 1, "Nitro filter not installed")
+check(f.hooks == 0 and not f.env.VEXED_JAILBREAK_NITRO_HOOKS, "Fresh start installed a game-function hook")
 f.rows = {{UserId = 2, Bounty = 1234567}} f.source.Value = "second"
 check(label.Text == "Raven  \194\183  $1,234,567", "Live bounty update failed")
 f.source.Value = "invalid"
@@ -198,13 +218,16 @@ f.lp.CameraMaxZoomDistance = 40 f:drain()
 check(f.lp.CameraMaxZoomDistance > 10000, "Zoom reset was not repaired")
 local requests = f.nativeRequests
 f.packet.Nitro = true f.utils.NitroShopVisible(true, true)
-check(f.nativeRequests == requests and not f.nitroGui.Enabled, "Automatic nitro popup was not suppressed")
+f:drain()
+check(not f.nitroGui.Enabled, "Automatic nitro popup was not suppressed")
+check(f.hooks == 0 and f.kaliWindow.Size[2] == 500, "Nitro handling changed another hub or hooked a function")
+requests = f.nativeRequests
 f.packet.Nitro = false f.utils.NitroShopVisible(true, true)
 check(f.nativeRequests == requests + 1 and f.nitroGui.Enabled, "Manual nitro shop stopped working")
 f.utils.NitroShopVisible(false)
 check(f.unrelatedGui.Enabled, "Unrelated purchase window was affected")
 local again = f:execute()
-check(not c.running and again.running and f.hooks == 1, "Reload stacked hooks or left the old instance running")
+check(not c.running and again.running and f.hooks == 0, "Reload installed hooks or left the old instance running")
 local names = 0
 for _, child in ipairs(f.pg:GetChildren()) do if child.Name:find("VexedJailbreakName_", 1, true) then names = names + 1 end end
 check(names == 3, "Reload duplicated overhead labels")
@@ -213,9 +236,19 @@ check(f.lp.CameraMaxZoomDistance == 60 and not f:tag(2), "Unload did not restore
 check(hp.DisplayDistanceType == "Viewer", "Unload did not restore native humanoid display")
 f.packet.Nitro = true requests = f.nativeRequests f.utils.NitroShopVisible(true)
 check(f.nativeRequests == requests + 1 and f.nitroGui.Enabled, "Unloaded filter still blocked a request")
-local fallback = setup({noHook = true}) fallback:execute()
+local fallback = setup({noSignal = true}) fallback:execute()
 fallback.packet.Nitro = true fallback.utils.NitroShopVisible(true) fallback:drain()
 check(fallback.hooks == 0 and not fallback.nitroGui.Enabled and fallback.unrelatedGui.Enabled, "GUI fallback did not close only the nitro window")
+local legacy = setup({legacy = true})
+legacy:execute()
+check(legacy.hooks == 1 and legacy.legacyRecord.owner == nil and not legacy.env.VEXED_JAILBREAK_NITRO_HOOKS, "Legacy hook was not restored")
+legacy.packet.Nitro = false legacy.utils.NitroShopVisible(true)
+check(legacy.nitroGui.Enabled, "Legacy restoration broke normal shop behaviour")
+for _, height in ipairs({100, 500, 120, 520}) do
+    f.kaliWindow.Size = {550, height}
+    f:drain()
+    check(f.kaliWindow.Size[2] == height, "Add-on interfered with another hub resizing")
+end
 check(setup({wrongGame = true}):execute() == nil, "Wrong game guard failed")
 print("PASS: bounty updates and team changes; respawn, partial streaming and revival;")
-print("      zoom reset, nitro auto/manual separation, GUI fallback, reload and unload.")
+print("      zoom reset, hook-free nitro handling, legacy restoration, Kali resizing, reload and unload.")
