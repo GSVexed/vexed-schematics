@@ -1,0 +1,22 @@
+{
+  "version": "16.5.1-rc1",
+  "date_utc": "2026-12-01",
+  "source_commit": "76bcd6026c02cbc86b6118102a66f4da6d0d56b3",
+  "loader_path": "roblox-tools/feral-renaissance-v16.5.1-rc1-loader.lua",
+  "source_fingerprint": "dd8e8f840254401310fcb6b52ff0aa27622d2c9116d0a1f1edace4b862ce4bde",
+  "bundle_sha256": "b0d5a0a5107208d425f2260aaa71b94c959a0a5102a8ddba09323a7a8670968d",
+  "bundle_bytes": 624070,
+  "loader_sha256": "323602a346ecde14073faa9291cf62c3640570de0b70ff60b31d137c6b5ba67c",
+  "compiler_commit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "compiled_files": 34,
+  "module_count": 31,
+  "regressions": {
+    "total": 252,
+    "passed": 252,
+    "failed": 0
+  },
+  "runtime_exit_code": 0,
+  "live_gameplay_verified": false,
+  "live_server_combat_bypass_established": false,
+  "rollback_loader": "https://raw.githubusercontent.com/GSVexed/vexed-schematics/eaf299737dacab7cd3caad730c359c1b6f79c432/roblox-tools/feral-renaissance-v16.5.0-rc1-loader.lua"
+}
