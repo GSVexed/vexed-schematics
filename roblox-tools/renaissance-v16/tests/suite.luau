@@ -2295,5 +2295,186 @@ test("disabled hearing creates no player listeners and a later enable still atta
     local unused=M.voice.new(players,localPlayer);unused:close();eq(attached,count);eq(detached,count)
 end)
 
+local function sameColor(a,b)
+    close(a.R,b.R);close(a.G,b.G);close(a.B,b.B)
+end
+local function gaitHUD(plated,animated)
+    local w=Mock.new();local rgb=w.env.Color3.fromRGB
+    local bone,track=rgb(207,198,178),rgb(39,31,20)
+    w:addConfig("UITheme",{hud={},hudTheme=function()return {BONE=bone}end})
+    w:addConfig("HudConfig",{STATS_G={KEY={ACTIVE_T=.07,REST_T=.64},TRACK=track}})
+    local function object(class,name,parent)
+        local o=w.env.Instance.new(class);o.Name=name;o.Parent=parent;return o
+    end
+    local gui=object("ScreenGui","FeralHUD",w.player:FindFirstChild("PlayerGui"))
+    local cluster=object("Frame","Cluster",gui)
+    local keys={}
+    for _,name in ipairs({"trot","sprint","burst"}) do
+        local outline=object("Frame",name,cluster)
+        local cap=object("Frame","Cap",outline);cap.BackgroundTransparency=plated and 1 or .42
+        local rim=object("UIStroke","UIStroke",cap);rim.Color=bone
+        local icon=object("ImageLabel","Icon",cap);icon.ImageColor3=rgb(255,255,255)
+        local ghost=object("ImageLabel","Ghost",cap);ghost.ImageColor3=rgb(255,255,255)
+        local scale=object("UIScale","UIScale",outline);scale.Scale=1
+        local plate
+        if plated then plate=object("ImageLabel","Plate",cap);plate.ImageTransparency=.64 end
+        keys[name]={outline=outline,cap=cap,rim=rim,icon=icon,ghost=ghost,scale=scale,plate=plate}
+    end
+    if animated then
+        w.tweenLog={}
+        w.env.TweenInfo={new=function(duration,style,direction)return {duration=duration,style=style,direction=direction}end}
+        w.services.TweenService={Create=function(_,target,info,values)
+            local t={target=target,info=info,values=values,PlaybackState=E.PlaybackState.Begin}
+            function t:Play()
+                self.PlaybackState=E.PlaybackState.Playing
+                self.timer=w.env.task.delay(info.duration,function()
+                    for key,value in pairs(values) do target[key]=value end
+                    self.PlaybackState=E.PlaybackState.Completed
+                end)
+            end
+            function t:Cancel()
+                if self.timer then w.env.task.cancel(self.timer) end
+                self.PlaybackState=E.PlaybackState.Cancelled
+            end
+            table.insert(w.tweenLog,t);return t
+        end}
+    end
+    local M=load(w,{inspect=true});local b=M.roblox.new(M.core,w.env)
+    return w,b,keys,{bone=bone,track=track},gui,M
+end
+
+test("Hippo HUD paints native image plates icons and distinct sprint and Burst colours",function()
+    local w,b,k,p=gaitHUD(true,false);local rgb=w.env.Color3.fromRGB
+    w.player:SetAttribute("HudTrot",true)
+    eq(b:paintHippoGait("burst"),true)
+    sameColor(k.trot.rim.Color,p.bone);sameColor(k.sprint.rim.Color,rgb(246,200,64))
+    sameColor(k.burst.rim.Color,rgb(255,140,60))
+    for _,name in ipairs({"sprint","burst"}) do
+        close(k[name].plate.ImageTransparency,.07);close(k[name].cap.BackgroundTransparency,1)
+        sameColor(k[name].icon.ImageColor3,p.track);sameColor(k[name].ghost.ImageColor3,p.track)
+    end
+    close(k.trot.plate.ImageTransparency,.64)
+    eq(w.player:GetAttribute("HudTrot"),true);eq(w.player:GetAttribute("HudSprint"),nil)
+    eq(w.player:GetAttribute("HudBurst"),nil);eq(#w.calls,0)
+    b:paintHippoGait("sprint");sameColor(k.burst.rim.Color,p.bone)
+    close(k.burst.plate.ImageTransparency,.64);b:paintHippoGait(nil)
+end)
+test("Hippo HUD supports legacy cap styling without requiring image plates",function()
+    local w,b,k,p=gaitHUD(false,false);local rgb=w.env.Color3.fromRGB
+    eq(b:paintHippoGait("sprint"),true)
+    close(k.sprint.cap.BackgroundTransparency,.15);close(k.trot.cap.BackgroundTransparency,.42)
+    sameColor(k.sprint.icon.ImageColor3,rgb(255,236,170))
+    sameColor(k.sprint.ghost.ImageColor3,rgb(255,190,120))
+    b:paintHippoGait(nil);close(k.sprint.cap.BackgroundTransparency,.42)
+    sameColor(k.sprint.rim.Color,p.bone)
+end)
+test("Hippo HUD release follows current native gait rather than its frozen first frame",function()
+    local w,b,k,p=gaitHUD(true,false);local rgb=w.env.Color3.fromRGB
+    w.player:SetAttribute("HudTrot",true);b:paintHippoGait("burst")
+    w.player:SetAttribute("HudTrot",false);w.player:SetAttribute("HudSprint",true)
+    b:paintHippoGait(nil)
+    sameColor(k.trot.rim.Color,p.bone);sameColor(k.sprint.rim.Color,rgb(246,200,64))
+    sameColor(k.burst.rim.Color,p.bone);close(k.sprint.plate.ImageTransparency,.07)
+    close(k.burst.plate.ImageTransparency,.64);eq(b.hippoGaitPaint,nil)
+end)
+test("Hippo HUD cleanup preserves an external denial flash and replacement values",function()
+    local w,b,k,p=gaitHUD(true,false);local red=w.env.Color3.fromRGB(250,20,40)
+    b:paintHippoGait("burst");k.burst.rim.Color=red;k.burst.plate.ImageTransparency=.33
+    b:paintHippoGait(nil);sameColor(k.burst.rim.Color,red);close(k.burst.plate.ImageTransparency,.33)
+    sameColor(k.sprint.rim.Color,p.bone);b:paintHippoGait(nil)
+end)
+test("Hippo HUD stable frames do not repeatedly repaint or restart the native pop",function()
+    local w,b,k=gaitHUD(true,true)
+    b:paintHippoGait("burst");local count=#w.tweenLog;assert(count>0)
+    local pop=0
+    for _,t in ipairs(w.tweenLog) do
+        if t.values.Scale then close(t.info.duration,.22);eq(t.info.style,E.EasingStyle.Back);pop+=1
+        else close(t.info.duration,.15);eq(t.info.style,E.EasingStyle.Quad) end
+    end
+    eq(pop,2);close(k.burst.scale.Scale,.86)
+    for _=1,8 do w:step(.01);b:paintHippoGait("burst") end
+    eq(#w.tweenLog,count);w:advance(.3);close(k.burst.scale.Scale,1)
+    w:resetMetrics();b:paintHippoGait("burst");eq(next(w.metrics.writes),nil)
+    b:paintHippoGait(nil)
+end)
+test("Hippo HUD ending mid-animation cancels owned tweens and restores native state",function()
+    local w,b,k,p=gaitHUD(true,true)
+    b:paintHippoGait("burst");w:step(.04);b:paintHippoGait(nil)
+    w:advance(.5);sameColor(k.burst.rim.Color,p.bone)
+    close(k.burst.plate.ImageTransparency,.64);close(k.burst.scale.Scale,1)
+    for _,t in ipairs(w.tweenLog) do eq(t.PlaybackState,E.PlaybackState.Cancelled) end
+end)
+test("Hippo HUD rebuild and unsupported builds leave no stale painter or gameplay writes",function()
+    local w,b,k,p,gui=gaitHUD(true,false)
+    b:paintHippoGait("burst");local old=k.sprint.cap
+    old.Parent=nil;eq(b:paintHippoGait("burst"),false);eq(b.hippoGaitPaint,nil)
+    old.Parent=k.sprint.outline;eq(b:paintHippoGait("sprint"),true)
+    gui.Parent=nil;eq(b:paintHippoGait("sprint"),false);eq(b.hippoGaitPaint,nil)
+    gui.Parent=w.player:FindFirstChild("PlayerGui")
+    w.env.game.PlaceVersion=9999;eq(b:paintHippoGait("sprint"),false)
+    sameColor(k.sprint.rim.Color,p.bone);eq(#w.calls,0)
+end)
+test("a Hippo HUD property failure is contained and the gameplay bridge remains usable",function()
+    local w,b,k=gaitHUD(true,true)
+    w.services.TweenService.Create=function()error("native GUI changed")end
+    eq(b:paintHippoGait("burst"),true) -- direct assignment fallback
+    local painter=b.hippoGaitPainter
+    painter.apply=function()error("injected property failure")end
+    eq(b:paintHippoGait("burst"),false);eq(painter.state,nil)
+    eq(b:snapshot(w.time,false).alive,true);eq(#w.calls,0)
+end)
+test("recovery tracks an extended combat deadline and resumes after natural expiry",function()
+    local w=Mock.new();w.hum.Health=60
+    local deadline=w.time+1002;w.player:SetAttribute("FeralCombatUntil",deadline)
+    local h=load(w,{settings={states={recovery=true}}});w:advance(.4)
+    eq(h.recovery.owned,nil);assert(h.recovery:summary():find("HP request paused",1,true))
+    close(h.snapshot.combatRemaining,deadline-(w.time+1000))
+    deadline=w.time+1003;w.player:SetAttribute("FeralCombatUntil",deadline);w:advance(2)
+    eq(h.recovery.owned,nil);eq(w.player:GetAttribute("FeralCombatUntil"),deadline)
+    w:advance(1.2);eq(h.snapshot.combat,false);eq(h.snapshot.combatRemaining,0)
+    eq(h.recovery.owned,w.player.Character);eq(w.player:GetAttribute("FeralCombatUntil"),deadline)
+    h:close()
+end)
+test("combat HP increases are observed separately without claiming a Rest heal or combat bypass",function()
+    local w=Mock.new();w.hum.Health=60;w.player.Character:SetAttribute("FeralBleed",4)
+    local deadline=w.time+1100;w.player:SetAttribute("FeralCombatUntil",deadline)
+    local h=load(w,{settings={states={recovery=true}}});w:advance(.8)
+    eq(h.recovery.owned,w.player.Character);w.hum.Health=61;w:advance(.4)
+    assert(h.recovery.combatHP.change>0);eq(h.recovery.observations.hp,nil)
+    assert(h.recovery:summary():find("source unverified",1,true))
+    eq(w.player:GetAttribute("FeralCombatUntil"),deadline);eq(w.hum.Health,61)
+    w.hum.Health=55;w:advance(.4)
+    assert(not h.recovery.combatHP or h.recovery.combatHP.change==0)
+    h:close();eq(h.recovery.combatHP,nil)
+end)
+test("manual Rest progress is measured without taking ownership or sending automatic Rest",function()
+    local w=Mock.new();w.hum.Health=60;w.player.Character:SetAttribute("WolfRest",true)
+    w.player.Character:SetAttribute("FeralInjury",4)
+    local h=load(w,{settings={states={recovery=true}}});w:advance(.8)
+    eq(h.policy.manualRest,true);eq(h.recovery.owned,nil)
+    w.hum.Health=62;w.player.Character:SetAttribute("FeralInjury",3);w:advance(.4)
+    assert(h.recovery.observations.hp.change>0);assert(h.recovery.observations.injury.change>0)
+    assert(h.recovery:summary():find("HP rising",1,true));eq(#w.calls,0)
+    h:close();eq(w.player.Character:GetAttribute("WolfRest"),true)
+end)
+test("recovery describes current native multipliers without asserting an unconditional fourfold gain",function()
+    local w,h=boot({recovery=true})
+    assert(h.recovery:effectsSummary():find("4× unverified",1,true))
+    w.configs.StatusConfig.BLEED.REST_MULT=3;w.configs.NeedsConfig.HEALTH_REST_MULT=1.5
+    w.hum.Health=60;w:advance(1.2)
+    assert(h.recovery:effectsSummary():find("4/3/4",1,true))
+    assert(not h.recovery:effectsSummary():find("4×",1,true))
+    assert(h.recovery:summary():find("1.5× unverified",1,true))
+    eq(w.configs.StatusConfig.BLEED.REST_MULT,3);h:close()
+end)
+test("an unavailable combat clock excludes HP claims but retains separate condition recovery",function()
+    local w=Mock.new();w.hum.Health=60;w.player.Character:SetAttribute("FeralVenomAmt",4)
+    w.workspace.GetServerTimeNow=function()error("clock unavailable")end
+    local h=load(w,{settings={states={recovery=true}}});w:advance(.8)
+    eq(h.snapshot.combat,nil);eq(h.snapshot.combatRemaining,nil)
+    eq(h.recovery.owned,w.player.Character);eq(h.recovery.observations.hp,nil)
+    assert(h.recovery:summary():find("combat clock unavailable; HP excluded",1,true));h:close()
+end)
+
 print(string.format("RENAISSANCE_TEST_RESULT total=%d passed=%d failed=%d",tests,tests-#failures,#failures))
 if #failures>0 then error(table.concat(failures,"\n"),0) end

@@ -1,4 +1,10 @@
-# FERAL Renaissance 16.5.0-rc1
+# FERAL Renaissance 16.5.1-rc1
+
+Hippo charge gait presentation now follows the captured native HUD's sprint yellow, Burst orange, plate opacity, icon/ghost tint and key pop. Both legacy caps and image plates are supported. Leaving charge restores the current native gait; HUD rebuilds, other writers and interrupted animations are handled independently of gameplay.
+
+Recovery now reports the remaining native combat deadline, reads the actual configured Rest factors, and observes manual Rest as well as automatic Rest. HP increases during combat are tracked separately with their source unverified. No combat timer is cleared, HP fabricated, or menu permission bypass claimed. See [the refinement investigation](docs/HIPPO_RECOVERY_REFINEMENT.md).
+
+This retains the 16.5.0 cleanup below. The client gate now covers 252 scenarios and 31 modules.
 
 Cleanup release based on 16.4.3 and the later desktop-helper idle-write fix.
 
@@ -10,7 +16,7 @@ Territory shutdown now attempts all input restoration and listener cleanup even 
 
 - [Release and rollback](docs/RELEASE.md)
 - [Current feature matrix](docs/FEATURE_MATRIX.md)
-- [Verification record](docs/CLEANUP_VERIFICATION.json)
+- [Refinement verification](docs/REFINEMENT_VERIFICATION.json)
 - [Regression results](test-results.json)
 - [Historical build investigation](docs/INVESTIGATION.md)
 

@@ -321,6 +321,8 @@ function Controller.new(M,bridge,options)
         self.recovery:clearPose()
         self.recovery.lastAutomaticCharacter,self.recovery.previous = nil,nil
         self.recovery.observations,self.recovery.nativeEchoObserved = {},false
+        self.recovery.combatPrevious,self.recovery.combatHP=nil,nil
+        self.recovery.combatState,self.recovery.combatRemaining=nil,nil
         self.recovery.conditionChar,self.recovery.conditionSeenUntil,self.recovery.conditionSeen=nil,0,{}
         self.recovery.backoffUntil,self.recovery.nextObserve=0,0
         self.recovery.releaseFailedChar,self.recovery.releasingChar=nil,nil

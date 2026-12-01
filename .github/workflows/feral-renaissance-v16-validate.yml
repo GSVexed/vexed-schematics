@@ -20,7 +20,7 @@ jobs:
           git -C /tmp/feral-luau checkout 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
           make -s -C /tmp/feral-luau config=release -j2 luau luau-compile
       - name: Compile recovered modules and run regression scenarios
-        run: python3 roblox-tools/renaissance-v16/run_tests.py --luau /tmp/feral-luau/luau --compiler /tmp/feral-luau/luau-compile
+        run: python3 roblox-tools/renaissance-v16/run_tests.py --luau /tmp/feral-luau/build/release/luau --compiler /tmp/feral-luau/build/release/luau-compile
       - name: Verify deterministic bundle and manifest
         run: |
           python3 - <<'PY'
@@ -37,6 +37,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with:
           name: renaissance-v16-client-results
           path: |

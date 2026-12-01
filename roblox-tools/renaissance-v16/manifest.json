@@ -1,14 +1,14 @@
 {
-  "version": "16.5.0-rc1",
+  "version": "16.5.1-rc1",
   "channel": "release-candidate",
   "source_baseline": 2412,
   "audited_captures": [
     2412,
     2415
   ],
-  "bundle_bytes": 614448,
-  "bundle_sha256": "3383c609c1c2aa71e8853da4065d8683d9029e052ae9412c54439d58d0271f1a",
-  "source_fingerprint": "0ea310d52fadec0241be6dadf248380bd64a1f49de51ecdef194fc280aa682f0",
+  "bundle_bytes": 624070,
+  "bundle_sha256": "b0d5a0a5107208d425f2260aaa71b94c959a0a5102a8ddba09323a7a8670968d",
+  "source_fingerprint": "dd8e8f840254401310fcb6b52ff0aa27622d2c9116d0a1f1edace4b862ce4bde",
   "modules": {
     "core": {
       "bytes": 13024,
@@ -35,8 +35,8 @@
       "sha256": "8bf5d669c52aa3ec3cdeee661fb9cf2994eb414003e0e47d2d88544bff03139b"
     },
     "recovery": {
-      "bytes": 15446,
-      "sha256": "2dc9b2ebd00af8f2915741245ee1376d14f9dcb61f301db824e170e7d61bf308"
+      "bytes": 18828,
+      "sha256": "338f6fac3997dfc87b4eacea04c6edef5cb455cb6c7b4f3ac717340134daf9e6"
     },
     "feeding": {
       "bytes": 6701,
@@ -54,13 +54,17 @@
       "bytes": 5587,
       "sha256": "9ff72c2d2711523a7433e063aa5f74e9e463bd4d0df15958b06ff9502a1a8c9d"
     },
+    "hippo_hud": {
+      "bytes": 8125,
+      "sha256": "358c36ed7b4b5e9f7530713a56a522b39a2e8ea5f50763bb7b14ed2dffa25bc6"
+    },
     "features": {
       "bytes": 27601,
       "sha256": "1ad9746fb55e0e0518f219a2418964756ceb9cae1592266090a30ace1bd7e463"
     },
     "roblox": {
-      "bytes": 118665,
-      "sha256": "0ac89b83648ade5099fbefc3ceed279a3fc962a207d196be0c7f24cc7f932b0e"
+      "bytes": 116527,
+      "sha256": "9a07e0b789b2642f5c737658f56ac7a7ffdf3c3c76c44a5bc671739028c11ced"
     },
     "zoom": {
       "bytes": 3565,
@@ -79,8 +83,8 @@
       "sha256": "6c3d404835fac0ab3cfa085e7304a70aca8c412a77e033619188f7ce492504be"
     },
     "controller": {
-      "bytes": 95241,
-      "sha256": "50a36f8b7ad21b1d1e3a08decc42bd7758942c9c0ac2fc263bc49725c40e6cad"
+      "bytes": 95381,
+      "sha256": "549a002ba82fa3580f3877f18469c90128c3fb69f172d73c47f9e6eb4fbdea8c"
     },
     "amber_ledger": {
       "bytes": 4302,
@@ -133,39 +137,39 @@
   },
   "chunks": [
     {
-      "path": "roblox-tools/renaissance-v16/chunks/16.5.0-rc1/part-01.lua",
+      "path": "roblox-tools/renaissance-v16/chunks/16.5.1-rc1/part-01.lua",
       "bytes": 93000,
-      "sha256": "fbe1513d438100d0e89073c3e34b46319040a4a073d85a11487131ff0c450dba"
+      "sha256": "eb185c19c98294c7508a4a4c6ef163bb7b2aeed9cd739cd6f2e18d3e6633ef08"
     },
     {
-      "path": "roblox-tools/renaissance-v16/chunks/16.5.0-rc1/part-02.lua",
+      "path": "roblox-tools/renaissance-v16/chunks/16.5.1-rc1/part-02.lua",
       "bytes": 93000,
-      "sha256": "f54e3e15aa4e625a8fe4d51916534c7ca723c16b72a3be798116dd42351bdfc3"
+      "sha256": "19b5048cd69c507f16095fbf954d62b3bbd438f2f4c887a772692fe1f18d1015"
     },
     {
-      "path": "roblox-tools/renaissance-v16/chunks/16.5.0-rc1/part-03.lua",
+      "path": "roblox-tools/renaissance-v16/chunks/16.5.1-rc1/part-03.lua",
       "bytes": 93000,
-      "sha256": "ef46f20312434141c1b8e2e7753a4ca0b04c8711b8035ac0cb6726f0255c27bc"
+      "sha256": "d2e244545ce1a3986c8f87f8b3995e9d97e9ba7499657f8b6ddd361f14329f74"
     },
     {
-      "path": "roblox-tools/renaissance-v16/chunks/16.5.0-rc1/part-04.lua",
+      "path": "roblox-tools/renaissance-v16/chunks/16.5.1-rc1/part-04.lua",
       "bytes": 93000,
-      "sha256": "87f153d0e33c123f1222aacd378dba0407e668af8261edf7fedcbd9f976fa612"
+      "sha256": "9479daaba7112439df1b73276da6cfd0d472f7e1844ad8e9546b29b739579831"
     },
     {
-      "path": "roblox-tools/renaissance-v16/chunks/16.5.0-rc1/part-05.lua",
+      "path": "roblox-tools/renaissance-v16/chunks/16.5.1-rc1/part-05.lua",
       "bytes": 93000,
-      "sha256": "9324038b754843509519b2d63df39971ba03555a3414c5e80a318117a02f5da2"
+      "sha256": "a2041800f953a59cd433b2f53ccd6dfa3f6d12f16638532bf10da6023c7b0ca7"
     },
     {
-      "path": "roblox-tools/renaissance-v16/chunks/16.5.0-rc1/part-06.lua",
+      "path": "roblox-tools/renaissance-v16/chunks/16.5.1-rc1/part-06.lua",
       "bytes": 93000,
-      "sha256": "fcd8752042b611557f14fb065256c2feea705a0d14b6a859bdedaf0a8085990d"
+      "sha256": "b87c6a5f3b87a12b759d377a857c113b2ab11ff74abc853285c84f61ff58b21e"
     },
     {
-      "path": "roblox-tools/renaissance-v16/chunks/16.5.0-rc1/part-07.lua",
-      "bytes": 56448,
-      "sha256": "ea1b06543335cf8628a21760cd8a566ea0ac23eeebd7d54a4c9218c637a90366"
+      "path": "roblox-tools/renaissance-v16/chunks/16.5.1-rc1/part-07.lua",
+      "bytes": 66070,
+      "sha256": "6a03182c92f840f98c8035c0d90a0128ffdd0665603f360b574b49bd9902089b"
     }
   ],
   "rollback_protected": {
@@ -178,7 +182,9 @@
     "feral-renaissance-v16.4.2-rc1.lua": "3b06c5f8e3790f67b744b0a263fb58003481c007165183d8b0e0ae1e310f8f1e",
     "feral-renaissance-v16.4.2-rc1-loader.lua": "65dabd7cd958a961641c67d861faf193aa5eaba729c906c20e3f12497c4a1134",
     "feral-renaissance-v16.4.3-rc1.lua": "90dc59c0f0720a2ddec91bc9336e34c5d11e63e1d5f91f76814c5f3666c67277",
-    "feral-renaissance-v16.4.3-rc1-loader.lua": "36ff6ce16e92f585d174f5f15a57804ff24ac90f73586174aa8559f2aab77887"
+    "feral-renaissance-v16.4.3-rc1-loader.lua": "36ff6ce16e92f585d174f5f15a57804ff24ac90f73586174aa8559f2aab77887",
+    "feral-renaissance-v16.5.0-rc1.lua": "3383c609c1c2aa71e8853da4065d8683d9029e052ae9412c54439d58d0271f1a",
+    "feral-renaissance-v16.5.0-rc1-loader.lua": "c71a95338981256d76360c1e7f821dd2293e0ade13830f150b34ec725a4fbf0e"
   },
   "live_gameplay_verified": false
 }

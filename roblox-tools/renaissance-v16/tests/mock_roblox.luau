@@ -250,6 +250,7 @@ function Mock.new()
     V3.zero=V3.new()
     local services={Players=players,ReplicatedStorage=rs,RunService=run,UserInputService=uis,
         ContextActionService=cas,HttpService=http,Workspace=workspace,VirtualUser=virtual,PathfindingService=paths}
+    w.services=services
     local gameObject={PlaceId=108901361810209,PlaceVersion=2412}
     function gameObject:GetService(name) return assert(services[name],"unknown service "..name) end
     local stored={}

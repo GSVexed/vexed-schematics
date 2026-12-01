@@ -50,57 +50,19 @@ function Roblox.new(Core, environment)
         end
         return false
     end
-    -- FeralHUD v2412 builds a Cluster with three named gait outlines. Paint
-    -- those native keycaps only; HudTrot/HudSprint/HudBurst also feed other
-    -- scripts and cannot be used as presentation-only flags.
+    -- Use the native HUD palette and image skin without publishing gait flags.
     function b:paintHippoGait(tier)
-        local painted=self.hippoGaitPaint
-        local function restore()
-            self.hippoGaitPaint=nil
-            if not painted then return end
-            for _,record in pairs(painted.keys) do
-                if record.rim.Parent and record.rim.Color==record.paintedColor then
-                    pcall(function()record.rim.Color=record.beforeColor end)
-                end
-                if record.cap.Parent and record.cap.BackgroundTransparency==record.paintedAlpha then
-                    pcall(function()record.cap.BackgroundTransparency=record.beforeAlpha end)
-                end
-            end
+        if not self.hippoGaitPainter then
+            if tier~="sprint" and tier~="burst" then return false end
+            if type(Core.hippoHud)~="table" or type(Core.hippoHud.new)~="function" then return false end
+            self.hippoGaitPainter=Core.hippoHud.new(Core,self)
         end
-        if tier~="sprint" and tier~="burst" or not self:capability("hudGait") then
-            restore();return false
-        end
-        local gui=self.player:FindFirstChild("PlayerGui")
-        gui=gui and gui:FindFirstChild("FeralHUD")
-        local cluster=painted and painted.gui==gui and painted.cluster.Parent and painted.cluster
-            or gui and gui:FindFirstChild("Cluster",true)
-        if not cluster then restore();return false end
-        if painted and painted.cluster~=cluster then restore();painted=nil end
-        if not painted then
-            local keys={}
-            for _,name in ipairs({"trot","sprint","burst"}) do
-                local outline=cluster:FindFirstChild(name,true)
-                local cap=outline and outline:IsA("Frame") and outline:FindFirstChild("Cap")
-                local rim=cap and cap:IsA("Frame") and cap:FindFirstChildOfClass("UIStroke")
-                if not rim then return false end
-                keys[name]={outline=outline,cap=cap,rim=rim,
-                    beforeColor=rim.Color,beforeAlpha=cap.BackgroundTransparency}
-            end
-            painted={gui=gui,cluster=cluster,keys=keys};self.hippoGaitPaint=painted
-        end
-        local activeColor=painted.keys.trot.beforeColor
-        local quietColor=painted.keys.sprint.beforeColor
-        for name,record in pairs(painted.keys) do
-            if not record.outline:IsDescendantOf(cluster) or record.cap.Parent~=record.outline
-                or record.rim.Parent~=record.cap then restore();return false end
-            local selected=name==tier
-            local desiredColor=selected and activeColor or quietColor
-            local desiredAlpha=selected and painted.keys.trot.beforeAlpha or painted.keys.sprint.beforeAlpha
-            if record.rim.Color~=desiredColor then record.rim.Color=desiredColor end
-            if record.cap.BackgroundTransparency~=desiredAlpha then record.cap.BackgroundTransparency=desiredAlpha end
-            record.paintedColor,record.paintedAlpha=desiredColor,desiredAlpha
-        end
-        return true
+        local painter=self.hippoGaitPainter
+        local ok,result=pcall(painter.apply,painter,tier)
+        if not ok then pcall(painter.close,painter);painter.status="native HUD unavailable" end
+        self.hippoHudStatus=painter.status
+        self.hippoGaitPaint=painter.state
+        return ok and result==true
     end
     function b:config(name)
         local world = self.ReplicatedStorage:FindFirstChild("FeralWorld")
@@ -1434,7 +1396,8 @@ function Roblox.new(Core, environment)
             gameMenu = self:attribute(self.player,"FeralMenuOpen") == true
                 or self:attribute(self.player,"FeralTitleOpen") == true
                 or self:attribute(self.player,"FeralMapOpen") == true,
-            combat = combat, rest = self:attribute(char,"WolfRest") == true,
+            combat = combat, combatRemaining = combat ~= nil and math.max(0,(deadline or 0)-at) or nil,
+            rest = self:attribute(char,"WolfRest") == true,
             feeding = false, captured = false, moving = false, locomotion = "NONE",
             injury = self:attribute(char,"FeralInjury"), bleed = self:attribute(char,"FeralBleed"),
             venom = self:attribute(char,"FeralVenomAmt"), stamina = self:attribute(char,"Stamina"),

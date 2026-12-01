@@ -113,10 +113,47 @@ function Recovery.new(bridge, policy, ledger)
             end
         end
     end
+    function r:profile(now)
+        if now<(self.nextProfile or 0) then return end
+        self.nextProfile=now+1
+        local needs=bridge:config("NeedsConfig")
+        self.hpFactor=needs and finite(needs.HEALTH_REST_MULT) and needs.HEALTH_REST_MULT>=1 and needs.HEALTH_REST_MULT or nil
+        local status=bridge:config("StatusConfig")
+        self.effectFactors={}
+        for _,pair in ipairs({{"injury","INJURY"},{"bleed","BLEED"},{"venom","VENOM"}}) do
+            local cfg=status and status[pair[2]]
+            local factor=cfg and cfg.REST_MULT
+            if finite(factor) and factor>=1 then self.effectFactors[pair[1]]=factor end
+        end
+    end
+    function r:observeCombatHP(s,now)
+        local prior=self.combatPrevious
+        self.combatPrevious={char=s.char,now=now,hp=s.hp,maxHP=s.maxHP,combat=s.combat}
+        if not prior or prior.char~=s.char or s.combat~=true or prior.combat~=true
+            or prior.maxHP~=s.maxHP or now<=prior.now or now-prior.now>1.5
+            or not finite(prior.hp) or not finite(s.hp) or prior.hp<0 or s.hp<0 then
+            self.combatHP=nil;return
+        end
+        local delta=s.hp-prior.hp
+        if delta<0 then self.combatHP=nil;return end
+        local item=self.combatHP or {samples={}};self.combatHP=item
+        table.insert(item.samples,{from=prior.now,to=now,change=delta})
+        local cutoff=now-6
+        while #item.samples>0 and (item.samples[1].to<=cutoff or #item.samples>32) do table.remove(item.samples,1) end
+        local first=item.samples[1]
+        if first and first.from<cutoff then
+            first.change*=(first.to-cutoff)/(first.to-first.from);first.from=cutoff
+        end
+        item.seconds,item.change=0,0
+        for _,sample in ipairs(item.samples) do item.seconds+=sample.to-sample.from;item.change+=sample.change end
+        item.rate=item.seconds>0 and item.change/item.seconds or 0
+    end
     function r:observe(s,now)
         if now < (self.nextObserve or 0) then return end
         self.nextObserve = now+.25
-        local mode = self.owned and (s.combat == false and "hp" or "effects") or "idle"
+        self:observeCombatHP(s,now)
+        local mode = self.owned and (s.combat == false and "hp" or "effects")
+            or policy.manualRest and s.rest and "manual" or "idle"
         local previous = self.previous
         self.previous = {char=s.char,now=now,maxHP=s.maxHP,moving=s.moving,combat=s.combat,mode=mode,
             hp=s.hp,injury=s.injury,bleed=s.bleed,venom=s.venom}
@@ -153,12 +190,23 @@ function Recovery.new(bridge, policy, ledger)
         end
     end
     function r:summary()
+        if self.combatState==true then
+            local clock=finite(self.combatRemaining) and string.format(" %.1fs",self.combatRemaining) or ""
+            local message="Combat"..clock.." · HP request paused"
+            if self.owned then message..="; condition Rest requested" end
+            local hp=self.combatHP
+            if hp and hp.change>.02 then message..=string.format(" · HP rose %.2f/s; source unverified",hp.rate) end
+            return message
+        elseif self.combatState==nil and self.enabled then
+            return (self.owned and "Condition Rest requested" or self.state).." · combat clock unavailable; HP excluded"
+        end
         local hp = self.observations.hp
         local message = self.owned and "Recovery requested" or self.state
-        if self.owned and self.previous and self.previous.combat==false then
-            message ..= hp and hp.change > .02 and string.format(" · HP rising %.2f/s; 2× unverified",hp.rate)
-                or hp and hp.seconds >= 5.9 and " · no HP rise observed; 2× unverified"
-                or " · watching HP; 2× unverified"
+        if (self.owned or policy.manualRest) and self.previous and self.previous.combat==false then
+            local factor=self.hpFactor and string.format("%g× unverified",self.hpFactor) or "Rest gain unverified"
+            message ..= hp and hp.change > .02 and string.format(" · HP rising %.2f/s; %s",hp.rate,factor)
+                or hp and hp.seconds >= 5.9 and " · no HP rise observed; "..factor
+                or " · watching HP; "..factor
         else message ..= " · gameplay unverified" end
         return message
     end
@@ -169,9 +217,16 @@ function Recovery.new(bridge, policy, ledger)
             table.insert(pieces,key..": "..(not item and "unmeasured" or item.change>0 and string.format("easing %.2f/s",item.rate)
                 or item.seconds>=5.9 and "no recent decrease" or "watching"))
         end
-        return table.concat(pieces," · ").." · 4× unverified"
+        local f=self.effectFactors or {}
+        local common=f.injury and f.injury==f.bleed and f.bleed==f.venom and f.injury
+        local factors=common and string.format("%g× unverified",common)
+            or string.format("Rest factors %s/%s/%s; gain unverified",tostring(f.injury or "?"),tostring(f.bleed or "?"),tostring(f.venom or "?"))
+        return table.concat(pieces," · ").." · "..factors
     end
     function r:tick(s, now)
+        self.combatState=s and s.combat
+        self.combatRemaining=s and s.combatRemaining
+        self:profile(now)
         self:guardPose(now)
         if self.releaseFailedChar then
             if s and s.char==self.releaseFailedChar then
@@ -298,6 +353,8 @@ function Recovery.new(bridge, policy, ledger)
         self.previous,self.observations,self.lastAutomaticCharacter = nil,{},nil
         self.conditionChar,self.conditionSeenUntil,self.conditionSeen = nil,0,{}
         self.releaseFailedChar,self.releasingChar=nil,nil
+        self.combatPrevious,self.combatHP,self.combatRemaining,self.combatState=nil,nil,nil,nil
+        self.effectFactors,self.hpFactor=nil,nil
     end
     return r
 end

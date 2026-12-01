@@ -22,7 +22,7 @@ def main():
         assert body==(ROOT/'src'/(name+'.luau')).read_text(),name
     assert not re.search(r'FireServer\s*\(\s*["\']Bite(?:Hit)?["\']',raw)
     assert not re.search(r'\.Health\s*(?:[+*/-]?=)',raw)
-    assert not re.search(r'(?:setAttribute|SetAttribute)\([^\n]*["\'](?:Hunger|Thirst|Stamina|StaminaMax)["\']\s*,',raw)
+    assert not re.search(r'(?:setAttribute|SetAttribute)\([^\n]*["\'](?:Hunger|Thirst|Stamina|StaminaMax|FeralCombatUntil)["\']\s*,',raw)
     legacy=ROOT.parent/'renaissance'
     definitions={'BUNDLE':raw,'MOCK_SOURCE':(ROOT/'tests/mock_roblox.luau').read_text(),
                  'LOADER':loader.read_text(),
