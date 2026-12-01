@@ -18,5 +18,33 @@
   "runtime_exit_code": 0,
   "live_gameplay_verified": false,
   "live_server_combat_bypass_established": false,
-  "rollback_loader": "https://raw.githubusercontent.com/GSVexed/vexed-schematics/eaf299737dacab7cd3caad730c359c1b6f79c432/roblox-tools/feral-renaissance-v16.5.0-rc1-loader.lua"
+  "rollback_loader": "https://raw.githubusercontent.com/GSVexed/vexed-schematics/eaf299737dacab7cd3caad730c359c1b6f79c432/roblox-tools/feral-renaissance-v16.5.0-rc1-loader.lua",
+  "loader_commit": "d255a37cfbcda97f1d18daa5fd31187c116aae31",
+  "remote_loader_and_bundle_hashes_verified": true,
+  "hosted_validation": [
+    {
+      "name": "FERAL Renaissance v16 regression gate",
+      "run_id": 46556045674,
+      "url": "https://github.com/GSVexed/vexed-schematics/actions/runs/46556045674",
+      "head_sha": "d255a37cfbcda97f1d18daa5fd31187c116aae31",
+      "conclusion": "success",
+      "client_scenarios": 252,
+      "client_job_id": 142331231573,
+      "helper_job_id": 142331231240
+    },
+    {
+      "name": "FERAL All-animal Amber Autopilot planner compile and regression gate",
+      "run_id": 46556045825,
+      "url": "https://github.com/GSVexed/vexed-schematics/actions/runs/46556045825",
+      "head_sha": "d255a37cfbcda97f1d18daa5fd31187c116aae31",
+      "conclusion": "success"
+    },
+    {
+      "name": "FERAL Renaissance v15 compile and regression gate",
+      "run_id": 46556045488,
+      "url": "https://github.com/GSVexed/vexed-schematics/actions/runs/46556045488",
+      "head_sha": "d255a37cfbcda97f1d18daa5fd31187c116aae31",
+      "conclusion": "success"
+    }
+  ]
 }
