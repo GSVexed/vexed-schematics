@@ -1,4 +1,4 @@
--- Violence District Hub 2.0.0-rc.13
+-- Violence District Hub 2.0.0-rc.14
 -- Generated from violence-district-hub/src.
 
 local Config = (function()
@@ -220,9 +220,9 @@ env.VEXED_VD_BOOT = state
 for attempt=1,3 do
     if state.unloaded then break end
     local ok,body = pcall(function()
-        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.13.lua")
+        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.14.lua")
     end)
-    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.13",1,true) then
+    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.14",1,true) then
         local chunk,err = loadstring(body)
         if chunk then
             local ran,result = pcall(chunk)
@@ -721,10 +721,28 @@ local function part(object)
     return object:FindFirstChild("Head") or object:FindFirstChild("HookPoint", true)
         or object:FindFirstChild("Main", true) or object:FindFirstChildWhichIsA("BasePart", true)
 end
-local function owner(services, object)
+-- Player ownership must override inferred NPC type even while a character is
+-- spawning or its Player.Character reference has not been assigned yet.
+local function playerFor(services, object)
     local node = object
     while node and node ~= services.Workspace do
-        if node:IsA("Model") and services.Players:GetPlayerFromCharacter(node) then return true end
+        if node:IsA("Model") then
+            local mapped = services.Players:GetPlayerFromCharacter(node)
+            if mapped then return mapped end
+            for _, player in ipairs(services.Players:GetPlayers()) do
+                if player.Character == node or player.Name == node.Name then return player end
+            end
+        end
+        node = node.Parent
+    end
+    return nil
+end
+local function owner(services, object) return playerFor(services, object) ~= nil end
+local function previewRig(services, object)
+    local node = object
+    while node and node ~= services.Workspace do
+        local name = node.Name:lower()
+        if name == "lobby" or name == "template" or name == "preview" then return true end
         node = node.Parent
     end
     return false
@@ -732,6 +750,7 @@ end
 local function logical(services, object, category)
     if not object:IsDescendantOf(services.Workspace) then return nil end
     if category == "traps" and owner(services, object) then return nil end
+    if category == "zombies" and (owner(services, object) or previewRig(services, object)) then return nil end
     local node, closest = object, nil
     while node and node ~= services.Workspace do
         if node:IsA("Model") then
@@ -771,9 +790,25 @@ function Visuals.mount(hub)
     end
     local function add(object, category, player)
         if not object or not object:IsDescendantOf(S.Workspace) then return end
+        if category == "zombies" then
+            if previewRig(S, object) then return end
+            local realPlayer = playerFor(S, object)
+            if realPlayer then
+                if realPlayer.Character ~= object or realPlayer == hub.player then return end
+                player, category = realPlayer, Rules.role(realPlayer)
+                if not category then return end
+            end
+        end
         if player == hub.player then return end
         local old = self.entries[object]
-        if old then old.category, old.player = category, player or old.player return end
+        if old then
+            if old.player and not player then
+                old.category = Rules.role(old.player)
+            else
+                old.category, old.player = category, player or old.player
+            end
+            return
+        end
         local entry = {object = object, category = category, player = player, scope = scope:child()}
         hub:record("visual.discovered", {target = object, category = category}, false)
         self.entries[object] = entry
@@ -892,7 +927,15 @@ function Visuals.mount(hub)
         if not camera then return end
         local candidates = {}
         for object, entry in pairs(self.entries) do
-            if not object:IsDescendantOf(S.Workspace) then remove(object)
+            if entry.category == "zombies" then
+                local realPlayer = playerFor(S, object)
+                if realPlayer and realPlayer ~= hub.player and realPlayer.Character == object then
+                    entry.player, entry.category = realPlayer, Rules.role(realPlayer)
+                elseif realPlayer or previewRig(S, object) then
+                    remove(object)
+                end
+            end
+            if not self.entries[object] or not object:IsDescendantOf(S.Workspace) then remove(object)
             else
                 if entry.player then entry.category = Rules.role(entry.player) end
                 local anchor = entry.category == "windows" and object:FindFirstChild("Bottom", true) or part(object)
@@ -2789,7 +2832,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.13", build="20261202j", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.14", build="20261202k", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT

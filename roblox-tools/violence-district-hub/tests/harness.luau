@@ -560,6 +560,24 @@ F.create("Part", "HumanoidRootPart", generic, {Size=vec(2,2,1),CFrame=cf(7,0,-15
 F:step(.25)
 check(entries[generic] and entries[generic].label.Text=="zombie" and entries[generic].highlight,
     "Spawned generic NPC zombie was not rendered")
+local teammateRig = F.ally
+check(entries[teammateRig] and entries[teammateRig].category == "survivors",
+    "Existing teammate was not recognised as a survivor")
+hub.visuals.add(teammateRig, "zombies")
+F:step(.25)
+check(entries[teammateRig] and entries[teammateRig].category == "survivors"
+    and entries[teammateRig].label.Text == F.ally.Name,
+    "Zombie reclassification overwrote an identified teammate")
+F:tag(teammateRig, "Zombie")
+F:step(.25)
+check(entries[teammateRig] and entries[teammateRig].category == "survivors",
+    "Tagged zombie search repainted a real player as a zombie")
+local lobbyRigContainer = F.create("Folder", "Lobby", F.services.Workspace)
+local stagedKiller = F.create("Model", "template", lobbyRigContainer)
+F.create("Humanoid", "Humanoid", stagedKiller)
+F.create("Part", "HumanoidRootPart", stagedKiller, {Size=vec(2,2,1),CFrame=cf(5,0,-12)})
+F:step(.25)
+check(not entries[stagedKiller], "Lobby killer template was misclassified as a zombie")
 local playerLookalike = F.create("Model", F.ally.Name, F.services.Workspace)
 F.create("Humanoid", "Humanoid", playerLookalike)
 F.create("Part", "HumanoidRootPart", playerLookalike, {Size=vec(2,2,1),CFrame=cf(7,0,-12)})
