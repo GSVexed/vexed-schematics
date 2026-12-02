@@ -1,6 +1,6 @@
 # Violence District Hub 2.0.0-rc.4 — camera repair candidate
 
-This candidate is held on `vd-camera-rc4`; it has not replaced the main release or been installed on the user's PC. Its teleport fallback stays on that candidate branch. Local fixtures validate code paths, not Roblox rendering or server acceptance.
+This candidate is held on `vd-camera-rc4`; it has not replaced the main release. At the user's explicit request, its pinned autoexec bootstrap was installed for live testing on 2026-12-02 and the installed bytes were verified. Its teleport fallback stays on that candidate branch. Local fixtures validate code paths, not Roblox rendering or server acceptance. A fresh join and match camera check remain outstanding.
 
 The user reported a stationary camera in an rc.3 Ranked match while their character continued moving. Unloading restored the camera. Treat rc.3 as affected and do not recommend it for Ranked. The separate headphone-output problem persisted after a clean Roblox restart and cleared after a PC restart; no audio settings were changed during this investigation.
 
@@ -26,7 +26,7 @@ The quiet recorder runs alongside the hub without a menu, decompilation, bytecod
 
 The private retrieval adapter validates identities, schema, game, counts, sizes, checksums and path safety. It collects up to four recent sessions so a match-to-lobby transition does not hide the preceding match. Retrieval occurs after the user reports finishing, into a fresh branch of the already approved private helper repository. The adapter's Windows synthetic test passed on 2026-12-02, including corruption/traversal/bounds rejection and backup identity. Subsequent retrieval of real lobby/match records succeeded and their transfer hashes were verified. Raw records and captured source remain private.
 
-The bootstrap checks universe `6739698191` before fetching or changing anything, covers all places in that universe, and uses a per-client duplicate/unload guard plus queued teleport fallback. Potassium must be running and attached. Earlier scoped installations used the existing Potassium autoexec directory and verified a bootstrap pinned to a reviewed hub commit. The user removed autoexec after the rc.3 incident; it remains removed. No candidate bootstrap has been installed. Further Ranked/public teleport coverage remains a live gate.
+The bootstrap checks universe `6739698191` before fetching or changing anything, covers all places in that universe, and uses a per-client duplicate/unload guard plus queued teleport fallback. Potassium must be running and attached. The user removed the previous autoexec after the rc.3 incident, then explicitly requested this camera candidate in autoexec to test. The scoped installer placed the owned rc.4 file in the existing Potassium autoexec directory and verified its SHA-256 as `960f248a560371d2f9248082bdefb3a442492e20e70791d77bd5fc01d7cee189`. Its first download is pinned to hub commit `a9db21966ac1de1ee92a9d8612208ad7ec66ae30`. Installation did not inject the hub into an existing client or change other games. A fresh join and further Ranked/public teleport coverage remain live gates.
 
 ## Validation
 
