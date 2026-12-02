@@ -2,8 +2,13 @@ local function check(value, message) if not value then error(message, 2) end end
 local function json(value)
     local t = type(value)
     if t == "nil" then return "null" end
-    if t == "number" or t == "boolean" then return tostring(value) end
+    if t == "number" then
+        check(value == value and value ~= math.huge and value ~= -math.huge, "Can't convert to JSON: nonfinite")
+        return tostring(value)
+    end
+    if t == "boolean" then return tostring(value) end
     if t == "string" then
+        check(utf8.len(value) ~= nil, "Can't convert to JSON: invalid UTF-8")
         local escaped = value:gsub('[%z\1-\31\\"]', function(c)
             return c == '"' and '\\"' or c == '\\' and '\\\\' or string.format('\\u%04x', string.byte(c))
         end)
@@ -23,6 +28,15 @@ local function json(value)
 end
 local Lifecycle = assert(loadstring(LIFECYCLE))()
 local Writer = assert(loadstring(WRITER))()
+local Serializer = assert(loadstring(SERIALIZER))()
+local safeJSON, corrections = Serializer.new(json)
+local bad = {kind = "fixture", coordinate = math.huge, not_a_number = 0/0,
+    text = string.char(255), mixed = {[1] = "a", label = "b"}, sparse = {[3] = "c"}}
+bad.cycle = bad
+local normalized = safeJSON(bad)
+check(normalized:find('"coordinate":"infinity"', 1, true) and normalized:find('"capture_cycle":true', 1, true), "JSON normalization lost diagnostics")
+check(corrections.nonfinite_numbers == 2 and corrections.invalid_utf8 == 1 and corrections.mixed_tables == 2,
+    "JSON normalization counters incorrect")
 
 -- No duration limit, no false terminal event while waiting, and stable final flags.
 local lifecycle = Lifecycle.new()
@@ -164,6 +178,10 @@ local function scenario(options)
     rep.attributes = {RankedMode = true, RankedState = "Live"}
     player.attributes = {IsDead = false, HasEscaped = false, RankedMatchId = "match-a", kb_itemtrigger = "MouseButton3"}
     local gen = object("Model", "Generator", services.Workspace, {attributes = {RepairProgress = 12.5}})
+    if options.invalid_geometry then
+        gen.GetBoundingBox = function() return {Position = {X = 0/0, Y = math.huge, Z = 0}}, {X = 1, Y = 2, Z = -math.huge} end
+        gen.attributes.Description = string.char(255)
+    end
     local hook = object("Model", "Hook", services.Workspace)
     local trap = object("Model", "BearTrap", services.Workspace)
     local remotes = object("Folder", "Remotes", rep)
@@ -205,7 +223,11 @@ local function scenario(options)
         return script.bytes
     end
     if options.missing_bytecode then env.getscriptbytecode = false end
-    env.writefile = function(p, s) if options.no_storage then error("disk unavailable") end files[p] = s end
+    env.writefile = function(p, s)
+        if options.no_storage then error("disk unavailable") end
+        if options.reject_empty and #s == 0 then error("empty content unsupported") end
+        files[p] = s
+    end
     env.appendfile = function(p, s)
         appendCalls += 1
         if options.fail_after and appendCalls >= options.fail_after then error("disk full") end
@@ -286,6 +308,19 @@ for _, signalValue in ipairs({run.services.RunService.Heartbeat, run.services.Ru
 end
 local noStorage = scenario({no_storage = true})
 check(noStorage.state.phase == "storage_error" and not noStorage.state.running, "Storage startup error left a running lock")
+check(noStorage.state.storage_error:find("create part", 1, true), "Missing exact failure stage")
+local nonempty = scenario({reject_empty = true})
+nonempty.advance(5)
+check(nonempty.state.running, "Executor that rejects empty writes cannot start capture")
+nonempty.state.stop()
+nonempty.advance(6)
+local invalid = scenario({invalid_geometry = true})
+invalid.advance(10)
+check(invalid.state.running and invalid.state.movement_samples > 0 and
+    invalid.state.coverage.serialization.nonfinite_numbers > 0 and invalid.state.coverage.serialization.invalid_utf8 > 0,
+    "Native-incompatible geometry/text stopped the recorder")
+invalid.state.stop()
+invalid.advance(11)
 local full = scenario({fail_after = 3})
 full.advance(20)
 check(full.state.phase == "storage_error" and not full.state.running, "Disk failure was silent")

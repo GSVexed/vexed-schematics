@@ -37,6 +37,8 @@ local state = {running = true, phase = "starting", run_id = runId, prefix = pref
     kali_assisted_expected = true, stopping = false, export_busy = false}
 env.VEXED_VD_MATCH_CAPTURE = state
 local connections, writer = {}, nil
+local safeEncode, serialization = Serializer.new(function(value) return Http:JSONEncode(value) end)
+state.coverage.serialization = serialization
 local function read(object, name)
     if not object then return nil end
     local ok, value = pcall(function() return object[name] end)
@@ -135,7 +137,8 @@ local function storageFailure(reason)
     state.running, state.stopping, state.phase = false, true, "storage_error"
     state.storage_error = tostring(reason)
     disconnectAll()
-    warn("[VD CAPTURE] Storage error. Earlier checkpoint files remain: " .. state.manifest)
+    warn("[VD CAPTURE] Capture write/encoding failure: " .. string.sub(tostring(reason), 1, 500)
+        .. " | Checkpoint: " .. state.manifest)
 end
 local function emit(row)
     if not state.running or not writer then return end
@@ -160,7 +163,7 @@ local function connect(signal, where, fn)
     end)
     if ok then connections[#connections + 1] = value else errorAt(where, value) end
 end
-local header = {kind = "header", schema = "VD_MATCH_CLIENT_CAPTURE_V2", collector_version = "2.0.0",
+local header = {kind = "header", schema = "VD_MATCH_CLIENT_CAPTURE_V2", collector_version = "2.0.1",
     run_id = runId, prefix = prefix, universe_id = game.GameId, place_id = game.PlaceId,
     place_version = game.PlaceVersion, captured_utc = os.date("!%Y-%m-%dT%H:%M:%SZ"),
     kali_assisted_expected = true, in_game_decompilation = false, source_reads = false,
@@ -169,7 +172,7 @@ local header = {kind = "header", schema = "VD_MATCH_CLIENT_CAPTURE_V2", collecto
     scope = "Replicated game bytecode, match objects, skill-check GUI, action inputs and replicated feedback"}
 local created, result = pcall(function()
     return Writer.new({write = write, append = append,
-        encode = function(value) return Http:JSONEncode(value) end}, prefix, header, os.clock)
+        encode = safeEncode}, prefix, header, os.clock)
 end)
 if not created then storageFailure(result) return state end
 writer = result
@@ -609,7 +612,7 @@ local function skillSample()
     end
     if not guiActive then lastGui = nil return end
     table.sort(list, function(a, b) return a.id < b.id end)
-    local encoded = Http:JSONEncode(list)
+    local encoded = safeEncode(list)
     if encoded ~= lastGui then
         lastGui = encoded
         state.skill_frames = state.skill_frames + 1

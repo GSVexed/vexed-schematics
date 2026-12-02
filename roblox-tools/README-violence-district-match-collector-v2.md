@@ -1,9 +1,9 @@
-# Violence District background match collector v2.0.0
+# Violence District background match collector v2.0.1
 
 Execute once after spawning into a live Ranked round, before starting Kali Hub:
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-match-collector-v2.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-match-collector-v2.0.1.lua"))()
 ```
 
 Play normally. The collector has no menu, overlay, notifications or popups. It does not decompile in-game. It writes local files and only prints a final success or storage error to the executor console. The loader returns immediately while recording continues in the background.
@@ -63,3 +63,9 @@ python roblox-tools/violence-district-collector-v2/tests/run_tests.py --luau /pa
 Tests execute the bundled collector with mocked Roblox signals and storage, simulate lifecycle progression beyond one hour, and exercise full background recording, stable/flickering end flags, hooking, character changes, late/temporarily unreadable scripts, alternate bindings, GUI checks, passive feedback, hook/trap inventory, listener cleanup and storage failure. Independent Python verification checks the written JSON, record sequence, manifests, per-part checksums, exact binary Base64 reconstruction, deduplication and checksum collisions.
 
 The private Windows workflow also has an isolated synthetic multi-part pickup self-test. These checks verify the collector and transfer protocol. Actual Ranked runtime compatibility and feature-specific coverage still depend on the match played. A single match cannot expose server-only logic, unstreamed objects or events that never occur.
+
+## JSON compatibility fix in 2.0.1
+
+Captured records are normalized before Roblox JSON encoding: non-finite numeric components, invalid UTF-8, mixed/sparse tables, cyclic references and unsupported value types receive explicit serializable representations. Correction counts are included in coverage. Base64 bytecode is preserved in full. Regression tests include non-finite model bounds and invalid text that previously stopped the recorder before its first movement sample.
+
+The writer also creates each part with real data rather than an empty-file write. Failure messages now include their exact stage and reason. Live compatibility probes confirmed that native JSON with ordinary values and both empty/nonempty writes work in Potassium; the reported failure arose while encoding captured game data.

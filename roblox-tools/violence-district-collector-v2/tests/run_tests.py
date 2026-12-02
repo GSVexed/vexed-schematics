@@ -14,7 +14,7 @@ args = parser.parse_args()
 source = (root.parent/'violence-district-match-collector-v2.lua').read_text()
 parts = []
 for name, text in [('SOURCE', source), ('LIFECYCLE', (root/'src/lifecycle.luau').read_text()),
-                   ('WRITER', (root/'src/writer.luau').read_text())]:
+                   ('WRITER', (root/'src/writer.luau').read_text()), ('SERIALIZER', (root/'src/serializer.luau').read_text())]:
     assert ']====]' not in text
     parts.append(f'local {name} = [====[{text}]====]')
 program = '\n'.join(parts) + '\n' + (root/'tests/harness.luau').read_text()

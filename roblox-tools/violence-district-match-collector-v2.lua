@@ -1,4 +1,4 @@
--- Violence District background match collector v2.0.0
+-- Violence District background match collector v2.0.1
 -- Generated from violence-district-collector-v2/src; manual execution only.
 local Lifecycle = (function()
 -- Pure match lifecycle. Terminal flags must persist in an observed live match.
@@ -34,10 +34,80 @@ return Lifecycle
 
 end)()
 
+local Serializer = (function()
+-- Normalize arbitrary observations to the value shapes accepted by Roblox JSON.
+-- Bytecode is already Base64 text and passes through without truncation.
+local Serializer = {}
+function Serializer.new(encode)
+    local stats = {nonfinite_numbers = 0, invalid_utf8 = 0, mixed_tables = 0,
+        cyclic_values = 0, unsupported_values = 0, depth_limits = 0}
+    local function text(value)
+        local ok, length = pcall(utf8.len, value)
+        if ok and length then return value end
+        stats.invalid_utf8 = stats.invalid_utf8 + 1
+        return (string.gsub(value, "[\128-\255]", function(c)
+            return string.format("\\x%02X", string.byte(c))
+        end))
+    end
+    local function normalize(value, seen, depth)
+        local kind = type(value)
+        if kind == "nil" or kind == "boolean" then return value end
+        if kind == "string" then return text(value) end
+        if kind == "number" then
+            if value == value and value ~= math.huge and value ~= -math.huge then return value end
+            stats.nonfinite_numbers = stats.nonfinite_numbers + 1
+            return value ~= value and "nan" or value > 0 and "infinity" or "-infinity"
+        end
+        if kind ~= "table" then
+            stats.unsupported_values = stats.unsupported_values + 1
+            return {capture_type = typeof(value), text = text(tostring(value))}
+        end
+        if seen[value] then
+            stats.cyclic_values = stats.cyclic_values + 1
+            return {capture_cycle = true}
+        end
+        if depth >= 32 then
+            stats.depth_limits = stats.depth_limits + 1
+            return {capture_depth_limit = true}
+        end
+        seen[value] = true
+        local numeric, other, count, highest = false, false, 0, 0
+        for key in pairs(value) do
+            count = count + 1
+            if type(key) == "number" and key >= 1 and key % 1 == 0 and key < math.huge then
+                numeric = true
+                highest = math.max(highest, key)
+            else other = true end
+        end
+        local array = numeric and not other and count == highest
+        local result = {}
+        if array then
+            for i = 1, count do result[i] = normalize(value[i], seen, depth + 1) end
+        else
+            if numeric then stats.mixed_tables = stats.mixed_tables + 1 end
+            for key, item in pairs(value) do
+                local name = type(key) == "string" and text(key) or text(tostring(key))
+                result[name] = normalize(item, seen, depth + 1)
+            end
+        end
+        seen[value] = nil
+        return result
+    end
+    return function(value) return encode(normalize(value, {}, 0)) end, stats
+end
+return Serializer
+
+end)()
+
 local Writer = (function()
 -- Bounded memory, unlimited sequential parts. No truncating match-duration limit.
 local Writer = {}
 Writer.__index = Writer
+local function call(stage, fn, ...)
+    local ok, result = pcall(fn, ...)
+    if not ok then error("[VD " .. stage .. "] " .. tostring(result), 0) end
+    return result
+end
 function Writer.adler(bytes, a, b)
     a, b = a or 1, b or 0
     for first = 1, #bytes, 4096 do
@@ -61,9 +131,9 @@ function Writer.new(api, prefix, header, clock)
 end
 function Writer:emit(value)
     if self.closed then return end
+    value.seq = self.seq + 1
+    local line = call("encode record", self.api.encode, value) .. "\n"
     self.seq = self.seq + 1
-    value.seq = self.seq
-    local line = self.api.encode(value) .. "\n"
     self.pending[#self.pending + 1] = line
     self.pendingBytes = self.pendingBytes + #line
     if self.pendingBytes >= self.flushBytes then self:flush() end
@@ -72,15 +142,18 @@ function Writer:flush()
     if self.pendingBytes == 0 then return end
     local data = table.concat(self.pending)
     local part = self.parts[#self.parts]
-    if not part or (part.bytes > 0 and part.bytes + #data > self.maxPartBytes) then
+    local newPart = not part or (part.bytes > 0 and part.bytes + #data > self.maxPartBytes)
+    if newPart then
         if part then part.closed = true end
         part = {name = self.prefix .. string.format("_p%06d.jsonl", #self.parts + 1),
             bytes = 0, records = 0, adler32 = 1, a = 1, b = 0, closed = false}
-        self.api.write(part.name, "")
+        -- Some executor file APIs reject empty writes. Create with real data.
+        call("create part", self.api.write, part.name, data)
         self.parts[#self.parts + 1] = part
+    else
+        -- Do not retry uncertain append failures: an append may have partially succeeded.
+        call("append part", self.api.append, part.name, data)
     end
-    -- Do not retry uncertain append failures: an append may have partially succeeded.
-    self.api.append(part.name, data)
     local checksum, a, b = Writer.adler(data, part.a, part.b)
     part.adler32, part.a, part.b = checksum, a, b
     part.bytes, part.records = part.bytes + #data, part.records + #self.pending
@@ -97,10 +170,10 @@ function Writer:checkpoint(status)
     local document = {schema = "VD_MATCH_CAPTURE_MANIFEST_V2", prefix = self.prefix,
         header = self.header, complete = self.complete, parts = parts, status = status,
         total_bytes = self.totalBytes, total_records = self.totalRecords, last_seq = self.seq}
-    local data = self.api.encode(document)
+    local data = call("encode manifest", self.api.encode, document)
     -- Preserve a separate checkpoint if a later manifest write is interrupted.
-    self.api.write(self.prefix .. "_manifest.backup.json", data)
-    self.api.write(self.prefix .. "_manifest.json", data)
+    call("write backup manifest", self.api.write, self.prefix .. "_manifest.backup.json", data)
+    call("write primary manifest", self.api.write, self.prefix .. "_manifest.json", data)
     self.lastCheckpoint = self.clock()
 end
 function Writer:tick(status)
@@ -159,6 +232,8 @@ local state = {running = true, phase = "starting", run_id = runId, prefix = pref
     kali_assisted_expected = true, stopping = false, export_busy = false}
 env.VEXED_VD_MATCH_CAPTURE = state
 local connections, writer = {}, nil
+local safeEncode, serialization = Serializer.new(function(value) return Http:JSONEncode(value) end)
+state.coverage.serialization = serialization
 local function read(object, name)
     if not object then return nil end
     local ok, value = pcall(function() return object[name] end)
@@ -257,7 +332,8 @@ local function storageFailure(reason)
     state.running, state.stopping, state.phase = false, true, "storage_error"
     state.storage_error = tostring(reason)
     disconnectAll()
-    warn("[VD CAPTURE] Storage error. Earlier checkpoint files remain: " .. state.manifest)
+    warn("[VD CAPTURE] Capture write/encoding failure: " .. string.sub(tostring(reason), 1, 500)
+        .. " | Checkpoint: " .. state.manifest)
 end
 local function emit(row)
     if not state.running or not writer then return end
@@ -282,7 +358,7 @@ local function connect(signal, where, fn)
     end)
     if ok then connections[#connections + 1] = value else errorAt(where, value) end
 end
-local header = {kind = "header", schema = "VD_MATCH_CLIENT_CAPTURE_V2", collector_version = "2.0.0",
+local header = {kind = "header", schema = "VD_MATCH_CLIENT_CAPTURE_V2", collector_version = "2.0.1",
     run_id = runId, prefix = prefix, universe_id = game.GameId, place_id = game.PlaceId,
     place_version = game.PlaceVersion, captured_utc = os.date("!%Y-%m-%dT%H:%M:%SZ"),
     kali_assisted_expected = true, in_game_decompilation = false, source_reads = false,
@@ -291,7 +367,7 @@ local header = {kind = "header", schema = "VD_MATCH_CLIENT_CAPTURE_V2", collecto
     scope = "Replicated game bytecode, match objects, skill-check GUI, action inputs and replicated feedback"}
 local created, result = pcall(function()
     return Writer.new({write = write, append = append,
-        encode = function(value) return Http:JSONEncode(value) end}, prefix, header, os.clock)
+        encode = safeEncode}, prefix, header, os.clock)
 end)
 if not created then storageFailure(result) return state end
 writer = result
@@ -731,7 +807,7 @@ local function skillSample()
     end
     if not guiActive then lastGui = nil return end
     table.sort(list, function(a, b) return a.id < b.id end)
-    local encoded = Http:JSONEncode(list)
+    local encoded = safeEncode(list)
     if encoded ~= lastGui then
         lastGui = encoded
         state.skill_frames = state.skill_frames + 1

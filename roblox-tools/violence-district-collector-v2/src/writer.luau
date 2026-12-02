@@ -1,6 +1,11 @@
 -- Bounded memory, unlimited sequential parts. No truncating match-duration limit.
 local Writer = {}
 Writer.__index = Writer
+local function call(stage, fn, ...)
+    local ok, result = pcall(fn, ...)
+    if not ok then error("[VD " .. stage .. "] " .. tostring(result), 0) end
+    return result
+end
 function Writer.adler(bytes, a, b)
     a, b = a or 1, b or 0
     for first = 1, #bytes, 4096 do
@@ -24,9 +29,9 @@ function Writer.new(api, prefix, header, clock)
 end
 function Writer:emit(value)
     if self.closed then return end
+    value.seq = self.seq + 1
+    local line = call("encode record", self.api.encode, value) .. "\n"
     self.seq = self.seq + 1
-    value.seq = self.seq
-    local line = self.api.encode(value) .. "\n"
     self.pending[#self.pending + 1] = line
     self.pendingBytes = self.pendingBytes + #line
     if self.pendingBytes >= self.flushBytes then self:flush() end
@@ -35,15 +40,18 @@ function Writer:flush()
     if self.pendingBytes == 0 then return end
     local data = table.concat(self.pending)
     local part = self.parts[#self.parts]
-    if not part or (part.bytes > 0 and part.bytes + #data > self.maxPartBytes) then
+    local newPart = not part or (part.bytes > 0 and part.bytes + #data > self.maxPartBytes)
+    if newPart then
         if part then part.closed = true end
         part = {name = self.prefix .. string.format("_p%06d.jsonl", #self.parts + 1),
             bytes = 0, records = 0, adler32 = 1, a = 1, b = 0, closed = false}
-        self.api.write(part.name, "")
+        -- Some executor file APIs reject empty writes. Create with real data.
+        call("create part", self.api.write, part.name, data)
         self.parts[#self.parts + 1] = part
+    else
+        -- Do not retry uncertain append failures: an append may have partially succeeded.
+        call("append part", self.api.append, part.name, data)
     end
-    -- Do not retry uncertain append failures: an append may have partially succeeded.
-    self.api.append(part.name, data)
     local checksum, a, b = Writer.adler(data, part.a, part.b)
     part.adler32, part.a, part.b = checksum, a, b
     part.bytes, part.records = part.bytes + #data, part.records + #self.pending
@@ -60,10 +68,10 @@ function Writer:checkpoint(status)
     local document = {schema = "VD_MATCH_CAPTURE_MANIFEST_V2", prefix = self.prefix,
         header = self.header, complete = self.complete, parts = parts, status = status,
         total_bytes = self.totalBytes, total_records = self.totalRecords, last_seq = self.seq}
-    local data = self.api.encode(document)
+    local data = call("encode manifest", self.api.encode, document)
     -- Preserve a separate checkpoint if a later manifest write is interrupted.
-    self.api.write(self.prefix .. "_manifest.backup.json", data)
-    self.api.write(self.prefix .. "_manifest.json", data)
+    call("write backup manifest", self.api.write, self.prefix .. "_manifest.backup.json", data)
+    call("write primary manifest", self.api.write, self.prefix .. "_manifest.json", data)
     self.lastCheckpoint = self.clock()
 end
 function Writer:tick(status)
