@@ -11,7 +11,7 @@ env.VEXED_VD_BOOT = state
 for attempt=1,3 do
     if state.unloaded then break end
     local ok,body = pcall(function()
-        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/f8b9582c4cfd112540897afe0e9daf3308fc5165/roblox-tools/violence-district-hub-v2.0.0-rc.5.lua")
+        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/22dc6b46df6162ce09c7a873774422769b7e4041/roblox-tools/violence-district-hub-v2.0.0-rc.5.lua")
     end)
     if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.5",1,true) then
         local chunk,err = loadstring(body)
