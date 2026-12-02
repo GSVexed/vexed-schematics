@@ -1,5 +1,6 @@
--- VD experimental Riot Shield charge control, client-only. Never for other universes.
--- Returns a mountable module; the server still decides whether a stun occurs.
+-- VD experimental seamless Riot Shield charge control; VD only.
+-- Normal shield controls and contact remain untouched. No new input or forged remote.
+-- Shorter local eligibility and native display are provisional until server proven.
 local M={}
 local function validNumber(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function basic(v)
@@ -8,9 +9,11 @@ end
 function M.mount(hub)
     local S,scope=hub.S,hub.scope:child()
     local o={scope=scope,next=.0,nextModule=0,nextRemotes=0,config=nil,original=nil,lastWritten=nil,
-        rush=nil,remote=nil,resultRemote=nil,stopRemote=nil,requests=0,uiWrites=0,
-        stage="preparing",last="No attempt observed",lastAge=nil,
-        configPatched=false,serverEarlyReceipt=false}
+        rush=nil,resultRemote=nil,stopRemote=nil,uiWrites=0,
+        stage="preparing",last="No shield attempt observed",lastAge=nil,
+        configPatched=false,serverEarlyReceipt=false,
+        nextGc=0,liveGuardCount=0,liveCueCount=0,scanCount=0,scanCandidates=0,
+        nativePatches=setmetatable({},{__mode="k"}),introspectionError=nil}
     local function settings()
         return hub.cfg.assist.shieldCharge==true, math.clamp(hub.cfg.assist.shieldChargeSeconds or 1.5,1,3)
     end
@@ -26,6 +29,17 @@ function M.mount(hub)
         end
         self.config,self.original,self.lastWritten=nil,nil,nil
         self.configPatched=false
+        for fn,entries in pairs(self.nativePatches) do
+            for index,entry in pairs(entries) do
+                local d=debug
+                if d and type(d.getupvalue)=="function" and type(d.setupvalue)=="function" then
+                    local ok,value=pcall(d.getupvalue,fn,index)
+                    if ok and value==entry.last then pcall(d.setupvalue,fn,index,entry.original) end
+                end
+            end
+            self.nativePatches[fn]=nil
+        end
+        self.liveGuardCount,self.liveCueCount=0,0
     end
     function o:patch(now)
         if now<self.nextModule then return end
@@ -49,7 +63,7 @@ function M.mount(hub)
         self.configPatched=good and cfg.STUN_READY_TIME==seconds
         if self.configPatched then
             self.lastWritten=seconds
-            self.stage="config patched (running gate may still be 3s)"
+            self.stage=self.liveGuardCount>0 and "native client gate and config patched" or "client config patched; checking active native gate"
         else self.stage="native table rejected write" end
     end
     function o:onOutgoing(kind,args)
@@ -57,9 +71,10 @@ function M.mount(hub)
         if not character or args[1]~=character then return end
         local now=os.clock()
         if kind=="rush" then
+            local enabled,target=settings()
             self.rush={character=character,sequence=basic(args[2]),requestAt=now,
-                ackAt=nil,earlySent=false,ended=false,source="outgoing"}
-            self.last="Rush request observed"
+                ackAt=nil,ended=false,source="outgoing",target=enabled and target or 3}
+            self.last="Native shield rush started"
             hub:record("shield.early-rush-request",{sequenceKnown=self.rush.sequence~=nil,
                 configured=hub.cfg.assist.shieldChargeSeconds},true)
         elseif kind=="charge" then
@@ -85,8 +100,7 @@ function M.mount(hub)
         self.nextRemotes=now+1
         local r=shieldRemotes()
         if not r then return end
-        local charge=r:FindFirstChild("Charge")
-        if charge and charge:IsA("RemoteEvent") then self.remote=charge end
+-- No artificial Charge remote sends; all actions come from existing game controls.
         local response=r:FindFirstChild("RushResult")
         if response and response:IsA("RemoteEvent") and self.resultRemote~=response then
             self.resultRemote=response
@@ -100,14 +114,16 @@ function M.mount(hub)
                     hub:record("shield.early-unmatched-rush",{sequenceKnown=true},false) return
                 end
                 if not a then
-                    a={character=hub.player.Character,sequence=seq,source="receipt-only",earlySent=false}
+                    a={character=hub.player.Character,sequence=seq,source="receipt-only"}
                     self.rush=a
                 end
                 a.ackAt=nowAck
                 if not a.sequence then a.sequence=seq end
                 local enabled,target=settings()
                 a.target=enabled and target or 3
-                self.last="Rush accepted; H requests experimental early charge"
+                self.last=self.liveGuardCount>0
+                    and "Normal shield rush; shorter native client gate installed"
+                    or "Normal shield rush; early readiness is client-side experimental"
                 hub:record("shield.early-rush-accepted",{target=a.target,sequenceKnown=a.sequence~=nil,
                     requestToAck=a.requestAt and nowAck-a.requestAt or nil,
                     tablePatched=self.configPatched,source=a.source},true)
@@ -132,51 +148,130 @@ function M.mount(hub)
                     or "killerstun feedback; early timing unverified")
                     or ("Rush stopped: "..tostring(reason or "unknown"))
                 hub:record("shield.early-stop",{reason=reason or "unknown",sequenceMatched=seqMatched,
-                    sinceRequest=elapsed,sinceAck=nowStop-a.ackAt,earlyRequested=a.earlySent,
+                    sinceRequest=elapsed,sinceAck=nowStop-a.ackAt,nativeControls=true,
                     candidateEarlyServerFeedback=candidate==true,target=a.target},true)
                 a.ended=true
                 a.endAt=nowStop
             end)
         end
     end
-    function o:request()
-        local enabled,seconds=settings()
-        local a=self.rush
-        if not enabled or hub.cfg.menuVisible or not hub:roundActive() then return false end
-        if not a or not a.ackAt or a.ended or a.earlySent or a.sequence==nil
-            or a.character~=hub.player.Character then
-            self.last="No accepted shield rush with a matching serial" return false
+
+    -- Potassium provides getgc and debug.getupvalues/setupvalue. The native
+    -- RiotShieldClient.start snapshots STUN_READY_TIME, so writing just the
+    -- RiotShieldHitbox table cannot change an already live controller.
+    -- Only exact source-matched closures with a unique numeric 3-second
+    -- upvalue and a guard/cue-specific bytecode signature are ever changed.
+    -- No generic 'replace every 3' or global engine hook.
+    function o:patchNativeClosures(now)
+        if now < self.nextGc then return end
+        self.nextGc=now+4.5
+        local enabled,selected=settings()
+        if not enabled or selected>=3 or not hub:roundActive() then return end
+        local getGC=hub:api("getgc")
+        local d=debug
+        if not getGC or not d or type(d.getinfo)~="function"
+            or type(d.getconstants)~="function"
+            or type(d.getupvalues)~="function"
+            or type(d.getupvalue)~="function"
+            or type(d.setupvalue)~="function" then
+            self.introspectionError="Live native closure APIs unavailable"
+            return
         end
-        local elapsed=os.clock()-a.ackAt
-        local target=a.target or seconds
-        if elapsed<target then
-            self.last=string.format("Charging: %.2f/%.2f seconds",elapsed,target)
-            return false
+        local ok,heap=pcall(getGC,false)
+        if not ok or type(heap)~="table" then
+            self.introspectionError="getgc failed" return
         end
-        if elapsed>=3 then self.last="Use normal in-game Charge after 3s" return false end
-        if not self.remote or not self.remote:IsDescendantOf(S.Replicated) then
-            self.last="Native Charge remote unavailable" return false
+        local checked,guard,cues,candidates=0,0,0,0
+        for _,fn in ipairs(heap) do
+            if type(fn)=="function" and checked<48000 then
+                checked+=1
+                local good,info=pcall(d.getinfo,fn)
+                if good and type(info)=="table" then
+                    local source=tostring(info.source or info.short_src or "")
+                    if source:find("RiotShieldClient",1,true) then
+                        local got,constants=pcall(d.getconstants,fn)
+                        if got and type(constants)=="table" then
+                            local hasClock,hasFire,hasOffset,hasTween,hasGui=false,false,false,false,false
+                            for _,v in pairs(constants) do
+                                if type(v)=="string" then
+                                    if v=="clock" then hasClock=true
+                                    elseif v=="FireServer" then hasFire=true
+                                    elseif v=="Offset" then hasOffset=true
+                                    elseif v=="Create" or v=="TweenInfo" then hasTween=true
+                                    elseif v=="UIGradient" or v=="element" then hasGui=true end
+                                end
+                            end
+                            local kind
+                            if hasClock and hasFire then kind="guard"
+                            elseif hasOffset and (hasTween or hasGui) then kind="cue" end
+                            if kind then
+                                candidates+=1
+                                local upsOk,ups=pcall(d.getupvalues,fn)
+                                if upsOk and type(ups)=="table" then
+                                    local matching=0
+                                    local soleIndex
+                                    for index,value in pairs(ups) do
+                                        if type(index)=="number" and value==3 then
+                                            matching+=1 soleIndex=index
+                                        end
+                                    end
+                                    local oldEntries=self.nativePatches[fn]
+                                    if oldEntries then
+                                        for idx,entry in pairs(oldEntries) do
+                                            local valueOk,value=pcall(d.getupvalue,fn,idx)
+                                            if valueOk and value==entry.last then
+                                                local desired=self.rush and not self.rush.ended
+                                                    and self.rush.target or selected
+                                                if desired~=entry.last then
+                                                    local wrote=pcall(d.setupvalue,fn,idx,desired)
+                                                    local verify,v=pcall(d.getupvalue,fn,idx)
+                                                    if wrote and verify and v==desired then entry.last=desired end
+                                                end
+                                            end
+                                        end
+                                    elseif matching==1 then
+                                        local desired=self.rush and not self.rush.ended
+                                            and self.rush.target or selected
+                                        local wrote=pcall(d.setupvalue,fn,soleIndex,desired)
+                                        local verify,value=pcall(d.getupvalue,fn,soleIndex)
+                                        if wrote and verify and value==desired then
+                                            self.nativePatches[fn]={[soleIndex]={original=3,last=desired,kind=kind}}
+                                            hub:record("shield.native-upvalue-patched",
+                                                {kind=kind,readySeconds=desired,
+                                                 source="verified-RiotShieldClient",
+                                                 verifiedReadback=true},true)
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
         end
-        -- Only one user-requested native Charge per native rush. The server
-        -- may refuse it; we do not forge a stun outcome or trust a GUI animation.
-        a.earlySent=true
-        local now=os.clock()
-        local ok,err=pcall(function() self.remote:FireServer(a.character,a.sequence) end)
-        self.requests+=1
-        self.last=ok and "Early Charge sent; server stun NOT YET confirmed" or "Early Charge request failed"
-        hub:record("shield.early-manual-charge",{ackAge=elapsed,
-            requestAge=a.requestAt and now-a.requestAt or nil,target=target,
-            sent=ok,error=ok and nil or tostring(err):sub(1,100)},true)
-        return ok
+        for _,entries in pairs(self.nativePatches) do
+            for _,entry in pairs(entries) do
+                if entry.kind=="guard" then guard+=1 else cues+=1 end
+            end
+        end
+        self.liveGuardCount,self.liveCueCount=guard,cues
+        self.scanCount+=1
+        self.scanCandidates=candidates
+        if guard>0 then
+            self.stage="native guard patched (server validation pending)"
+        elseif candidates>0 then
+            self.stage="matching client closures found; active gate unconfirmed"
+        else
+            self.stage="native active closure not found; table patch only"
+        end
+        hub:record("shield.native-closure-scan",{guard=guard,cues=cues,
+            candidates=candidates,scanned=checked},false)
     end
-    scope:connect(S.Input.InputBegan,function(input,processed)
-        if processed or input.KeyCode~=Enum.KeyCode.H or S.Input:GetFocusedTextBox() then return end
-        self:request()
-    end)
     function o:step(now)
         if now<self.next then return end
         self.next=now+.1
         self:patch(now)
+        self:patchNativeClosures(now)
         self:bind(now)
         local a=self.rush
         if a and (a.character~=hub.player.Character or
@@ -186,7 +281,7 @@ function M.mount(hub)
     -- Active native Tween can still compete; this is deliberately a client test.
     function o:draw(now)
         local enabled,seconds=settings()
-        if not enabled or seconds>=3 then return end
+        if not enabled or seconds>=3 or not self.configPatched then return end
         local a=self.rush
         if not a or not a.ackAt or a.ended or a.character~=hub.player.Character then return end
         local root=a.character:FindFirstChild("HumanoidRootPart")
@@ -213,10 +308,13 @@ function M.mount(hub)
         local enabled,seconds=settings()
         local a=self.rush
         return {enabled=enabled,selectedSeconds=seconds,stage=self.stage,
-            clientModulePatched=self.configPatched,activeNativeGateVerified=false,
-            earlyServerFeedback=self.serverEarlyReceipt,earlyRequests=self.requests,
+            clientModulePatched=self.configPatched,activeNativeGatePatched=self.liveGuardCount>0,
+            nativeCuePatches=self.liveCueCount,
+            serverEarlyFeedback=self.serverEarlyReceipt,earlyServerFeedback=self.serverEarlyReceipt,
             nativeGuiWrites=self.uiWrites,lastOutcome=self.last,lastStunAge=self.lastAge,
-            current=a and {acknowledged=a.ackAt~=nil,earlySent=a.earlySent,
+            scans=self.scanCount,candidates=self.scanCandidates,
+            inspectionError=self.introspectionError,
+            current=a and {acknowledged=a.ackAt~=nil,nativeControls=true,
                 target=a.target,sequenceKnown=a.sequence~=nil} or nil}
     end
     scope:add(function() o:restore() end)
