@@ -3008,11 +3008,11 @@ function Ui.mount(hub)
             card(290,"2% haste",nil,{"assist","haste"},3,4,80)
             card(290,"Shield handling +",nil,{"assist","shieldSteer"},4,4,80)
             number(370,"Aim selection radius",{"assist","radius"},30,2000,1,false," px")
-            toggle(438,"Experimental shield charge","Client readiness test; SERVER stun unverified.",{"assist","shieldCharge"},true)
+            toggle(438,"Faster Riot Shield readiness","Uses normal shield controls. Server stun still unverified.",{"assist","shieldCharge"},true)
             number(499,"Shield stun-ready target",{"assist","shieldChargeSeconds"},1,3,.1,false," s")
-            label(body,"During shield rush, press H after target time to request an early Charge.",3,555,510,18,10,C.dim)
-            label(body,"Native bar is a CLIENT display, not proof of a shorter server stun gate.",3,580,510,18,10,C.dim)
-            local shieldStatus=label(body,"Shield: awaiting native controller / server result",3,608,510,22,11,C.accent)
+            label(body,"Rush normally. Original shield readiness indicator uses your selected time.",3,555,510,18,10,C.dim)
+            label(body,"No extra keys or auto-charge. Actual stun remains server-authoritative.",3,580,510,18,10,C.dim)
+            local shieldStatus=label(body,"Shield: waiting for native rush / stun verification",3,608,510,22,11,C.accent)
             local shieldEvidence=label(body,"Verified early stun: NO (requires server feedback)",3,634,510,19,10,C.dim)
             layout(function(w) shieldStatus.Size=UDim2.fromOffset(w-15,22) shieldEvidence.Size=UDim2.fromOffset(w-15,19) end)
             self.shieldStatusLabel,self.shieldEvidenceLabel=shieldStatus,shieldEvidence
@@ -3450,8 +3450,8 @@ local ok, failure = xpcall(function()
                 local report=hub.shieldCharge:status()
                 hub.ui.shieldStatusLabel.Text="Shield: "..tostring(report.lastOutcome or report.stage):sub(1,85)
                 hub.ui.shieldEvidenceLabel.Text=report.earlyServerFeedback
-                    and "SERVER: early killerstun feedback seen; verify survivor release"
-                    or ("SERVER: early stun not verified  |  native module patched: "..(report.clientModulePatched and "YES" or "NO"))
+                    and "SERVER: sub-3s killerstun signal; confirm survivor release"
+                    or ("SERVER: early stun unverified  |  live gate: "..(report.activeNativeGatePatched and "PATCHED" or "NOT CONFIRMED"))
             end
         end
         local skillOk, skillErr = pcall(hub.assist.skill, hub.assist, delta, os.clock())
