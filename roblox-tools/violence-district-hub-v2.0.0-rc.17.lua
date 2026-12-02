@@ -711,11 +711,11 @@ end)()
 
 local Visuals = (function()
 local Visuals = {}
+local awakeFlags={"IsAwake","Awake","Awakened","IsAwakened","ZombieAwake","ZombieActive","IsZombieActive","Activated","IsActive","Active"}
 -- A Zombie-tagged or humanoid model can be an inert sleeper/statue.
 -- Do not create an aura/tag until it has an explicit awake signal OR
 -- replicated, sustained locomotion. Once it has awakened, idle pauses
 -- should not make it disappear from ESP.
-local awakeFlags={"IsAwake","Awake","Awakened","IsAwakened","ZombieAwake","ZombieActive","IsZombieActive","Activated","IsActive","Active"}
 local sleepingFlags={"Dormant","IsDormant","ZombieDormant","Sleeping","IsSleeping","Asleep"}
 local stateFlags={"ZombieState","AIState","NPCState","State","Status"}
 local awakeStates={awake=true,awakened=true,active=true,activated=true,alerted=true,aggro=true,aggressive=true,
