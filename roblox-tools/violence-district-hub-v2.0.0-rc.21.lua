@@ -2689,9 +2689,12 @@ function ShieldSteer.mount(hub)
         -- This affects a local RushVelocity constraint, not server ownership.
         if hub.cfg.assist.shieldMotion and not charged then
             local activeRush=hub.shieldCharge and hub.shieldCharge.rush
-            local clockOrigin=activeRush and activeRush.character==character and activeRush.ackAt
-                or self.rushSince
-            local age=clockOrigin and math.max(0,now-clockOrigin) or nil
+            -- A recovery/coast constraint can also be called RushVelocity.
+            -- Do not accelerate it: only an acknowledged, ongoing native rush
+            -- can receive the 3-second ramp request.
+            local accepted=activeRush and activeRush.character==character
+                and activeRush.ackAt and not activeRush.ended
+            local age=accepted and math.max(0,now-activeRush.ackAt) or nil
             if age and age<=4.25 then
                 rampCorrectedSpeed=10+7*math.clamp(age/3,0,1)
                 boosted=math.min(math.max(baseSpeed,rampCorrectedSpeed)*1.04,maxSpeed)
