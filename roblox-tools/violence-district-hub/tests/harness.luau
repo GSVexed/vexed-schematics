@@ -18,10 +18,30 @@ end
 local Config = assert(loadstring(CONFIG))()
 local Scope = assert(loadstring(SCOPE))()
 local Rules = assert(loadstring(RULES))()
+local Pallet = assert(loadstring(PALLET))()
+local migrated = Config.sanitize({schema = 1, assist = {generator = false, healing = true, special = false},
+    colours = {pallets = "78DDB8", windows = "123456"},style = {strength = .6,distance = 3000},modes = {hooks = 0}})
+check(migrated.assist.skillCheck and migrated.assist.generator == nil and migrated.modes.hooks == 0,"Unified migration lost choices")
+check(migrated.colours.pallets == "E9C95E" and migrated.colours.windows == "123456" and migrated.style.strength == .24,"Stock/custom migration failed")
+check(migrated.style.distance == 800 and migrated.style.playerDistance == 3000,"Independent visual ranges did not migrate")
+check(not Config.sanitize({schema=1,assist={generator=false,healing=false,special=false}}).assist.skillCheck,"All-OFF checks enabled on migration")
+check(not Config.sanitize({schema=2,assist={skillCheck=false,generator=true}}).assist.skillCheck,"Unified OFF overridden")
+local planning = {available=true,height=0,maxHeight=3.5,x=0,z=0,hx=2,hz=2,vx=0,vz=0,delay=.18,confidence=1,reversed=false,
+    insideFor=.1,history=.2,speed=0,attacking=false,facing=true,distance=4}
+check(Pallet.decide(planning),"Stationary deep contact window rejected")
+planning.x=2.6 planning.vx=-5 planning.speed=5 planning.reversed=true
+check(not Pallet.decide(planning),"Reversal bait caused a speculative drop")
+planning.reversed=false planning.confidence=.9
+check(Pallet.decide(planning),"Steady incoming shared timing window rejected")
+planning.height=8 check(not Pallet.decide(planning),"Different floor triggered drop")
+planning.height=0 planning.x=4 planning.vx=1 planning.attacking=true planning.hitTime=.06
+local drop,reason = Pallet.decide(planning)
+check(drop and reason == "defensive-imminent-attack","Imminent observed attack fallback missing")
+planning.attacking=false check(not Pallet.decide(planning),"Unthreatening outside killer triggered drop")
 local settings = Config.sanitize({schema = 1, modes = {killer = 0, generators = 2}, assist = {gun = true, flashlight = false},
     camera = {fov = false, preserveAim = false, fovValue = math.huge}, style = {strength = 0 / 0}, colours = {killer = "#12abef"}})
 check(settings.modes.killer == 0 and settings.assist.gun and not settings.assist.flashlight, "False/off settings lost")
-check(not settings.camera.preserveAim and settings.camera.fovValue == 80 and settings.style.strength == .6, "Invalid values or false flags")
+check(not settings.camera.preserveAim and settings.camera.fovValue == 80 and settings.style.strength == .24, "Invalid values or false flags")
 check(settings.colours.killer == "12ABEF", "Custom colour lost")
 local snapshots, configFiles = {}, {}
 local io = {encode = function(value) local text = json(value) snapshots[text] = copy(value) return text end,
@@ -60,7 +80,7 @@ local cfMT = {}
 local function cf(x, y, z) return setmetatable({Position = type(x) == "table" and x or vec(x, y, z), LookVector = vec(0, 0, -1), _type = "CFrame"}, cfMT) end
 cfMT.__mul = function(a, b) return cf(a.Position + b.Position) end
 cfMT.__sub = function(a, b) return cf(a.Position - b) end
-cfMT.__index = {Inverse = function(a) return cf(a.Position * -1) end, ToEulerAnglesYXZ = function() return 0, 0, 0 end}
+cfMT.__index = {Inverse = function(a) return cf(a.Position * -1) end, ToEulerAnglesYXZ = function() return 0, 0, 0 end, PointToObjectSpace = function(a,b) return b-a.Position end, VectorToObjectSpace = function(_,b) return b end}
 local function signal()
     local self = {handlers = {}}
     function self:Connect(fn)
@@ -92,7 +112,7 @@ local function fixture(options)
     local env
     local function create(class, name, parent, properties)
         local values = {ClassName = class, Name = name or class, Parent = nil, Visible = true, Enabled = true, Text = "", Size = udim2(0, 100, 0, 30), Position = udim2(0, 0, 0, 0),
-            AnchorPoint = vec(0, 0, 0, "Vector2"), Scale = 1, Rotation = 0, Health = 100, CFrame = cf(), Transform = cf(), C0 = cf(), C1 = cf()}
+            AnchorPoint = vec(0, 0, 0, "Vector2"), Scale = 1, Rotation = 0, Health = 100, WalkSpeed = 16, MoveDirection = vec(), AssemblyLinearVelocity = vec(), Transparency = 0, LocalTransparencyModifier = 0, CFrame = cf(), Transform = cf(), C0 = cf(), C1 = cf()}
         for k, v in pairs(properties or {}) do values[k] = v end
         local object = {values = values, children = {}, attributes = {}, tags = {}, signals = {}}
         for _, name in ipairs(signalNames) do values[name] = signal() end
@@ -133,10 +153,13 @@ local function fixture(options)
     F.game = create("DataModel", "game", nil, {GameId = options.wrongGame and 1 or 6739698191})
     function F.game:IsLoaded() return true end
     function F.game:GetService(name) return assert(F.services[name], name) end
-    for _, name in ipairs({"Players", "ReplicatedStorage", "Workspace", "RunService", "CollectionService", "UserInputService", "HttpService", "ContextActionService", "VirtualInputManager"}) do
+    for _, name in ipairs({"Players", "ReplicatedStorage", "Workspace", "RunService", "CollectionService", "UserInputService", "HttpService", "ContextActionService", "VirtualInputManager", "GuiService"}) do
         F.services[name] = create(name, name, F.game)
     end
     local S = F.services
+    local guidIndex = 0
+    function S.HttpService:GenerateGUID() guidIndex += 1 return string.format("%012x",guidIndex) end
+    function S.Players:GetNetworkPing() return .03 end
     F.originalMouseEnabled = options.freeCursor == true
     F.originalMouseBehavior = options.freeCursor and enum.MouseBehavior.Default or enum.MouseBehavior.LockCenter
     S.UserInputService.MouseIconEnabled, S.UserInputService.MouseBehavior = F.originalMouseEnabled, F.originalMouseBehavior
@@ -203,6 +226,7 @@ local function fixture(options)
     F.gunRemote = remote("Items.Twist of Fate.Fire") F.flashRemote = remote("Items.Flashlight.Activate") F.lookRemote = remote("Game.UpdateCharacterLook")
     F.fallRemote = remote("Mechanics.Fall") F.genRemote = remote("Generator.SkillCheckEvent") F.healRemote = remote("Healing.SkillCheckEvent")
     F.scourgeRemote = remote("KillerPerks.kingscourge.KingScourgeStart") F.scourgeEnd = remote("KillerPerks.kingscourge.KingScourgeEnd")
+    F.dropRemote = remote("Pallet.PalletDropEvent") F.dropAck = remote("Pallet.PalletDropAnim")
     F.gun = create("Model", "Gun", F.character) F.gun.attributes.shots = 0
     F.flash = create("Part", "Flashlight", F.character, {CFrame = cf(.5, 1, -2), Size = vec(1, 1, 1)}) F.flash.attributes.remaining = 100
     F.native = {
@@ -213,6 +237,29 @@ local function fixture(options)
         facing = {request = function(_, direction) F.facingDirection = direction end},
         effects = {aimDirection = function(_, _) F.nativeAimUsed = true return vec(.02, .04, -1).Unit end},
     }
+    F.native.proximity = {new = function(ctx)
+        local proximity = {state = {},ctx = ctx}
+        function proximity:findBestPalletDropPoint(radius, preferred)
+            local best,dist = nil,radius or 5
+            for _,point in ipairs(F.palletPoints or {}) do
+                if point.Parent and point.Parent.Parent:GetAttribute("PalletState") == "Upright" then
+                    local d = (point.Position-ctx.humanoidRootPart.Position).Magnitude
+                    if d <= dist then best,dist = point,d end
+                end
+            end
+            return best
+        end
+        return proximity
+    end}
+    F.native.palletActions = {startPalletDrop = function(ctx,point)
+        if ctx.script:GetAttribute("isDroppingPallet") then return end
+        point = ctx.proximity:findBestPalletDropPoint(nil,point)
+        if not point then return end
+        local id = S.HttpService:GenerateGUID(false)
+        ctx.script:SetAttribute("isDroppingPallet",true) ctx.script:SetAttribute("PalletDropRequestId",id)
+        F:fire(F.dropRemote,point,ctx.humanoidRootPart.Position,ctx.humanoid.MoveDirection,id,ctx.character)
+        F.dropRequests = (F.dropRequests or 0)+1 F.dropPoint = point
+    end}
     local modules = create("Folder", "Modules", S.ReplicatedStorage)
     local function module(names, exports)
         local parent = modules local segments = string.split(names, ".")
@@ -227,6 +274,9 @@ local function fixture(options)
         module("FOVController", F.native.fov)
         module("Survivors.SurvivorFacing", F.native.facing)
         module("Items.TwistOfFate.TwistoffateEffects", F.native.effects)
+        module("Survivors.SurvivorProximity", F.native.proximity)
+        module("Survivors.SurvivorActions", F.native.palletActions)
+        module("Survivors.SurvivorConfig", {TRAVERSAL_DETECTION_RADIUS=5,PALLET_DROP_START_RADIUS=2,PALLET_DROP_LEAD=.15,PALLET_STUN_ARM=.1})
     end
     F.module = module
     function S.HttpService:JSONEncode(value) local text = json(value) F.jsonValues[text] = copy(value) return text end
@@ -251,6 +301,11 @@ local function fixture(options)
     function S.ContextActionService:BindActionAtPriority(name, fn, _, priority, key) self.actions[name] = {fn = fn, priority = priority, key = key} end
     env = setmetatable({}, {__index = getfenv()})
     env.game, env.getgenv, env.getfenv = F.game, function() return env end, function() return env end
+    env.loadstring = function(source)
+        local chunk,err = loadstring(source) if chunk then setfenv(chunk,env) end return chunk,err
+    end
+    function F.game:HttpGet() F.httpCount = (F.httpCount or 0)+1 return SOURCE end
+    env.queue_on_teleport = function(source) F.queued = source F.queueCount = (F.queueCount or 0)+1 end
     env.Enum = enum
     env.Vector3 = {new = function(x, y, z) return vec(x, y, z) end}
     env.Vector2 = {new = function(x, y) return vec(x, y, 0, "Vector2") end}
@@ -266,7 +321,7 @@ local function fixture(options)
     env.readfile = function(p) return assert(F.files[p], "missing") end
     env.writefile = function(p, text) check(not F.failWrite, "Simulated write failure") F.files[p] = text end
     if not options.noFocusProbe then env.isrbxactive = function() return F.focused end end
-    env.os = {clock = function() return F.time end}
+    env.os = {clock = function() return F.time end,date = function() return "20261202_120000" end}
     env.task = {spawn = function(fn) local co = coroutine.create(fn) local ok, err = coroutine.resume(co) check(ok, err) end,
         delay = function(dt, fn) F.timers[#F.timers + 1] = {at = F.time + dt, fn = fn} end, wait = function() end}
     env.print, env.warn = function() end, function() end
@@ -285,7 +340,7 @@ local function fixture(options)
         local remaining = {}
         for _, timer in ipairs(self.timers) do if timer.at <= self.time then timer.fn() else remaining[#remaining + 1] = timer end end
         self.timers = remaining
-        S.RunService.Heartbeat:Fire()
+        S.RunService.Heartbeat:Fire(dt or .25)
         for _, fn in pairs(S.RunService.render) do fn(dt or .25) end
     end
     function F:fire(remote, ...) return self.meta.__namecall(remote, ...) end
@@ -305,9 +360,11 @@ local function fixture(options)
     end
     return F
 end
+function methods:GetFullName() return self.Parent and self.Parent:GetFullName().."."..self.Name or self.Name end
+function methods:GetNetworkPing() return .03 end
 function methods:IsA(class)
     return self.ClassName == class or class == "Instance" or class == "BasePart" and (self.ClassName == "Part" or self.ClassName == "MeshPart")
-        or class == "GuiObject" and guiClasses[self.ClassName] or class == "LayerCollector" and self.ClassName == "ScreenGui"
+        or class == "GuiButton" and (self.ClassName == "TextButton" or self.ClassName == "ImageButton") or class == "GuiObject" and guiClasses[self.ClassName] or class == "LayerCollector" and self.ClassName == "ScreenGui"
 end
 function methods:GetChildren() return table.clone(self.children) end
 function methods:GetDescendants()
@@ -346,18 +403,18 @@ check(hub and hub.active, "Hub startup failed")
 F:step(.25)
 check(next(hub.errors) == nil, "Runtime reported an error during startup")
 local input = F.services.UserInputService
-check(input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.Default and F:button("HIDE").Modal, "Open menu did not show and release the cursor")
+check(input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.Default and not F:object("HideMenu").Modal, "Open menu did not show and release the cursor")
 input.MouseIconEnabled, input.MouseBehavior = false, enum.MouseBehavior.LockCenter F:step(.016)
 check(input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.Default, "Game cursor lock overrode the open menu")
 local function menuKey()
     F.services.ContextActionService.actions.VexedVD_MenuKey.fn("VexedVD_MenuKey", enum.UserInputState.Begin)
 end
 menuKey()
-check(not hub.ui.window.Visible and not input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.LockCenter and not F:button("HIDE").Modal,
+check(not hub.ui.window.Visible and not input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.LockCenter and not F:object("HideMenu").Modal,
     "Right Shift did not hide the cursor and restore game mouse lock")
 menuKey()
 check(hub.ui.window.Visible and input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.Default, "Right Shift did not restore a usable menu cursor")
-F:button("HIDE").Activated:Fire()
+F:object("HideMenu").Activated:Fire()
 check(not input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.LockCenter, "HIDE button did not restore the game cursor")
 menuKey()
 check(hub.assist.capabilities.network and hub.assist.capabilities.fastVault and hub.assist.capabilities.haste, "Native support not attached")
@@ -376,20 +433,20 @@ local n = 0 for object in pairs(entries) do if object == F.generator then n += 1
 F.generator:SetAttribute("RepairProgress", 100) F:step(.25)
 check(entries[F.generator].label.Text == "100%", "Generator progress did not update")
 -- Exercise the actual menu callbacks, including explicit OFF and numeric editing.
-F:button("AURA & TAG").Activated:Fire() F:step(.25)
+F:object("Mode_generators_0").Activated:Fire() F:step(.25)
 check(hub.cfg.modes.generators == 0 and entries[F.generator].highlight == nil and hub.cfg.modes.killer == 2, "Mode click did not disable exactly its category")
-F:button("AURA").Activated:Fire() F:step(.25)
+F:object("Mode_generators_1").Activated:Fire() F:step(.25)
 check(hub.cfg.modes.generators == 1 and entries[F.generator].highlight and not entries[F.generator].label, "Aura-only mode retained the percentage tag")
-F:button("AURA & TAG").Activated:Fire() F:step(.25)
+F:object("Mode_generators_2").Activated:Fire() F:step(.25)
 check(hub.cfg.modes.generators == 2 and entries[F.generator].label, "Aura/tag mode did not restore")
 for _ = 1, 8 do F:button("Camera").Activated:Fire() F:button("Visuals").Activated:Fire() end
 local pageCount = 0 for _ in pairs(hub.ui.scope.children) do pageCount += 1 end check(pageCount == 1, "Page switching leaked child scopes")
 for _, page in ipairs({"Visuals", "Assistance", "Camera"}) do
-    F:button(page).Activated:Fire()
-    check(hub.ui.body.CanvasSize.Y.Offset <= hub.ui.body.Size.Y.Offset, page .. " requires scrolling")
+    F:object("Tab_"..page).Activated:Fire()
+    check(hub.ui.body.Size.Y.Offset >= 180 and hub.ui.window.Size.X.Offset == 560, page .. " layout bounds")
 end
-F:button("COLOURS & STYLE").Activated:Fire()
-check(hub.ui.body.CanvasSize.Y.Offset <= hub.ui.body.Size.Y.Offset, "Style controls require scrolling")
+F:button("APPEARANCE").Activated:Fire()
+check(hub.ui.body.CanvasSize.Y.Offset > 0,"Style canvas missing")
 F:object("Colour_killer").Activated:Fire()
 check(F:object("ColourPresets"), "Colour preset popup missing")
 F:object("Preset_70BDFF").Activated:Fire()
@@ -466,20 +523,20 @@ check(near(F.native.animations._getSpeedBoost(controller), 1.236), "Native retry
 hub.cfg.assist.fastVault = true
 check(F.native.vault.evaluate({}, {blocked = false}) == true and F.native.vault.evaluate({}, {blocked = true}) == false, "Vault lock handling")
 local sprint = F.native.animations._onVaultAnimation(controller, nil, false, "request") check(sprint == true, "Fast vault did not preserve native request path")
-hub.cfg.assist.generator = true F.context.attributes.isRepairing = true
+hub.cfg.assist.skillCheck = true F.context.attributes.isRepairing = true
 F.genRemote.OnClientEvent:Fire(F.generator, nil, "gen-token", F.character)
 F.check.Visible = true F.line.Rotation, F.goal.Rotation = 240, 132
 F.focused = false F:step(.016)
-check(not F.perfect and #F.keyEvents == 0 and hub.cfg.assist.generator, "Unfocused Roblox sent input or changed the saved option")
+check(not F.perfect and #F.keyEvents == 0 and hub.cfg.assist.skillCheck, "Unfocused Roblox sent input or changed the saved option")
 F.focused = true
 F:step(.016)
 check(F.perfect == 1 and hub.assist.stats.skill == 1, "Generator check did not use native perfect input")
 F:step(.1) check(F.perfect == 1, "Repeated an already finished check")
-hub.cfg.assist.healing = true F.context.attributes.isRepairing, F.context.attributes.isHealing = false, true
+hub.cfg.assist.skillCheck = true F.context.attributes.isRepairing, F.context.attributes.isHealing = false, true
 F.healRemote.OnClientEvent:Fire(F.ally, "heal-token", F.character)
 F.check.Visible = true F.line.Rotation, F.goal.Rotation = 240, 132 F:step(.1)
 check(F.perfect == 2, "Healing check did not run")
-hub.cfg.assist.special = true F.context.attributes.isRepairing, F.context.attributes.isHealing = true, false
+hub.cfg.assist.skillCheck = true F.context.attributes.isRepairing, F.context.attributes.isHealing = true, false
 F.scourgeRemote.OnClientEvent:Fire(F.generator, nil, 3, "special-token", F.character)
 F.specialRemaining = 3 F.check.Visible = true
 for _ = 1, 3 do F.line.Rotation = F.goal.Rotation + 109 F:step(.12) end
@@ -531,11 +588,11 @@ R.services.UserInputService.WindowFocused:Fire()
 R.downKeys.Space = true local keyCount = #R.keyEvents
 check(not recovery.assist:pulse("Space") and #R.keyEvents == keyCount and R.downKeys.Space, "Physically held key was changed")
 R.downKeys.Space = false
-R.failWrite = true recovery:set({"assist", "healing"}, true)
+R.failWrite = true recovery:set({"assist", "skillCheck"}, true)
 check(recovery.dirty and R:button("Not saved · retry"), "Write failure was not visible")
 R:step(5) check(recovery.dirty, "Write failure silently became saved")
 R.failWrite = false R:button("Not saved · retry").Activated:Fire()
-check(not recovery.dirty and recovery.cfg.assist.healing and R:button("Saved"), "Save retry lost the selected option")
+check(not recovery.dirty and recovery.cfg.assist.skillCheck and R:button("Saved"), "Save retry lost the selected option")
 local oldRemote, remoteParent = R.genRemote, R.genRemote.Parent
 oldRemote.Parent = nil
 local replacement = R.create("RemoteEvent", "SkillCheckEvent", remoteParent)
@@ -544,7 +601,8 @@ oldRemote.OnClientEvent:Fire(R.generator, nil, "old", R.character)
 check(not recovery.assist.challenge, "Replaced remote retained its observer")
 replacement.OnClientEvent:Fire(R.generator, nil, "replacement", R.character)
 check(recovery.assist.challenge.token == "replacement", "New remote did not attach")
-recovery.cfg.assist.generator = true R.context.attributes.isRepairing = true
+recovery.cfg.assist.skillCheck = true R.context.attributes.isRepairing = true
+recovery.ui:setVisible(false)
 R:step(.1) check(recovery.assist.challenge.token == "replacement", "Incoming challenge was cleared during its UI delay")
 R.check.Visible = true R.line.Rotation = R.goal.Rotation + 109 R:step(.1)
 R:step(.1) check(recovery.assist.challenge == nil, "Finished challenge was not retired")
@@ -555,7 +613,7 @@ R:step(.1) recovery:Destroy() R:assertClean()
 local N = fixture({noHook = true}) local unsupported = N:load()
 check(unsupported.active and not unsupported.assist.capabilities.network and not unsupported:canEnable({"assist", "gun"}, true), "Unavailable hook was presented as supported")
 unsupported:Destroy() N:assertClean()
-local C = fixture({freeCursor = true}) local cursor = C:load()
+local C = fixture({freeCursor = true}) C.services.GuiService.MenuIsOpen = true local cursor = C:load()
 cursor.ui:setVisible(false)
 check(C.services.UserInputService.MouseIconEnabled and C.services.UserInputService.MouseBehavior == enum.MouseBehavior.Default,
     "Closing the hub disabled a cursor belonging to the game's own menu")
@@ -564,6 +622,124 @@ local prior = cursor
 cursor = C:load()
 check(not prior.active and cursor.active and C.services.UserInputService.MouseIconEnabled, "Re-execution lost the open cursor state")
 cursor:Destroy() C:assertClean()
+-- Cursor regression: a free pointer captured inside an active round must relock.
+local M = fixture({freeCursor = true}) local mh = M:load()
+mh.ui:setVisible(false)
+check(not M.services.UserInputService.MouseIconEnabled and M.services.UserInputService.MouseBehavior == enum.MouseBehavior.LockCenter,"Stale in-round pointer retained")
+M.services.UserInputService.MouseBehavior = enum.MouseBehavior.Default M:step(.016)
+check(M.services.UserInputService.MouseBehavior == enum.MouseBehavior.LockCenter,"Native cached free state was not recovered")
+M.services.GuiService.MenuIsOpen = true M.services.UserInputService.MouseIconEnabled = true M.services.UserInputService.MouseBehavior = enum.MouseBehavior.Default M:step(.016)
+check(M.services.UserInputService.MouseIconEnabled and M.services.UserInputService.MouseBehavior == enum.MouseBehavior.Default,"Roblox pause pointer stolen")
+M.services.GuiService.MenuIsOpen = false M:step(.016)
+check(not M.services.UserInputService.MouseIconEnabled,"Pause close failed to recover mouse look")
+mh.ui:setVisible(true)
+local grip = M:object("Resize_1_1")
+grip.InputBegan:Fire({UserInputType=enum.UserInputType.MouseButton1,Position=vec(600,600)})
+M.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseMovement,Position=vec(760,700)})
+M.services.UserInputService.InputEnded:Fire({UserInputType=enum.UserInputType.MouseButton1})
+check(mh.cfg.size.w == 720 and mh.cfg.size.h == 600 and not mh.dirty,"Drag resize did not save both dimensions")
+mh.ui:setVisible(false) mh=M:load()
+check(mh.cfg.size.w == 720 and not mh.ui.window.Visible and not M.services.UserInputService.MouseIconEnabled,"Saved closed resized menu stole pointer")
+M.camera.ViewportSize=vec(480,350,0,"Vector2") mh.ui:fit()
+check(mh.ui.window.Size.X.Offset <= 456 and mh.ui.window.Size.Y.Offset <= 326,"Small viewport bounds exceeded")
+mh:Destroy()
+-- Transparent window opening, explicit OFF, state-based broken pallet removal.
+local W=fixture() local wh=W:load()
+local window=W.create("Model","Window",W.services.Workspace)
+local bottom=W.create("Part","Bottom",window,{Size=vec(4,.2,.5),CFrame=cf(8,0,-20),Transparency=1})
+W:tag(bottom,"window") W:step(.25)
+local view=wh.visuals.entries[window]
+check(view and view.aura and view.aura.Adornee == bottom and view.aura.AlwaysOnTop,"Transparent window has no render fallback")
+check(bottom.Transparency == 1 and bottom.CanCollide == nil,"Window adapter changed map physics/transparency")
+wh:set({"modes","windows"},0) W:step(.25) check(not view.aura and not view.billboard,"Window OFF left a visual")
+local broken=W.create("Model","Newpallet",W.services.Workspace)
+W.create("Part","hitbox",broken,{Size=vec(5,5,5),CFrame=cf(4,0,-8)}) W:tag(broken,"pallet")
+W:step(.25) check(wh.visuals.entries[broken].highlight,"Upright pallet hidden")
+broken:SetAttribute("PalletState","Broken") W:step(.25) check(not wh.visuals.entries[broken].highlight,"Broken pallet aura remained")
+wh:Destroy() W:assertClean()
+-- Exercise the real pallet controller and request lifecycle with native-contract fixtures.
+local function palletFixture(distance)
+    local X=fixture() local h=X:load() h.ui:setVisible(false) h:set({"assist","pallet"},true)
+    local model=X.create("Model","Newpallet",X.services.Workspace) model:SetAttribute("PalletState","Upright")
+    local intact=X.create("Model","Intact",model)
+    X.create("Part","hitbox",model,{Size=vec(6,6,6),CFrame=cf(0,0,-3)})
+    local point=X.create("Part","PalletPoint",intact,{Size=vec(1,1,1),CFrame=cf(distance or 1,0,0)})
+    X.palletPoints={point}
+    X.enemy.HumanoidRootPart = nil -- Instances use FindFirstChild, never test-only direct fields.
+    X.enemy:FindFirstChild("HumanoidRootPart").CFrame=cf(0,0,-3)
+    function X:hold(processed)
+        self.downKeys.MouseButton1=true
+        self.services.UserInputService.InputBegan:Fire({UserInputType=enum.UserInputType.MouseButton1},processed)
+    end
+    function X:unhold()
+        self.downKeys.MouseButton1=false
+        self.services.UserInputService.InputEnded:Fire({UserInputType=enum.UserInputType.MouseButton1})
+    end
+    return X,h,model,point
+end
+local P,ph,pm,point=palletFixture(1)
+check(ph.pallet.capable,"Pallet native adapter missing")
+P:hold(true) P:step(.04) check(not P.dropRequests,"Processed/UI hold armed auto pallet") P:unhold()
+P:hold(false) P.context:SetAttribute("isRepairing",true) P:step(.04) check(not P.dropRequests,"Auto pallet interrupted repair")
+P.context:SetAttribute("isRepairing",false) P.character:SetAttribute("Aiming",true) P:step(.04) check(not P.dropRequests,"Auto pallet interrupted item aim")
+P.character:SetAttribute("Aiming",false) P:step(.04)
+check(P.dropRequests == 1 and P.dropPoint == point and ph.pallet.pending,"Credible pallet opportunity did not request native drop")
+local call=P.calls[#P.calls]
+check(call.args[2] == P.character:FindFirstChild("HumanoidRootPart").Position and call.args[5] == P.character,"Pallet request fabricated position or character")
+P:step(.5) check(P.dropRequests == 1,"Outstanding request repeated")
+local request=ph.pallet.pending.id
+P.dropAck.OnClientEvent:Fire(cf(),false,request,P.character)
+pm:SetAttribute("PalletState","Dropped") P.enemy:SetAttribute("IsStunned",true) P:step(.04)
+check(ph.pallet.stats.accepted == 1 and ph.pallet.pending.stun,"Drop/stun observations not independent")
+P:step(2) check(not ph.pallet.pending and ph.pallet.stats.stuns == 1 and ph.pallet.stats.trades == 0,"Pallet observation did not retire")
+P:unhold() ph:Destroy() P:assertClean()
+local E,eh,em,ep=palletFixture(5.5)
+E:hold(false) E:step(.04)
+check(E.dropRequests == 1 and eh.pallet.pending.extraReach,"One-stud native edge allowance not used")
+E.dropRemote.OnClientEvent:Fire(eh.pallet.pending.id,E.character)
+E.context:SetAttribute("isDroppingPallet",false) E:step(3)
+check(E.dropRequests == 1 and eh.pallet.extensionRejected[em],"Rejected extension kept retrying")
+E:unhold() E:hold(false) E:step(.1) check(E.dropRequests == 1,"Rejected edge allowance was reused")
+eh:Destroy() E:assertClean()
+local D,dh,dm,dp=palletFixture(6.2)
+D:hold(false) D:step(.1) check(not D.dropRequests,"Reach exceeded the bounded allowance")
+dh:Destroy() D:assertClean()
+-- Recorder handles cycles, nonfinite values, invalid bytes, bounded queues and final drains.
+local Q=fixture() local qh=Q:load() local rec=qh.recorder
+local cyclic={number=0/0,invalid=string.char(255),wide=string.rep("é",300)} cyclic.self=cyclic
+qh:record("fixture.sanitize",cyclic,true) rec:flush()
+check(rec.storage and rec.bytes > 0 and rec.failures == 0,"Recorder serialization failed")
+for i=1,1200 do qh:record("fixture.queue",{i=i,payload=string.rep("x",500)},false) end
+check(#rec.queue <= 384 and rec.dropped > 0,"Recorder queue unbounded")
+rec:finish("fixture-end")
+check(#rec.queue == 0 and not rec.busy,"Final recorder flush failed to drain multiple parts")
+local manifest=Q.jsonValues[Q.files[rec.manifest]]
+check(manifest and manifest.state == "fixture-end" and manifest.bytes == rec.bytes,"Final manifest missing/replaced by checkpoint")
+local total=0 for _,part in ipairs(manifest.parts) do
+    check(#Q.files[part.name] == part.bytes,"Part length mismatch") total+=part.bytes
+end check(total == manifest.bytes,"Manifest total incorrect")
+qh:Destroy() Q:assertClean()
+local B=fixture() local bh=B:load() B.failWrite=true
+for _=1,5 do bh.recorder:flush() end
+check(not bh.recorder.storage and bh.active,"Storage failure did not isolate recorder from gameplay")
+for i=1,1000 do bh:record("fixture.failure",{i=i},true) end
+check(#bh.recorder.queue <= 384,"Storage failure grew queue indefinitely")
+B.failWrite=false bh:Destroy() B:assertClean()
+-- The same bootstrap runs from autoexec and teleport; both must single-flight.
+local T=fixture()
+local bm=assert(T.env.loadstring(BOOTSTRAP))()
+local launch=assert(T.env.loadstring(bm.source))
+launch() local th=T.env.VEXED_VD_HUB
+check(th and th.active and T.httpCount == 1 and T.queueCount == 1,"Bootstrap failed cold start/teleport queue")
+launch() check(T.httpCount == 1,"Double autoexec fetched/executed twice")
+th:Destroy() launch() check(T.httpCount == 1,"Clean unload was resurrected by bootstrap")
+T:assertClean()
+local U=fixture({wrongGame=true}) local ub=assert(U.env.loadstring(BOOTSTRAP))()
+assert(U.env.loadstring(ub.source))()
+check(not U.httpCount and not U.queueCount and next(U.files) == nil,"Autoexec touched another game")
+print("PASS: overhaul config migration, explicit OFF modes, transparent window adornments, resize/save/clamp and cursor recovery;")
+print("      native pallet action, held-input conflicts, single request, acknowledgements, stun outcomes, bounded reach/rejection;")
+print("      recorder serialization, queue bounds, multiple-part final drain and storage failure isolation.")
 print("PASS: config validation/backup/false flags; complete bundle startup and UI creation; through-wall player outlines; real usernames;")
 print("      generator dedup/progress/top tags; menu isolation; gun/flashlight request routing; obstruction checks; manual empty shots;")
 print("      native perfect gen/heal/repeated checks; no-fall isolation; composed haste; idempotent module retries; camera ownership;")

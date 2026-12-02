@@ -35,7 +35,7 @@ local function logical(services, object, category)
         end
         node = node.Parent
     end
-    return closest or object
+    return closest and closest.Name ~= "Map" and closest.Name ~= "Workspace" and closest or object
 end
 function Visuals.mount(hub)
     local S, scope = hub.S, hub.scope:child()
@@ -46,6 +46,7 @@ function Visuals.mount(hub)
     scope:add(function() folder:Destroy() end)
     local function destroyView(entry)
         if entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
+        if entry.aura then entry.aura:Destroy() entry.aura = nil end
         if entry.billboard then entry.billboard:Destroy() entry.billboard, entry.label = nil, nil end
     end
     local function remove(object)
@@ -62,6 +63,7 @@ function Visuals.mount(hub)
         local old = self.entries[object]
         if old then old.category, old.player = category, player or old.player return end
         local entry = {object = object, category = category, player = player, scope = scope:child()}
+        hub:record("visual.discovered", {target = object, category = category}, false)
         self.entries[object] = entry
         entry.scope:connect(object.AncestryChanged, function()
             if not object:IsDescendantOf(S.Workspace) then remove(object) end
@@ -124,6 +126,7 @@ function Visuals.mount(hub)
     local function colour(entry)
         local cfg, object = hub.cfg, entry.object
         local hex = cfg.colours[entry.category]
+        local bottom = entry.category == "windows" and object:FindFirstChild("Bottom",true)
         if entry.category == "killer" and cfg.style.carryCue and object:GetAttribute("IsCarrying") then hex = cfg.colours.carrying end
         if cfg.style.states then
             if entry.category == "generators" then
@@ -136,9 +139,9 @@ function Visuals.mount(hub)
                 if object:GetAttribute("Occupied") or object:GetAttribute("IsHooked") or (hook and hook:HasTag("UnhookPoint")) then
                     return Color3.fromRGB(255, 113, 133)
                 end
-            elseif entry.category == "windows" and (object:GetAttribute("Blocked") or object:GetAttribute("IsBlocked")) then
+            elseif entry.category == "windows" and (object:HasTag("Blocked") or object:GetAttribute("Blocked") or object:GetAttribute("IsBlocked") or (bottom and bottom:HasTag("Blocked"))) then
                 return Color3.fromRGB(255, 113, 133)
-            elseif entry.category == "pallets" and (object:GetAttribute("Dropped") or object:GetAttribute("IsDropped")) then
+            elseif entry.category == "pallets" and (object:GetAttribute("PalletState") == "Dropped" or object:GetAttribute("PalletState") == "Recovering") then
                 return Color3.fromRGB(238, 165, 109)
             end
         end
@@ -147,6 +150,7 @@ function Visuals.mount(hub)
     local function placeTag(entry)
         local anchor, object = entry.anchor, entry.object
         local offset = anchor.Size.Y * .5 + 1
+        if entry.category == "windows" then entry.billboard.StudsOffsetWorldSpace = Vector3.new(0,5,0) return end
         if object:IsA("Model") then
             local ok, cf, size = pcall(object.GetBoundingBox, object)
             if ok and size.Y == size.Y and size.Y < 500 and math.abs(cf.Position.Y) < math.huge then
@@ -166,15 +170,17 @@ function Visuals.mount(hub)
             if not object:IsDescendantOf(S.Workspace) then remove(object)
             else
                 if entry.player then entry.category = Rules.role(entry.player) end
-                local anchor = part(object)
+                local anchor = entry.category == "windows" and object:FindFirstChild("Bottom", true) or part(object)
                 local mode = hub.cfg.modes[entry.category] or 0
                 local humanoid = object:FindFirstChildOfClass("Humanoid")
                 local dead = entry.player and (entry.player:GetAttribute("IsDead") == true or entry.player:GetAttribute("HasEscaped") == true)
                 if humanoid and humanoid.Health <= 0 then dead = true end
+                if entry.category == "pallets" and object:GetAttribute("PalletState") == "Broken" then dead = true end
                 local held = entry.category == "traps" and owner(S, object)
                 if mode > 0 and not dead and not held and anchor and anchor:IsA("BasePart") then
                     local distance = (anchor.Position - camera.CFrame.Position).Magnitude
-                    if distance <= hub.cfg.style.distance then
+                    entry.maxDistance = entry.player and hub.cfg.style.playerDistance or hub.cfg.style.distance
+                    if distance <= entry.maxDistance then
                         entry.anchor, entry.distance, entry.mode = anchor, distance, mode
                         candidates[#candidates + 1] = entry
                     else destroyView(entry) end
@@ -182,14 +188,34 @@ function Visuals.mount(hub)
             end
         end
         table.sort(candidates, function(a, b)
-            if priority[a.category] ~= priority[b.category] then return priority[a.category] < priority[b.category] end
-            return a.distance < b.distance
+            local ap,bp = a.player ~= nil,b.player ~= nil
+            if ap ~= bp then return ap end
+            return a.distance + priority[a.category] * 2 < b.distance + priority[b.category] * 2
         end)
         local active = 0
         for _, entry in ipairs(candidates) do
             local col = colour(entry)
             -- Destroy disabled highlights: even disabled instances use engine slots.
             if active < 96 then
+                if entry.category == "windows" then
+                    -- Transparent vault markers cannot reliably render with Highlight.
+                    -- An adornment paints the opening without touching map parts.
+                    if entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
+                    if not entry.aura then
+                        local aura = Instance.new("BoxHandleAdornment")
+                        aura.Name, aura.AlwaysOnTop, aura.ZIndex = "VD_WindowAura", true, 1
+                        aura.Parent = folder entry.aura = aura
+                        hub:record("visual.window", {target = entry.object, anchor = entry.anchor, transparency = entry.anchor.Transparency,
+                            localTransparency = entry.anchor.LocalTransparencyModifier, size = entry.anchor.Size, renderer = "opening-adornment"}, false)
+                    end
+                    local size = entry.anchor.Size
+                    local wideX = size.X >= size.Z
+                    entry.aura.Adornee = entry.anchor
+                    entry.aura.Size = Vector3.new(wideX and math.clamp(size.X,2,9) or .25,4.2,wideX and .25 or math.clamp(size.Z,2,9))
+                    entry.aura.CFrame = CFrame.new(0,2.1,0)
+                    entry.aura.Color3, entry.aura.Transparency = col, 1-hub.cfg.style.strength
+                    active = active + 1
+                else
                 if not entry.highlight then
                     entry.highlight = Instance.new("Highlight")
                     entry.highlight.Name, entry.highlight.Adornee = "VD_" .. entry.category, entry.object
@@ -201,7 +227,12 @@ function Visuals.mount(hub)
                 entry.highlight.FillTransparency = human and 1 or (1 - hub.cfg.style.strength)
                 entry.highlight.OutlineTransparency = human and (1 - hub.cfg.style.strength) * .35 or 1
                 entry.highlight.FillColor, entry.highlight.OutlineColor = col, col
-            elseif entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
+                end
+            else
+                if entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
+                if entry.aura then entry.aura:Destroy() entry.aura = nil end
+                if not entry.budgetLogged then hub:record("visual.budget",{target = entry.object,category = entry.category},false) entry.budgetLogged = true end
+            end
             if entry.mode == 2 then
                 if not entry.billboard then
                     local gui = Instance.new("BillboardGui")
@@ -215,7 +246,7 @@ function Visuals.mount(hub)
                     label.Parent = gui
                     entry.billboard, entry.label = gui, label
                 end
-                entry.billboard.Adornee, entry.billboard.MaxDistance = entry.anchor, hub.cfg.style.distance
+                entry.billboard.Adornee, entry.billboard.MaxDistance = entry.anchor, entry.maxDistance
                 entry.label.Text = Rules.text(entry.category, entry.object, entry.player)
                 entry.label.TextSize, entry.label.TextColor3 = hub.cfg.style.tagSize, col
                 placeTag(entry)

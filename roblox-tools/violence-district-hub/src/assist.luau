@@ -111,8 +111,19 @@ function Assist.mount(hub)
     end
     function self:intercept(remote, args)
         if not hub.active then return false, false end
+        if remote == self.remotes.genResult or remote == self.remotes.healResult or remote == self.remotes.scourgeHit then
+            local special = remote == self.remotes.scourgeHit
+            local character = args[special and 4 or remote == self.remotes.genResult and 6 or 5]
+            if character == hub.player.Character then
+                local result = args[special and 2 or 1]
+                hub:record("skill.native-submission",{result = result,kind = special and "special" or remote == self.remotes.genResult and "generator" or "healing",
+                    token = args[special and 3 or remote == self.remotes.genResult and 5 or 4],assisted = self.pendingSkill ~= nil and os.clock()-self.pendingSkill.at < .2},true)
+                self.pendingSkill = nil
+            end
+        end
         if remote == self.remotes.fall and enabled("noFall") and validCharacter() then
             self.stats.falls = self.stats.falls + 1
+            hub:record("fall.report-filtered",{character = hub.player.Character},true)
             return true, false
         end
         if remote == self.remotes.flashActivate then
@@ -120,7 +131,7 @@ function Assist.mount(hub)
             if typeof(args[1]) == "Instance" and character and args[1]:IsDescendantOf(character) then
                 self.flashPart = args[2] == true and args[1] or nil
             end
-        elseif remote == self.remotes.gunFire and enabled("gun") then
+        elseif remote == self.remotes.gunFire and enabled("gun") and not hub.ui.window.Visible then
             local character = validCharacter()
             if character and typeof(args[1]) == "Instance" and args[1]:IsDescendantOf(character) and typeof(args[2]) == "Vector3" then
                 local target = self:target("gun")
@@ -133,7 +144,10 @@ function Assist.mount(hub)
                         if good and typeof(nativeDirection) == "Vector3" and nativeDirection.Magnitude > .001
                             and nativeDirection.Magnitude < math.huge then direction = nativeDirection.Unit end
                     end
-                    args[2] = direction self.stats.gun = self.stats.gun + 1 return false, true
+                    args[2] = direction self.stats.gun = self.stats.gun + 1
+                    self.observedTarget = {object = target.character,untilAt = os.clock()+5,nextAt = 0,kind = "gun"}
+                    hub:record("aim.shot-submission",{target = target.character,charge = args[3],direction = direction,carrying = target.character:GetAttribute("IsCarrying")},true)
+                    return false, true
                 end
             end
         elseif remote == self.remotes.look and enabled("flashlight") and self.flashPart and self.flashPart.Parent then
@@ -141,9 +155,15 @@ function Assist.mount(hub)
                 local target = self:target("flashlight", true)
                 if target then
                     args[6] = target.direction
+                    self.observedTarget = self.observedTarget or {object = target.character,untilAt = os.clock()+5,nextAt = 0,kind = "flashlight"}
+                    self.observedTarget.untilAt = os.clock()+2
                     local _, pose = self:flashlightPose(target.direction)
                     if pose and typeof(args[5]) == "CFrame" then args[5] = pose end
                     self.stats.flashlight = self.stats.flashlight + 1
+                    if os.clock() >= (self.nextFlashLog or 0) then
+                        self.nextFlashLog = os.clock()+.5
+                        hub:record("aim.beam-submission",{target = target.character,direction = target.direction},false)
+                    end
                     return false, true
                 end
             end
@@ -196,11 +216,13 @@ function Assist.mount(hub)
     local paths = {gunFire = "Items.Twist of Fate.Fire", flashActivate = "Items.Flashlight.Activate",
         look = "Game.UpdateCharacterLook", fall = "Mechanics.Fall", generator = "Generator.SkillCheckEvent",
         healing = "Healing.SkillCheckEvent", scourge = "KillerPerks.kingscourge.KingScourgeStart",
-        scourgeEnd = "KillerPerks.kingscourge.KingScourgeEnd"}
+        scourgeEnd = "KillerPerks.kingscourge.KingScourgeEnd", genResult = "Generator.SkillCheckResultEvent",
+        healResult = "Healing.SkillCheckResultEvent", scourgeHit = "KillerPerks.kingscourge.KingScourgeHit"}
     local function challenge(kind, token, character)
         if character ~= hub.player.Character then return end
         if self.challenge and self.challenge.kind == kind and self.challenge.token == token then return end
         self.challenge = {kind = kind, token = token, character = character, at = os.clock()}
+        hub:record("skill.start",{kind = kind, token = token},true)
         self.attempted, self.previousOffset = false, nil
     end
     function self:refreshRemotes()
@@ -253,6 +275,7 @@ function Assist.mount(hub)
             end)
         end
         self.modules.fov = fov
+        self.modules.keybinds = hub:module("Survivors.KeybindsConfig")
         self.modules.effects = hub:module("Items.TwistOfFate.TwistoffateEffects")
         self.capabilities.haste = patch(animations, "_getSpeedBoost", function(original)
             return function(controller, ...)
@@ -289,6 +312,18 @@ function Assist.mount(hub)
             end
         end)
         self.modulesReady = animations ~= nil and vault ~= nil and fov ~= nil and facing ~= nil
+    end
+    function self:observeOutcome(now)
+        local target = self.observedTarget
+        if not target then return end
+        if not target.object.Parent or now > target.untilAt then self.observedTarget = nil return end
+        if now < target.nextAt then return end target.nextAt = now+.1
+        local object = target.object
+        local carrying,blind,stun,speed = object:GetAttribute("IsCarrying"),object:GetAttribute("Blindness"),object:GetAttribute("IsStunned"),object:GetAttribute("speedboost")
+        if not target.sampled or carrying ~= target.carrying or blind ~= target.blind or stun ~= target.stun or speed ~= target.speed then
+            target.sampled,target.carrying,target.blind,target.stun,target.speed = true,carrying,blind,stun,speed
+            hub:record("aim.observed-state",{kind = target.kind,target = object,carrying = carrying,blindness = blind,stunned = stun,speedboost = speed},true)
+        end
     end
     function self:flashlightStep()
         local target = enabled("flashlight") and self.flashPart and self.flashPart.Parent
@@ -352,7 +387,8 @@ function Assist.mount(hub)
         return true
     end
     function self:skill(delta, now)
-        if not enabled("generator") and not enabled("healing") and not enabled("special") then return end
+        if not enabled("skillCheck") then self:release() return end
+        if hub.ui.window.Visible or (hub.cursor and hub.cursor.nativeMenu()) then return end
         if not hub:isFocused() then self:release() return end
         local character = validCharacter()
         if not character or S.Input:GetFocusedTextBox() then return end
@@ -372,7 +408,7 @@ function Assist.mount(hub)
         if current then current.started = true end
         local kind = healing and "healing" or (repairing and current and current.kind == "special" and "special")
             or (repairing and "generator")
-        if not kind or not enabled(kind) then return end
+        if not kind then return end
         if self.lastGui ~= check or (kind == "special" and self.lastGoal ~= goal.Rotation) then
             self.attempted, self.previousOffset = false, nil
         end
@@ -384,10 +420,13 @@ function Assist.mount(hub)
             local previous = line.Rotation
             line.Rotation = goal.Rotation + 109
             local key = hub.player:GetAttribute("kb_skillcheck") or "Space"
+            self.pendingSkill = {at = now,kind = kind}
             if self:pulse(key) then
                 self.attempted, self.lastPulse = true, now
                 self.stats.skill = self.stats.skill + 1
+                hub:record("skill.input-attempt",{kind = kind,key = key,offset = offset,goal = goal.Rotation},true)
             else
+                self.pendingSkill = nil
                 line.Rotation = previous
                 if now - self.lastPulse > 3 then hub:report("skill-input", "Skill-check input is unavailable or its key is already held") self.lastPulse = now end
             end

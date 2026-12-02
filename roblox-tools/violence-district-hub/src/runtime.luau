@@ -1,18 +1,28 @@
-if game.GameId ~= 6739698191 then return end
 if not game:IsLoaded() then game.Loaded:Wait() end
+if game.GameId ~= 6739698191 then return end
 local env = type(getgenv) == "function" and getgenv() or _G
 local globals = getfenv(0)
 local previous = env.VEXED_VD_HUB
-if type(previous) == "table" and type(previous.Destroy) == "function" then pcall(previous.Destroy, previous) end
+if type(previous) == "table" and type(previous.Destroy) == "function" then pcall(previous.Destroy, previous, "reexecute") end
 local S = {Players = game:GetService("Players"), Replicated = game:GetService("ReplicatedStorage"),
     Workspace = game:GetService("Workspace"), Run = game:GetService("RunService"), Tags = game:GetService("CollectionService"),
     Input = game:GetService("UserInputService"), Http = game:GetService("HttpService"), Actions = game:GetService("ContextActionService")}
+pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "1.1.1", active = true, S = S, player = player, env = env, scope = Scope.new(),
-    errors = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
+local hub = {version = "2.0.0-rc.1", active = true, S = S, player = player, env = env, scope = Scope.new(),
+    errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
+local boot = env.VEXED_VD_BOOT
+if type(boot) ~= "table" or boot.job ~= game.JobId then boot = {job = game.JobId} env.VEXED_VD_BOOT = boot end
+boot.unloaded, boot.hub = false, hub
+function hub:record(kind,data,important)
+    if self.recorder then
+        local ok = pcall(self.recorder.record,self.recorder,kind,data,important)
+        if not ok then self.errors.recorder = (self.errors.recorder or 0)+1 end
+    end
+end
 function hub:api(name)
     local value = self.env[name] or globals[name]
     return type(value) == "function" and value or nil
@@ -23,6 +33,7 @@ local io = {read = hub:api("readfile"), write = hub:api("writefile"),
 hub.cfg, hub.configSource = Config.load(io)
 function hub:report(key, message)
     self.errors[key] = (self.errors[key] or 0) + 1
+    self.errorMessages[key] = tostring(message):sub(1,512)
     if self.errors[key] <= 3 then warn("[VD HUB] " .. tostring(key) .. ": " .. tostring(message)) end
 end
 function hub:save()
@@ -48,6 +59,7 @@ function hub:set(keys, value, deferred)
     for i = 1, #keys - 1 do cursor = cursor[keys[i]] end
     cursor[keys[#keys]] = value
     self.cfg = Config.sanitize(self.cfg)
+    if not deferred then self:record("setting",{path = table.concat(keys,"."),value = value},false) end
     self.dirty = true
     if deferred then
         self.saveDue = os.clock() + .3
@@ -87,7 +99,8 @@ function hub:canEnable(keys, wanted)
     if name == "haste" or name == "fastVault" then
         return cap[name] == true, "Movement support is unavailable or still preparing."
     end
-    if name == "generator" or name == "healing" or name == "special" then
+    if name == "pallet" then return self.pallet and self.pallet.capable == true, "Pallet support is unavailable or still preparing." end
+    if name == "skillCheck" then
         local supported = S.VirtualInput ~= nil or (self:api("keypress") and self:api("keyrelease"))
         return not not supported, "This executor needs a working keyboard input API."
     end
@@ -114,9 +127,9 @@ function hub:cameraStep()
     if not camera then return end
     if self.lastOwnedCamera and self.lastOwnedCamera ~= camera then self:restoreOwned(self.lastOwnedCamera, "FieldOfView") end
     self.lastOwnedCamera = camera
+    if camera.CameraType == Enum.CameraType.Scriptable then return end
     if self.cfg.camera.zoom then self:writeOwned(player, "CameraMaxZoomDistance", math.max(player.CameraMinZoomDistance, self.cfg.camera.zoomDistance))
     else self:restoreOwned(player, "CameraMaxZoomDistance") end
-    if camera.CameraType == Enum.CameraType.Scriptable then return end
     local native, modules = self.assist and self.assist.native, self.assist and self.assist.modules
     local fovModule = modules and modules.fov
     local override = native and native.override and native.override(fovModule)
@@ -125,6 +138,14 @@ function hub:cameraStep()
     if self.cfg.camera.fov then
         if not self.cfg.camera.preserveAim or (not aiming and not tweening) then self:writeOwned(camera, "FieldOfView", self.cfg.camera.fovValue) end
     else self:restoreOwned(camera, "FieldOfView") end
+end
+function hub:queueTeleport()
+    if self.teleportQueued or boot.unloaded then return end
+    local queue = self:api("queue_on_teleport") or self:api("queueonteleport")
+    if not queue and type(env.syn) == "table" then queue = env.syn.queue_on_teleport end
+    if not queue then return end
+    local ok = pcall(queue, Bootstrap.source)
+    if ok then self.teleportQueued = true end
 end
 local menuAction, captureAction = "VexedVD_MenuKey", "VexedVD_CaptureKey"
 function hub:bindMenuKey()
@@ -143,13 +164,17 @@ end
 function hub:GetReport()
     return {version = self.version, running = self.active, settings_source = self.configSource,
         capabilities = self.assist and self.assist.capabilities, actions = self.assist and self.assist.stats,
-        highlights = self.visuals and self.visuals.highlightCount, errors = self.errors}
+        highlights = self.visuals and self.visuals.highlightCount, errors = self.errors, errorMessages = self.errorMessages,
+        pallet = self.pallet and self.pallet.stats, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped}}
 end
-function hub:Destroy()
+function hub:Destroy(reason)
     if not self.active then return end
     if self.ui then self.ui:finishInteractions() end
     self:save()
+    if self.pallet then self.pallet:finishAttempt(reason or "unload") end
+    if self.recorder then self.recorder:finish(reason or "unload") end
     self.active = false
+    if reason ~= "reexecute" then boot.unloaded = true end
     self.scope:destroy()
     local objects = {}
     for object in pairs(self.owned) do objects[#objects + 1] = object end
@@ -162,9 +187,13 @@ function hub:Destroy()
 end
 hub.scope:add(function() S.Actions:UnbindAction(menuAction) S.Actions:UnbindAction(captureAction) end)
 local ok, failure = xpcall(function()
+    hub.recorder = Recorder.mount(hub)
     hub.ui = Ui.mount(hub)
+    hub.cursor = Cursor.mount(hub)
+    hub.cursor:step()
     hub.visuals = Visuals.mount(hub)
     hub.assist = Assist.mount(hub)
+    hub.pallet = Pallet.mount(hub)
     hub.scope:connect(S.Input.WindowFocused, function() hub.focused = true end)
     hub.scope:connect(S.Input.WindowFocusReleased, function()
         hub.focused = false
@@ -187,12 +216,14 @@ local ok, failure = xpcall(function()
     end, false, 4500, Enum.UserInputType.Keyboard)
     local renderName = "VexedVD_Render"
     local function prepareModules()
-        if hub.assist.moduleTask or hub.assist.modulesReady then return end
+        if hub.assist.moduleTask or (hub.assist.modulesReady and hub.pallet.capable) then return end
         hub.assist.moduleTask = true
         task.spawn(function()
             local owner = hub.assist
             if not owner then return end
             local ready, err = pcall(owner.mountModules, owner)
+            local palletOk,palletErr = pcall(hub.pallet.mountModules,hub.pallet)
+            if not palletOk then hub:report("pallet-modules",palletErr) end
             owner.moduleTask = false
             if not ready then hub:report("assistance-modules", err) end
         end)
@@ -209,25 +240,37 @@ local ok, failure = xpcall(function()
         if not flashOk then hub:report("flashlight", flashErr) end
     end)
     hub.scope:add(function() S.Run:UnbindFromRenderStep(renderName) end)
-    hub.scope:connect(S.Run.Heartbeat, function()
+    hub.scope:connect(S.Run.Heartbeat, function(delta)
         local now = os.clock()
         if hub.dirty and hub.saveDue and now >= hub.saveDue then hub:save() end
         local good, err = pcall(hub.visuals.step, hub.visuals, now)
         if not good then hub:report("visuals", err) end
+        pcall(hub.assist.observeOutcome,hub.assist,now)
+        local palletOk,palletErr = pcall(hub.pallet.step,hub.pallet,now)
+        if not palletOk then hub:report("pallet",palletErr) end
+        local recorderOk,recorderErr = pcall(hub.recorder.step,hub.recorder,now,delta)
+        if not recorderOk then hub:report("recorder",recorderErr) end
         if now >= hub.nextMaintenance then
             hub.nextMaintenance = now + 1
             hub.assist:refreshRemotes()
+            hub.pallet:refreshRemotes()
             prepareModules()
             local camera = S.Workspace.CurrentCamera
             if camera and camera.ViewportSize ~= hub.lastViewport then hub.lastViewport = camera.ViewportSize hub.ui:fit() end
         end
     end)
-    hub.scope:connect(player.OnTeleport, function() hub:save() end)
+    hub.scope:connect(player.OnTeleport, function(state)
+        hub:save()
+        hub:record("teleport",{state = tostring(state)},true)
+        hub.recorder:flush("teleport-checkpoint")
+        if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then hub:queueTeleport() end
+    end)
+    hub:queueTeleport()
     prepareModules()
 end, function(err) return tostring(err) .. "\n" .. debug.traceback() end)
 if not ok then
     hub:report("startup", failure)
-    hub:Destroy()
+    hub:Destroy("startup-failed")
     return hub
 end
 print("[VD HUB] " .. hub.version .. " ready. " .. hub.cfg.menuKey .. " opens the menu. Settings save automatically.")

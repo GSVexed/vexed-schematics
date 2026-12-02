@@ -85,6 +85,10 @@ Use the game's pallet action/request path and acknowledgement lifecycle, one out
 
 A defensive drop is the planning fallback when a credible shared timing window cannot be established before an imminent hit. It is not a substitute for pursuing the joint objective when both are feasible. Keep this internal to the single Auto pallet control, and tune confidence/margins using live evidence. Measure protective stuns, avoided hits, damage trades and unnecessary drops separately. Some positions, attacks or latency conditions may offer no successful shared window; no promise of inevitable stuns or zero damage against all attacks.
 
+### Added during construction: modest pallet reach allowance
+
+The user requested a small distance allowance to make edge-of-range drops more cohesive. Try the ordinary native search first; investigate at most one extra stud only after that search fails. Include the approach delay, keep the actual survivor position and movement in the request, and disable the extension for a pallet after rejection. Do not advertise guaranteed acceptance or change global game collision/position.
+
 ## Quiet diagnostic included with the overhaul
 
 Automatically start a small, game-scoped recorder alongside the hub. No menu, in-game decompilation, bytecode exports, heap scanning, unrestricted key logging, chat capture or repeated whole-world snapshots.

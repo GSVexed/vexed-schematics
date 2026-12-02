@@ -8,12 +8,12 @@ local function clone(value)
     return result
 end
 local defaults = {
-    schema = 1, page = "Visuals", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5},
+    schema = 2, page = "Visuals", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5}, size = {w = 560, h = 500},
     modes = {killer = 2, survivors = 2, generators = 2, pallets = 1, windows = 1, hooks = 1, exits = 2, traps = 1, zombies = 2},
-    colours = {killer = "FF687D", survivors = "70BDFF", generators = "F4CD69", pallets = "78DDB8", windows = "AFA4FF",
+    colours = {killer = "FF687D", survivors = "70BDFF", generators = "F4CD69", pallets = "E9C95E", windows = "B69B46",
         hooks = "EEA56D", exits = "83E9C1", traps = "FF9369", zombies = "B3D378", carrying = "FFBD55"},
-    style = {strength = .6, tagSize = 14, distance = 3000, states = true, carryCue = true},
-    assist = {gun = false, flashlight = false, generator = false, healing = false, special = false,
+    style = {strength = .24, tagSize = 13, distance = 800, playerDistance = 3000, states = true, carryCue = true},
+    assist = {gun = false, flashlight = false, skillCheck = false, pallet = false,
         fastVault = false, noFall = false, haste = false, radius = 240},
     camera = {zoom = false, zoomDistance = 100000, fov = false, fovValue = 80, preserveAim = true},
 }
@@ -35,6 +35,10 @@ function Config.sanitize(raw)
         result.position.x = finite(raw.position.x, .5, .05, .95)
         result.position.y = finite(raw.position.y, .5, .05, .95)
     end
+    if type(raw.size) == "table" then
+        result.size.w = finite(raw.size.w, 560, 440, 1200)
+        result.size.h = finite(raw.size.h, 500, 320, 1000)
+    end
     for group, template in pairs({style = defaults.style, assist = defaults.assist, camera = defaults.camera}) do
         local supplied = type(raw[group]) == "table" and raw[group] or {}
         for key, default in pairs(template) do
@@ -45,6 +49,10 @@ function Config.sanitize(raw)
     result.style.strength = finite(s.strength, result.style.strength, .05, 1)
     result.style.tagSize = math.floor(finite(s.tagSize, result.style.tagSize, 10, 24))
     result.style.distance = finite(s.distance, result.style.distance, 50, 1000000)
+    result.style.playerDistance = finite(s.playerDistance, s.distance or result.style.playerDistance, 50, 1000000)
+    if type(a.skillCheck) ~= "boolean" then
+        result.assist.skillCheck = a.generator == true or a.healing == true or a.special == true
+    end
     result.assist.radius = finite(a.radius, result.assist.radius, 30, 2000)
     result.camera.zoomDistance = finite(c.zoomDistance, result.camera.zoomDistance, 8, 1000000)
     result.camera.fovValue = finite(c.fovValue, result.camera.fovValue, 40, 120)
@@ -57,6 +65,13 @@ function Config.sanitize(raw)
             end
         end
     end
+    if raw.schema ~= 2 then
+        -- Only migrate old stock values. Explicit OFFs and custom colours survive.
+        if result.colours.pallets == "78DDB8" then result.colours.pallets = defaults.colours.pallets end
+        if result.colours.windows == "AFA4FF" then result.colours.windows = defaults.colours.windows end
+        if s.strength == .6 then result.style.strength = defaults.style.strength end
+        if s.distance == 3000 then result.style.distance = defaults.style.distance end
+    end
     return result
 end
 function Config.load(io)
@@ -65,7 +80,7 @@ function Config.load(io)
             local ok, text = pcall(io.read, path)
             if ok and type(text) == "string" and #text <= 131072 then
                 local decoded, value = pcall(io.decode, text)
-                if decoded and type(value) == "table" and value.schema == 1 then return Config.sanitize(value), path end
+                if decoded and type(value) == "table" and (value.schema == 1 or value.schema == 2) then return Config.sanitize(value), path end
             end
         end
     end

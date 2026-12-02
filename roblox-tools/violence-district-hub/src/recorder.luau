@@ -1,0 +1,191 @@
+local Recorder = {}
+Recorder.schema = "VD_HUB_DIAG_MANIFEST_V1"
+local function finite(value) return type(value) == "number" and value == value and math.abs(value) < math.huge end
+local function boundedString(value,limit)
+    local text = value:sub(1,limit)
+    local ok,length = pcall(utf8.len,text)
+    if not ok or not length then
+        -- A truncated UTF-8 sequence (or executor error bytes) must never poison JSON.
+        text = text:gsub("[\128-\255]",function(c) return string.format("\\x%02x",string.byte(c)) end)
+    end
+    return text
+end
+function Recorder.clean(value, depth, seen)
+    depth,seen = depth or 0,seen or {}
+    local kind = typeof(value)
+    if kind == "nil" or kind == "boolean" then return value end
+    if kind == "number" then return finite(value) and value or tostring(value) end
+    if kind == "string" then return boundedString(value,512) end
+    if kind == "Vector3" then return {x = Recorder.clean(value.X),y = Recorder.clean(value.Y),z = Recorder.clean(value.Z)} end
+    if kind == "Instance" then local ok,name = pcall(value.GetFullName,value) return boundedString(ok and name or value.Name,240) end
+    if kind ~= "table" then return boundedString(tostring(value),120) end
+    if depth >= 5 or seen[value] then return "<bounded>" end
+    seen[value] = true
+    local out,count = {},0
+    -- String keys avoid Roblox JSON's ambiguous sparse/mixed numeric tables.
+    for key,v in pairs(value) do
+        count += 1 if count > 64 then out._omitted = true break end
+        if type(key) == "string" or type(key) == "number" then out[boundedString(tostring(key),64)] = Recorder.clean(v,depth+1,seen) end
+    end
+    seen[value] = nil return out
+end
+function Recorder.adler(text)
+    local a,b = 1,0
+    for i=1,#text do a = (a+string.byte(text,i))%65521 b = (b+a)%65521 end
+    return string.format("%08x",b*65536+a)
+end
+function Recorder.mount(hub)
+    local S,scope = hub.S,hub.scope:child()
+    local self = {queue = {},ring = {},parts = {},bytes = 0,events = 0,dropped = 0,coalesced = 0,failures = 0,
+        start = os.clock(),nextSample = 0,nextFlush = 0,burstUntil = 0,nextBurst = 0,backoff = 1,cpu = 0,maxCpu = 0,
+        maxQueue = 0,busy = false,closed = false,storage = true,throttled = false,seq = 0}
+    local write,read,list,delete = hub:api("writefile"),hub:api("readfile"),hub:api("listfiles"),hub:api("delfile")
+    local encode = function(value) return S.Http:JSONEncode(value) end
+    local guid = S.Http:GenerateGUID(false):gsub("[^%x]",""):sub(1,12)
+    self.prefix = "VD_HUB_DIAG_v1_"..os.date("!%Y%m%d_%H%M%S").."_"..guid
+    self.manifest = self.prefix.."_manifest.json"
+    local maxBytes,maxParts = 8*1024*1024,2048
+    self.storage = write ~= nil
+    -- Retain the four most recent completed/session checkpoints in this namespace.
+    -- Only basenames from validated owned manifests are eligible for removal.
+    if list and read and delete then
+        task.spawn(function()
+            local ok,files = pcall(list,"") if not ok or type(files) ~= "table" then return end
+            local manifests = {}
+            for _,file in ipairs(files) do
+                local name = tostring(file):match("([^/\\]+)$")
+                if name and name:match("^VD_HUB_DIAG_v1_%d%d%d%d%d%d%d%d_%d%d%d%d%d%d_%x+_manifest%.json$") then manifests[#manifests+1] = name end
+            end
+            table.sort(manifests)
+            for i=1,math.max(0,#manifests-3) do
+                local name = manifests[i]
+                pcall(function()
+                    local text = read(name) if #text > 1024*1024 then return end
+                    local m = S.Http:JSONDecode(text)
+                    local prefix = name:gsub("_manifest%.json$","")
+                    if m.schema ~= Recorder.schema or m.universe ~= 6739698191 or m.prefix ~= prefix or type(m.parts) ~= "table" or #m.parts > maxParts then return end
+                    for _,part in ipairs(m.parts) do
+                        if type(part.name) ~= "string" or not part.name:match("^"..prefix.."_%d%d%d%d%.jsonl$") then return end
+                    end
+                    for _,part in ipairs(m.parts) do pcall(delete,part.name) end
+                    pcall(delete,name..".backup") pcall(delete,name)
+                end)
+            end
+        end)
+    end
+    function self:record(kind,data,important)
+        if self.closed then return end
+        if self.bytes > maxBytes-65536 and not important then self.dropped += 1 return end
+        local now = os.clock()
+        if important and now >= self.nextBurst then
+            self.nextBurst,self.burstUntil = now+1,now+2
+            for _,sample in ipairs(self.ring) do
+                if #self.queue < 360 then self.queue[#self.queue+1] = sample end
+            end
+            table.clear(self.ring)
+        end
+        if #self.queue >= 384 then
+            if important then
+                local at
+                for i,event in ipairs(self.queue) do if not event.important then at = i break end end
+                if at then table.remove(self.queue,at) else self.dropped += 1 return end
+            else self.dropped += 1 return end
+            self.dropped += 1
+        end
+        self.seq += 1
+        self.queue[#self.queue+1] = {seq = self.seq,t = now-self.start,kind = kind,data = Recorder.clean(data),important = important == true}
+        self.maxQueue = math.max(self.maxQueue,#self.queue)
+    end
+    local function metadata(state)
+        return {schema = Recorder.schema,recordSchema = "VD_HUB_DIAG_EVENT_V1",prefix = self.prefix,universe = game.GameId,
+            place = game.PlaceId,placeVersion = game.PlaceVersion,version = hub.version,job = game.JobId,
+            parts = self.parts,bytes = self.bytes,events = self.events,state = state or "checkpoint",duration = os.clock()-self.start,
+            dropped = self.dropped,coalesced = self.coalesced,failures = self.failures,backoff = self.backoff,
+            cpuSeconds = self.cpu,maxStepSeconds = self.maxCpu,maxQueue = self.maxQueue,limits = {bytes = maxBytes,parts = maxParts,queue = 384,sessions = 4},
+            retentionAvailable = list ~= nil and delete ~= nil,noDecompile = true}
+    end
+    function self:flush(state)
+        if state then self.pendingState = state end
+        if self.busy or not self.storage then return end
+        self.busy = true
+        task.spawn(function()
+            local ok,err = pcall(function()
+                local lines,count,size = {},0,0
+                for _,event in ipairs(self.queue) do
+                    local good,line = pcall(encode,event)
+                    if good and #line <= 16384 then
+                        if size+#line+1 > 65536 then break end
+                        lines[#lines+1],size = line,size+#line+1
+                    else self.dropped += 1 end
+                    count += 1
+                end
+                if #lines > 0 and self.bytes+size <= maxBytes and #self.parts < maxParts then
+                    local body = table.concat(lines,"\n").."\n"
+                    local index = #self.parts+1
+                    local name = self.prefix.."_"..string.format("%04d",index)..".jsonl"
+                    write(name,body)
+                    local hash = Recorder.adler(body)
+                    if read then local check = read(name) assert(#check == #body and Recorder.adler(check) == hash,"Checkpoint readback mismatch") end
+                    self.parts[index] = {name = name,bytes = #body,adler32 = hash,events = #lines}
+                    self.bytes,self.events = self.bytes+#body,self.events+#lines
+                elseif #lines > 0 then
+                    self.dropped += count self.throttled = true
+                end
+                for _=1,count do table.remove(self.queue,1) end
+                local stateNow = self.pendingState
+                local body = encode(metadata(#self.queue == 0 and stateNow or "draining"))
+                write(self.manifest..".backup",body) write(self.manifest,body)
+                if #self.queue == 0 then self.pendingState = nil end
+                self.failures = 0
+            end)
+            if not ok then
+                self.failures += 1
+                if self.failures <= 2 then hub:report("diagnostic-storage",tostring(err)) end
+                self.backoff = math.min(8,math.max(self.backoff,self.failures))
+                if self.failures >= 4 then self.storage = false end
+            end
+            self.busy = false self.nextFlush = os.clock()+8*self.backoff
+            if (self.pendingState or (self.closed and #self.queue > 0)) and self.storage then self:flush() end
+        end)
+    end
+    function self:sample(now)
+        local character = hub.player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local camera = S.Workspace.CurrentCamera
+        local sample = {t = now-self.start,kind = "sample",data = Recorder.clean({position = root and root.Position,
+            velocity = root and root.AssemblyLinearVelocity,health = humanoid and humanoid.Health,walkSpeed = humanoid and humanoid.WalkSpeed,
+            speedBoost = character and character:GetAttribute("speedboost"),menu = hub.ui and hub.ui.window.Visible,
+            mouse = tostring(S.Input.MouseBehavior),icon = S.Input.MouseIconEnabled,zoomMin = hub.player.CameraMinZoomDistance,
+            zoomMax = hub.player.CameraMaxZoomDistance,fov = camera and camera.FieldOfView,frame = self.frameDelta,
+            highlights = hub.visuals and hub.visuals.highlightCount,aiming = hub.player:GetAttribute("TofAimZoom")})}
+        self.ring[#self.ring+1] = sample if #self.ring > 24 then table.remove(self.ring,1) end
+        if now < self.burstUntil or now >= (self.nextIdle or 0) then
+            self:record("sample",sample.data,false) self.nextIdle = now+3*self.backoff
+        end
+    end
+    function self:step(now,delta)
+        local began = os.clock() self.frameDelta = delta
+        if self.closed then return end
+        if now >= self.nextSample then self.nextSample = now+.2*self.backoff self:sample(now) end
+        if now >= self.nextFlush or #self.queue >= 300 then self:flush() end
+        local elapsed = os.clock()-began self.cpu += elapsed self.maxCpu = math.max(self.maxCpu,elapsed)
+        if elapsed > .003 or (delta and delta > .08) then self.backoff = math.min(8,self.backoff+1)
+        elseif now >= (self.nextRecovery or 0) then self.nextRecovery = now+15 self.backoff = math.max(1,self.backoff-1) end
+    end
+    function self:finish(reason)
+        if self.closed then return end
+        self:record("session.end",{reason = reason},true) self.closed = true self:flush(reason)
+    end
+    scope:connect(hub.player.AttributeChanged,function(name)
+        if name == "HasEscaped" or name == "IsDead" or name == "RankedFinishOrder" then
+            self:record("round.flag",{name = name,value = hub.player:GetAttribute(name)},true)
+            self:flush("checkpoint") -- Cleanup death flags alone never stop recording.
+        end
+    end)
+    scope:connect(hub.player.CharacterAdded,function(character) self:record("character.added",{character = character},true) end)
+    self:record("session.start",{settings = hub.cfg,source = hub.configSource},true)
+    self:flush()
+    return self
+end
+return Recorder

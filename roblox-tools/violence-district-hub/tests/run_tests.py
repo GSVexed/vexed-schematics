@@ -9,7 +9,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--luau', required=True)
 args = parser.parse_args()
 values = {'SOURCE': (root.parent/'violence-district-hub.lua').read_text()}
-for name in ('config', 'scope', 'rules'):
+for name in ('config', 'scope', 'rules', 'pallet', 'recorder', 'bootstrap'):
     values[name.upper()] = (root/'src'/f'{name}.luau').read_text()
 program = '\n'.join(f'local {name} = [====[{text}]====]' for name, text in values.items())
 program += '\n' + (root/'tests/harness.luau').read_text()

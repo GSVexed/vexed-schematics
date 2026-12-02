@@ -1,0 +1,265 @@
+local Pallet = {}
+local function flat(v) return Vector3.new(v.X,0,v.Z) end
+local function finite(n) return type(n) == "number" and n == n and math.abs(n) < math.huge end
+local function vector(v) return typeof(v) == "Vector3" and finite(v.X) and finite(v.Y) and finite(v.Z) end
+-- A conservative client estimate, not the unobserved server stun volume.
+-- Intersect a short motion segment with the inner footprint, then require the
+-- estimated contact time to lie inside it. Reversals remove speculative entries.
+function Pallet.decide(s)
+    if not s.available or s.height > s.maxHeight then return false,"unavailable-or-height" end
+    if not finite(s.delay) or s.delay > .8 or not finite(s.x) or not finite(s.z) then return false,"invalid-timing" end
+    local inside = math.abs(s.x) <= s.hx and math.abs(s.z) <= s.hz
+    local enter,leave = 0,.32
+    for _,axis in ipairs({{s.x,s.vx,s.hx},{s.z,s.vz,s.hz}}) do
+        local p,v,h = axis[1],axis[2],axis[3]
+        if math.abs(v) < .15 then if math.abs(p) > h then enter = math.huge break end
+        else
+            local a,b = (-h-p)/v,(h-p)/v
+            if a > b then a,b = b,a end
+            enter,leave = math.max(enter,a),math.min(leave,b)
+        end
+    end
+    local stable = s.confidence >= .72 and not s.reversed
+    local deep = math.abs(s.x) < s.hx-.35 and math.abs(s.z) < s.hz-.35
+    local credible = (inside and (deep or s.insideFor >= .05)) or (stable and s.history >= .09 and enter > 0 and enter < .16)
+    local window = credible and s.delay >= enter+.015 and s.delay <= leave-.025
+    if inside and s.speed < .4 and deep then window = s.delay < .6 end
+    local beforeHit = not s.attacking or s.hitTime == nil or s.delay+.025 < s.hitTime
+    if window and beforeHit then return true,"stun-before-hit-window",{enter = enter,leave = leave,delay = s.delay,confidence = s.confidence} end
+    if s.attacking and s.facing and s.distance <= 7 and s.hitTime and s.hitTime <= s.delay+.10 and s.height <= 3 then
+        return true,"defensive-imminent-attack",{enter = enter,leave = leave,delay = s.delay,hitTime = s.hitTime}
+    end
+    return false,s.reversed and "feint-reversal" or (not credible and "outside-confident-window" or "waiting-for-contact-window")
+end
+local attackIds = { ["101636125032002"] = true,["77081789642514"] = true,["100014992013740"] = true,["136820376940910"] = true }
+local holdIds = { ["125430111937587"] = true }
+local stunIds = { ["97354662952727"] = true }
+function Pallet.mount(hub)
+    local S,scope = hub.S,hub.scope:child()
+    local self = {scope = scope,next = 0,nextCandidate = 0,history = {},cooldown = setmetatable({},{__mode="k"}),
+        extensionRejected = setmetatable({},{__mode="k"}),ping = .06,nextPing = 0,held = false,stats = {requests = 0,accepted = 0,rejected = 0,stuns = 0,trades = 0},remoteScopes = {}}
+    local function record(kind,data,important) hub:record("pallet."..kind,data,important) end
+    function self:mountModules()
+        self.actions = hub:module("Survivors.SurvivorActions")
+        self.proximityModule = hub:module("Survivors.SurvivorProximity")
+        self.config = hub:module("Survivors.SurvivorConfig")
+        self.capable = self.actions and type(self.actions.startPalletDrop) == "function" and self.proximityModule and type(self.proximityModule.new) == "function"
+    end
+    function self:context(character)
+        if self.ctx and self.ctx.character == character then return self.ctx end
+        local root,humanoid,script = character:FindFirstChild("HumanoidRootPart"),character:FindFirstChildOfClass("Humanoid"),character:FindFirstChild("CheckInterractable")
+        if not root or not humanoid or not script or script.Enabled == false or not self.capable then return nil end
+        local ctx = {player = hub.player,character = character,humanoidRootPart = root,humanoid = humanoid,script = script,checkPartDoingAction = true,prompts = {},state = {}}
+        local pg = hub.player:FindFirstChildOfClass("PlayerGui") local prompts = pg and pg:FindFirstChild("pcprompts")
+        ctx.prompts.palletDrop = prompts and prompts:FindFirstChild("PalletDropPromptGui",true)
+        ctx.proximity = self.proximityModule.new(ctx)
+        local nativeFind = ctx.proximity.findBestPalletDropPoint
+        -- One-stud edge allowance only after the ordinary native search fails.
+        -- Pass the real position/motion to the native request; server acceptance
+        -- is observed separately. No global reach patch or survivor relocation.
+        ctx.proximity.findBestPalletDropPoint = function(proximity,radius,preferred)
+            ctx.extraReach = false
+            local ordinary = nativeFind(proximity,radius,preferred)
+            if ordinary then return ordinary end
+            local base = self.config and self.config.TRAVERSAL_DETECTION_RADIUS or 5
+            local expanded = nativeFind(proximity,base+1,preferred)
+            if not expanded or (expanded.Position-root.Position).Magnitude > base+1 then return nil end
+            local model = expanded.Parent
+            if model and model.Name == "Intact" then model = model.Parent end
+            if not model or self.extensionRejected[model] then return nil end
+            ctx.extraReach = true return expanded
+        end
+        self.ctx = ctx return ctx
+    end
+    local blocked = {"Trapped","Rooted","Immobile","IsStunned","IsCarried","IsHooked","Dying","lock_palletdrop","Aiming"}
+    local busy = {"isVaulting","isSliding","isDroppingPallet","isRepairing","isHealing","isUnhooking","isExiting","vaultYield","interactYield"}
+    function self:available(ctx)
+        if not ctx or hub.player.Character ~= ctx.character or ctx.humanoid.Health <= 50 or ctx.humanoidRootPart.Anchored or ctx.humanoidRootPart:HasTag("doing action") then return false end
+        for _,name in ipairs(blocked) do if ctx.character:GetAttribute(name) then return false end end
+        for _,name in ipairs(busy) do if ctx.script:GetAttribute(name) then return false end end
+        if (ctx.character:GetAttribute("HookCount") or 0) >= 3 then return false end
+        local ragdoll = ctx.character:FindFirstChild("RagdollTrigger") if ragdoll and ragdoll.Value then return false end
+        if hub.player:GetAttribute("TofAimZoom") or (hub.assist and hub.assist.flashPart) then return false end
+        -- Item scripts explicitly yield interactions while aiming/using items.
+        if ctx.character:GetAttribute("overridelookscript") or S.Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return false end
+        return true
+    end
+    function self:armed()
+        if not hub.active or not hub.cfg.assist.pallet or not hub:isFocused() or not hub.ui or hub.ui.window.Visible or S.Input:GetFocusedTextBox() then return false end
+        if hub.cursor and hub.cursor.nativeMenu() then return false end
+        return self.held and S.Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+    end
+    scope:connect(S.Input.InputBegan,function(input,processed)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then self.held = not processed and not hub.ui.window.Visible end
+    end)
+    scope:connect(S.Input.InputEnded,function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 then self.held = false self.rejectedUntilRelease = nil end end)
+    scope:connect(S.Input.WindowFocusReleased,function() self.held = false end)
+    local function modelFor(point)
+        local node = point and point.Parent
+        if node and node.Name == "Intact" then node = node.Parent end
+        return node and node:IsA("Model") and node or nil
+    end
+    local function upright(model)
+        local state = model:GetAttribute("PalletState")
+        return (state == nil or state == "Upright") and not model:GetAttribute("BreakthroughSmashed") and not model:GetAttribute("PursuitSmashed") and not model:HasTag("Blocked")
+    end
+    local function cues(character)
+        local humanoid = character:FindFirstChildOfClass("Humanoid") local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+        local attack,hold,stun,id = false,false,character:GetAttribute("IsStunned") == true,nil
+        if animator then
+            local ok,tracks = pcall(animator.GetPlayingAnimationTracks,animator)
+            if ok then for _,track in ipairs(tracks) do
+                local animation = track.Animation local key = animation and animation.AnimationId:match("(%d+)$")
+                if key then
+                    if attackIds[key] then attack,id = true,key end
+                    if holdIds[key] then hold,id = true,key end
+                    if stunIds[key] then stun = true end
+                end
+            end end
+        end
+        return attack,hold,stun,id
+    end
+    function self:nearest(ctx,now)
+        local best,bestDistance
+        for _,player in ipairs(S.Players:GetPlayers()) do
+            if player ~= hub.player and Rules.role(player) == "killer" and not player:GetAttribute("IsDead") then
+                local character = player.Character local root = character and character:FindFirstChild("HumanoidRootPart")
+                local hum = character and character:FindFirstChildOfClass("Humanoid")
+                if root and hum and hum.Health > 0 then
+                    local distance = (root.Position-ctx.humanoidRootPart.Position).Magnitude
+                    if distance <= 24 and (not bestDistance or distance < bestDistance) then best,bestDistance = {character = character,root = root,humanoid = hum},distance end
+                end
+            end
+        end
+        if not best then return nil end
+        local old = self.history[best.character]
+        local velocity = vector(best.root.AssemblyLinearVelocity) and flat(best.root.AssemblyLinearVelocity) or Vector3.new()
+        local reversed,confidence,history = false,.4,0
+        if old and now-old.at <= .2 and now > old.at then
+            local measured = flat(best.root.Position-old.position)/(now-old.at)
+            if measured.Magnitude <= 65 then
+                velocity = velocity.Magnitude < .1 and measured or velocity:Lerp(measured,.4)
+                reversed = velocity.Magnitude > 1 and old.velocity.Magnitude > 1 and velocity.Unit:Dot(old.velocity.Unit) < .25
+                if reversed then self.reversalUntil = now+.22 end
+                local variance = (velocity-old.velocity).Magnitude
+                confidence = math.clamp(1-variance/18,.1,1)
+                history = math.min(.5,old.history+now-old.at)
+            end
+        end
+        best.velocity,best.reversed,best.confidence,best.history,best.distance = velocity,reversed or now<(self.reversalUntil or 0),confidence,history,bestDistance
+        self.history = {[best.character] = {at = now,position = best.root.Position,velocity = velocity,history = history}}
+        best.attacking,best.holding,best.stunned,best.cue = cues(best.character)
+        return best
+    end
+    function self:estimate(ctx,point,enemy,now)
+        local model = modelFor(point)
+        if not model or model == self.rejectedUntilRelease or not upright(model) or (self.cooldown[model] or 0) > now then return nil end
+        local box = model:FindFirstChild("hitbox")
+        if not box or not box:IsA("BasePart") or box.Size.X > 24 or box.Size.Z > 24 or box.Size.Y > 18 then return nil end
+        local localPosition = box.CFrame:PointToObjectSpace(enemy.root.Position)
+        local localVelocity = box.CFrame:VectorToObjectSpace(enemy.velocity)
+        local hx,hz = math.max(.5,box.Size.X*.5-.25),math.max(.5,box.Size.Z*.5-.25)
+        local inside = math.abs(localPosition.X)<=hx and math.abs(localPosition.Z)<=hz
+        if self.insideModel ~= model or self.insideEnemy ~= enemy.character or not inside then self.insideAt = now end
+        self.insideModel,self.insideEnemy = model,enemy.character
+        local target = (point.CFrame*CFrame.new(.05,1.4,.4)).Position
+        local approach = flat(ctx.humanoidRootPart.Position-target).Magnitude
+        local speed = math.clamp(ctx.humanoid.WalkSpeed,1,40)
+        local config = self.config or {}
+        local delay = math.max(approach/speed-math.max(config.PALLET_DROP_LEAD or .15,(config.PALLET_DROP_START_RADIUS or 2)/speed),0)
+            +(config.PALLET_STUN_ARM or .1)+self.ping+.035
+        local toOwn = flat(ctx.humanoidRootPart.Position-enemy.root.Position)
+        local facing = toOwn.Magnitude > .01 and flat(enemy.root.CFrame.LookVector):Dot(toOwn.Unit) > .25
+        local closing = toOwn.Magnitude > .01 and enemy.velocity:Dot(toOwn.Unit) or 0
+        -- Attack contact timing is explicitly an estimate; no invented per-killer
+        -- windup constants or assumption of access to the killer's private input.
+        local hitTime = enemy.attacking and facing and math.max(0,(enemy.distance-5.5)/math.max(closing,1)) or nil
+        local state = {available = true,x = localPosition.X,z = localPosition.Z,vx = localVelocity.X,vz = localVelocity.Z,hx = hx,hz = hz,
+            height = math.abs(enemy.root.Position.Y-ctx.humanoidRootPart.Position.Y),maxHeight = 3.5,delay = delay,
+            confidence = enemy.confidence,reversed = enemy.reversed,history = enemy.history,speed = enemy.velocity.Magnitude,
+            insideFor = now-(self.insideAt or now),attacking = enemy.attacking,facing = facing,distance = enemy.distance,hitTime = hitTime}
+        local drop,reason,window = Pallet.decide(state)
+        return {drop = drop,reason = reason,window = window,state = state,model = model,point = point,enemy = enemy,geometry = "client-hitbox-estimate",cue = enemy.cue}
+    end
+    function self:observe(now)
+        local attempt = self.pending if not attempt then return end
+        if hub.player.Character ~= attempt.character then self:finishAttempt("character-changed") return end
+        if not attempt.model.Parent then self:finishAttempt("target-removed") return end
+        local health = attempt.humanoid.Health
+        if health < attempt.health then attempt.damage = true record("damage",{id = attempt.id,health = health,delta = health-attempt.health},true) attempt.health = health end
+        local state = attempt.model:GetAttribute("PalletState")
+        if state == "Dropped" and not attempt.dropped then
+            attempt.dropped = true self.stats.accepted += 1
+            record("confirmed-drop",{id = attempt.id,elapsed = now-attempt.at,state = state},true)
+        end
+        local _,_,stunned = cues(attempt.enemy.character)
+        if stunned and not attempt.stun then attempt.stun = true record("observed-stun",{id = attempt.id,elapsed = now-attempt.at},true) end
+        if now-attempt.at > 1.5+attempt.delay or state == "Broken" then self:finishAttempt("observation-complete") end
+    end
+    function self:finishAttempt(reason)
+        local a = self.pending if not a then return end self.pending = nil
+        if not a.dropped then self.rejectedUntilRelease = a.model end
+        local outcome = a.dropped and (a.stun and (a.damage and "stun-with-damage" or "stun-no-damage-observed") or "drop-stun-unconfirmed") or "drop-unconfirmed"
+        if a.stun and a.dropped then self.stats.stuns += 1 if a.damage then self.stats.trades += 1 end end
+        record("outcome",{id = a.id,reason = reason,outcome = outcome,acceptedAnimation = a.animationAck,dropped = a.dropped,stun = a.stun,damage = a.damage},true)
+    end
+    function self:refreshRemotes()
+        local root = S.Replicated:FindFirstChild("Remotes") local folder = root and root:FindFirstChild("Pallet")
+        for _,name in ipairs({"PalletDropEvent","PalletDropAnim"}) do
+            local remote = folder and folder:FindFirstChild(name) local old = self.remoteScopes[name]
+            if old and old.remote ~= remote then old.scope:destroy() self.remoteScopes[name] = nil end
+            if remote and remote:IsA("RemoteEvent") and not self.remoteScopes[name] then
+                local observer = scope:child() self.remoteScopes[name] = {remote = remote,scope = observer}
+                observer:connect(remote.OnClientEvent,function(...)
+                    local args = table.pack(...) local a = self.pending if not a then return end
+                    if name == "PalletDropEvent" then
+                        if args[1] == a.id and (args[2] == nil or args[2] == a.character) then
+                            if a.extraReach then self.extensionRejected[a.model] = true end
+                            self.stats.rejected += 1 record("rejected",{id = a.id},true) self.cooldown[a.model] = os.clock()+1 self:finishAttempt("rejected")
+                        end
+                    elseif args[3] == a.id and (args[4] == nil or args[4] == a.character) then a.animationAck = true record("animation-ack",{id = a.id},true) end
+                end)
+            end
+        end
+    end
+    function self:step(now)
+        if now < self.next then return end self.next = now+1/30
+        self:observe(now)
+        if not self:armed() or self.pending then return end
+        local character = hub.assist and hub.assist.validCharacter()
+        local ctx = character and self:context(character) if not self:available(ctx) then return end
+        if now >= self.nextPing then
+            self.nextPing = now+1
+            local ok,ping = pcall(hub.player.GetNetworkPing,hub.player)
+            if ok and finite(ping) then self.ping = math.clamp(ping,.015,.25) end
+        end
+        local enemy = self:nearest(ctx,now) if not enemy or enemy.stunned then return end
+        if now >= self.nextCandidate or not self.candidate or not self.candidate.Parent then
+            self.nextCandidate = now+.08 self.candidate = ctx.proximity:findBestPalletDropPoint()
+        end
+        local point = self.candidate if not point or not point:IsDescendantOf(S.Workspace) then return end
+        local decision = self:estimate(ctx,point,enemy,now) if not decision then return end
+        if decision.reason ~= self.lastReason or now >= (self.nextDecisionLog or 0) then
+            self.lastReason,self.nextDecisionLog = decision.reason,now+.5
+            record("decision",{reason = decision.reason,state = decision.state,pallet = decision.model,point = point,cue = decision.cue,geometry = decision.geometry},decision.drop)
+        end
+        if not decision.drop then return end
+        -- Re-evaluate native availability and side immediately before the one request.
+        local fresh = ctx.proximity:findBestPalletDropPoint(nil,point)
+        if fresh ~= point or not self:armed() or not self:available(ctx) or not upright(decision.model) then self.candidate = nil return end
+        self.cooldown[decision.model] = now+2
+        local a = {at = now,character = character,model = decision.model,enemy = enemy,humanoid = ctx.humanoid,health = ctx.humanoid.Health,delay = decision.state.delay,extraReach = ctx.extraReach}
+        self.pending = a
+        local ok,err = pcall(self.actions.startPalletDrop,ctx,point)
+        a.id = ctx.script:GetAttribute("PalletDropRequestId")
+        if not ok or not a.id or not ctx.script:GetAttribute("isDroppingPallet") then
+            record("request-error",{error = tostring(err),id = a.id},true) self:finishAttempt("native-action-did-not-start") return
+        end
+        self.stats.requests += 1 record("request",{id = a.id,point = point,reason = decision.reason,delay = a.delay,ping = self.ping,extraReach = a.extraReach,distanceToPoint = (point.Position-ctx.humanoidRootPart.Position).Magnitude},true)
+    end
+    scope:connect(hub.player.CharacterRemoving,function() self:finishAttempt("character-removing") self.ctx,self.candidate,self.held = nil,nil,false table.clear(self.history) end)
+    scope:add(function() self:finishAttempt("unload") end)
+    self:refreshRemotes()
+    return self
+end
+return Pallet
