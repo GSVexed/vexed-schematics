@@ -94,6 +94,7 @@ function M.mount(hub)
                 local values,_,seq=argsInfo(...)
                 local nowAck=os.clock()
                 if values[1]==false then self.last="Server denied rush" return end
+                if values[1]~=true or values[3]~=hub.player.Character then return end
                 local a=self.rush
                 if a and seq~=nil and a.sequence~=nil and seq~=a.sequence then
                     hub:record("shield.early-unmatched-rush",{sequenceKnown=true},false) return
@@ -116,7 +117,8 @@ function M.mount(hub)
         if stop and stop:IsA("RemoteEvent") and self.stopRemote~=stop then
             self.stopRemote=stop
             scope:connect(stop.OnClientEvent,function(...)
-                local _,reason,seq=argsInfo(...)
+                local values,reason=argsInfo(...)
+                local seq=basic(values[3]) -- RushStop(reason,character,sequence)
                 local a=self.rush
                 if not a or not a.ackAt then return end
                 local nowStop=os.clock()
