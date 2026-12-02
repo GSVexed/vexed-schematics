@@ -107,7 +107,7 @@ local guiClasses = {Frame = true, TextLabel = true, TextButton = true, TextBox =
 local methods = {}
 local signalNames = {"AttributeChanged", "AncestryChanged", "Destroying", "DescendantAdded", "DescendantRemoving", "ChildAdded",
     "CharacterAdded", "CharacterRemoving", "OnTeleport", "OnClientEvent", "Activated", "InputBegan", "InputEnded", "InputChanged", "FocusLost",
-    "WindowFocused", "WindowFocusReleased"}
+    "WindowFocused", "WindowFocusReleased", "AnimationPlayed"}
 local function fixture(options)
     options = options or {}
     local F = {time = 0, timers = {}, files = {}, jsonValues = {}, calls = {}, created = {}, keyEvents = {}, downKeys = {}, services = {}, objects = {}, focused = true}
@@ -123,6 +123,7 @@ local function fixture(options)
         for _, name in ipairs(signalNames) do values[name] = signal() end
         setmetatable(object, {__index = function(self, key)
             if key == "Source" then error("Source/decompilation is prohibited") end
+            if F.denyHubUI and key=="Visible" and self.values.Name=="Window" then error("Protected hub UI cannot be read here") end
             if key == "AbsolutePosition" then
                 local p = self.values.Parent
                 local base = p and p.AbsolutePosition or vec(0, 0, 0, "Vector2")
@@ -168,9 +169,9 @@ local function fixture(options)
     F.originalMouseEnabled = options.freeCursor == true
     F.originalMouseBehavior = options.freeCursor and enum.MouseBehavior.Default or enum.MouseBehavior.LockCenter
     S.UserInputService.MouseIconEnabled, S.UserInputService.MouseBehavior = F.originalMouseEnabled, F.originalMouseBehavior
-    S.RunService.Heartbeat = signal() S.RunService.render = {}
-    function S.RunService:BindToRenderStep(name, _, fn) self.render[name] = fn end
-    function S.RunService:UnbindFromRenderStep(name) self.render[name] = nil end
+    S.RunService.Heartbeat = signal() S.RunService.render = {} S.RunService.renderOrder = {}
+    function S.RunService:BindToRenderStep(name, priority, fn) self.render[name] = fn self.renderOrder[name]=priority end
+    function S.RunService:UnbindFromRenderStep(name) self.render[name] = nil self.renderOrder[name]=nil end
     S.Players.PlayerAdded, S.Players.PlayerRemoving = signal(), signal()
     function S.Players:GetPlayers() return F.players end
     function S.Players:GetPlayerFromCharacter(character) for _, p in ipairs(F.players or {}) do if p.Character == character then return p end end end
@@ -198,7 +199,7 @@ local function fixture(options)
     if not options.lobby then F.character:SetAttribute("RoundScriptsActive",true) end
     F.character.attributes.speedboost = 1.2
     F.camera = create("Camera", "Camera", S.Workspace, {CFrame = cf(0, 5, 8), FieldOfView = 70,
-        CameraType = enum.CameraType.Custom, ViewportSize = vec(1000, 800, 0, "Vector2")})
+        CameraSubject = F.character:FindFirstChildOfClass("Humanoid"), Focus = cf(), CameraType = enum.CameraType.Custom, ViewportSize = vec(1000, 800, 0, "Vector2")})
     function F.camera:WorldToViewportPoint(position) return vec(500 + position.X * 10, 400 - position.Y, 40), true end
     S.Workspace.CurrentCamera = F.camera
     function S.Workspace:Raycast() return F.wall and {Instance = F.wall} or nil end
@@ -241,7 +242,7 @@ local function fixture(options)
         vault = {evaluate = function(_, snapshot) return false, snapshot.blocked and "locked" or "distance", 0 end},
         fov = {IsOverrideActive = function() return F.nativeOverride == true end, IsTweening = function() return F.nativeTween == true end},
         facing = {request = function(_, direction) F.facingDirection = direction end},
-        effects = {aimDirection = function(_, _) F.nativeAimUsed = true return vec(.02, .04, -1).Unit end},
+        effects = {aimDirection = function(_, cameraFrame) F.nativeAimUsed = true F.lastNativeAimFrame=cameraFrame return vec(.02, .04, -1).Unit end},
     }
     F.native.proximity = {new = function(ctx)
         local proximity = {state = {},ctx = ctx}
@@ -346,14 +347,17 @@ local function fixture(options)
         delay = function(dt, fn) F.timers[#F.timers + 1] = {at = F.time + dt, fn = fn} end, wait = function() end}
     env.print, env.warn = function() end, function() end
     env.decompile, env.getgc = function() error("In-game introspection is forbidden") end, function() error("Heap scans are forbidden") end
-    F.meta = {__namecall = function(remote,...) return F.fireServerDispatch(remote,...) end}
+    F.meta = {__namecall = function(remote,...)
+        if F.method and F.method~="FireServer" then return F.method,remote,... end
+        return (options.colonBypassesTyped and F.fireServerFunction or F.fireServerDispatch)(remote,...)
+    end}
     env.hookmetamethod = function(_, _, fn) local old = F.meta.__namecall F.meta.__namecall = fn return old end
     env.hookfunction=function(target,wrapper)
         check(target == F.fireServerFunction,"Hooked an unrelated function")
         local original=F.fireServerDispatch F.fireServerDispatch=wrapper return original
     end
     if options.noHook then env.hookmetamethod=false env.hookfunction=false end
-    env.getnamecallmethod, env.newcclosure, env.getrawmetatable = function() return "FireServer" end, function(fn) return fn end, function() return F.meta end
+    env.getnamecallmethod, env.newcclosure, env.getrawmetatable = function() return F.method or "FireServer" end, function(fn) return fn end, function() return F.meta end
     F.env = env
     function F:load()
         local chunk = assert(loadstring(SOURCE)) setfenv(chunk, env)
@@ -365,7 +369,9 @@ local function fixture(options)
         for _, timer in ipairs(self.timers) do if timer.at <= self.time then timer.fn() else remaining[#remaining + 1] = timer end end
         self.timers = remaining
         S.RunService.Heartbeat:Fire(dt or .25)
-        for _, fn in pairs(S.RunService.render) do fn(dt or .25) end
+        local ordered={} for name in pairs(S.RunService.render) do ordered[#ordered+1]=name end
+        table.sort(ordered,function(a,b) return S.RunService.renderOrder[a]<S.RunService.renderOrder[b] end)
+        for _,name in ipairs(ordered) do S.RunService.render[name](dt or .25) end
     end
     function F:fire(remote, ...) return self.meta.__namecall(remote, ...) end
     function F:button(text)
@@ -635,7 +641,7 @@ R.check.Visible = true R.line.Rotation = R.goal.Rotation + 109 R:step(.1)
 check(R.perfect == 2, "A finished generator challenge masked the next healing check")
 R:step(.1) recovery:Destroy() R:assertClean()
 local N = fixture({noHook = true}) local unsupported = N:load()
-check(unsupported.active and not unsupported.assist.capabilities.network and not unsupported:canEnable({"assist", "gun"}, true), "Unavailable hook was presented as supported")
+check(unsupported.active and not unsupported.assist.capabilities.network and unsupported:canEnable({"assist", "gun"}, true), "Direct native aim incorrectly depended on the executor remote hook")
 unsupported:Destroy() N:assertClean()
 local C = fixture({freeCursor = true,lobby = true}) C.services.GuiService.MenuIsOpen = true local cursor = C:load()
 cursor.ui:setVisible(false)
@@ -657,6 +663,7 @@ check(M.services.UserInputService.MouseIconEnabled and M.services.UserInputServi
 M.services.GuiService.MenuIsOpen = false M:step(.016)
 check(not M.services.UserInputService.MouseIconEnabled,"Pause close failed to recover mouse look")
 mh.ui:setVisible(true)
+M:step(1.1) M:step(1.1)
 M.downKeys.MouseButton2=true
 M.services.UserInputService.InputBegan:Fire({UserInputType=enum.UserInputType.MouseButton2},true)
 M:step(.016)
@@ -696,6 +703,7 @@ W:tag(bottom,"window") W:step(.25)
 local view=wh.visuals.entries[window]
 check(view and view.aura and view.aura.Adornee == bottom and view.aura.AlwaysOnTop,"Transparent window has no render fallback")
 check(bottom.Transparency == 1 and bottom.CanCollide == nil,"Window adapter changed map physics/transparency")
+check(view.aura.CFrame.Position==vec() and near(view.aura.Size.Y,.225) and near(view.aura.Size.X,4.025),"Vault marker still paints a fabricated opening instead of its surface")
 wh:set({"modes","windows"},0) W:step(.25) check(not view.aura and not view.billboard,"Window OFF left a visual")
 local broken=W.create("Model","Newpallet",W.services.Workspace)
 W.create("Part","hitbox",broken,{Size=vec(5,5,5),CFrame=cf(4,0,-8)}) W:tag(broken,"pallet")
@@ -749,7 +757,8 @@ eh:Destroy() E:assertClean()
 local D,dh,dm,dp=palletFixture(6.2)
 D:hold(false) D:step(.1) check(not D.dropRequests,"Reach exceeded the bounded allowance")
 dh:Destroy() D:assertClean()
-local Z=fixture() local zh=Z:load() zh.ui:setVisible(false)
+local Z=fixture() local nativeFovProbe=Z.native.fov.IsOverrideActive local zh=Z:load() zh.ui:setVisible(false)
+Z:step(.1) Z:step(1.1)
 zh:set({"camera","zoom"},true)
 Z.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseWheel,Position=vec(0,0,-1)},false)
 check(Z.native.cameraInput.getZoomDelta() == 1,"Survivor scroll lock still returned zero")
@@ -764,6 +773,35 @@ check(Z.native.cameraInput.getZoomDelta() == 0,"Zoom input fought normal item ai
 Z.player:SetAttribute("TofAimZoom",nil) zh:set({"camera","zoom"},false)
 Z.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseWheel,Position=vec(0,0,-1)},false)
 check(Z.native.cameraInput.getZoomDelta() == 0,"Disabled zoom unlocked native input")
+zh:set({"camera","zoom"},true)
+Z.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseWheel,Position=vec(0,0,-1)},false)
+check(Z.native.cameraInput.getZoomDelta()==1,"Pending wheel input was not retained")
+Z.camera.CameraType=enum.CameraType.Scriptable zh.camera:update()
+Z.camera.CameraType=enum.CameraType.Custom zh.camera:update()
+check(Z.native.cameraInput.getZoomDelta()==0,"Camera transition replayed stale wheel input")
+local focusProbe=zh.isFocused
+zh.isFocused=function() error("Simulated protected-context failure") end
+local updateOk=pcall(function()
+    Z.native.cameraInput.getRotationActivated()
+    Z.native.cameraInput.getZoomDelta()
+    Z.native.cameraInput.getPanning()
+    Z.camera.CFrame=cf(Z.character:FindFirstChild("HumanoidRootPart").Position)
+end)
+check(updateOk,"Hub inspection escaped into the native camera update")
+zh.camera:update()
+check(not zh.camera.state.zoom and not zh.camera.state.hold,"Failed state inspection left native overrides active")
+local savedCameraError=false
+for _,event in ipairs(zh.recorder.queue) do
+    if event.kind=="hub.error" and event.data.key=="camera-state" then savedCameraError=true end
+end
+check(savedCameraError,"Camera state failure was absent from the bounded recorder")
+zh.isFocused=focusProbe
+zh:set({"camera","fov"},true)
+check(Z.native.fov.IsOverrideActive==nativeFovProbe and not Z.native.fov.IsOverrideActive(),"Custom FOV replaced the game's override status")
+Z.camera.CameraType=enum.CameraType.Scriptable zh.camera:update()
+check(not zh.camera:canApply(),"Scriptable transition retained camera readiness")
+Z.camera.CameraType=enum.CameraType.Custom zh.camera:update()
+check(not zh.camera:canApply(),"New native camera transition skipped the stability interval")
 zh:Destroy() Z:assertClean()
 -- Recorder handles cycles, nonfinite values, invalid bytes, bounded queues and final drains.
 local Q=fixture() local qh=Q:load() local rec=qh.recorder
@@ -835,14 +873,108 @@ check(K.player.CameraMaxZoomDistance==6 and K.camera.FieldOfView==70,"Cold lobby
 check(not K.pg:FindFirstChild("VexedVD_Hub") and kh.ui.host==K.services.CoreGui,"Overlay entered native PlayerGui namespace")
 local native=K.create("ScreenGui","menu",K.pg)
 check(K.pg:FindFirstChildOfClass("ScreenGui")~=kh.ui.gui,"Native first-GUI lookup selected the hub")
-K.character:SetAttribute("RoundScriptsActive",true) K:step(1.1)
+K.character:SetAttribute("RoundScriptsActive",true) K:step(1.1) K:step(1.1)
 check(kh.assist.capabilities.haste and kh.pallet.capable and kh.camera.ready and kh.assist.networkInstalled,"Round start failed to attach deferred support")
-check(K.meta.__namecall==originalMeta,"Gameplay altered the global method dispatcher")
+check(kh.assist.capabilities.colonDispatch,"Native colon dispatch bridge did not attach in a real round")
 K.character:SetAttribute("RoundScriptsActive",false) K:step(1.1)
 local oldCalls=#K.calls
 K:fire(K.gunRemote,K.gun,vec(0,0,-1),2)
 check(#K.calls==oldCalls+1 and K.calls[#K.calls].args[2]==vec(0,0,-1),"Returning to lobby kept gameplay interception active")
 kh:Destroy() K:assertClean()
+-- Real executor distinction: colon calls may bypass a typed FireServer hook.
+local V=fixture({colonBypassesTyped=true}) local vh=V:load() vh.ui:setVisible(false) V:step(1.2)
+vh.cfg.assist.noFall=true
+local count=#V.calls V:fire(V.fallRemote,12)
+check(#V.calls==count and vh.assist.stats.falls==1,"Native colon call bypassed fall filtering")
+V.method="WaitForChild"
+local method,object,arg=V.meta.__namecall(V.pg,"Darkness")
+check(method=="WaitForChild" and object==V.pg and arg=="Darkness","Bridge changed an unrelated native method")
+V.method=nil vh.cfg.assist.gun=true
+local raycast=V.services.Workspace.Raycast
+V.services.Workspace.Raycast=function(...) V.method="Raycast" return raycast(...) end
+V:fire(V.gunRemote,V.gun,vec(0,0,-1),3,nil,"tail")
+check(V.calls[#V.calls].remote==V.gunRemote and V.calls[#V.calls].args[3]==3 and V.calls[#V.calls].args[5]=="tail","Nested native calls corrupted FireServer dispatch")
+V.method=nil vh:Destroy() V:assertClean()
+-- Direct adapters keep working without any executor remote hook.
+local J=fixture({noHook=true}) local jh=J:load() jh.ui:setVisible(false) J:step(1.2)
+jh.cfg.assist.gun=true local manualFrame=cf(0,5,8)
+J.native.effects.aimDirection(J.character,manualFrame)
+check(J.lastNativeAimFrame~=manualFrame,"Gun direction still depended on outgoing interception")
+local originalFall=J.fallRemote
+local jc={character=J.character,fall=originalFall}
+J.native.animations._getSpeedBoost(jc) jh.cfg.assist.noFall=true
+count=#J.calls jc.fall:FireServer(11)
+check(#J.calls==count,"Controller fall report escaped its scoped proxy")
+jh.cfg.assist.noFall=false jc.fall:FireServer(11)
+check(#J.calls==count+1,"Disabled native fall proxy swallowed the original report")
+local light=J.create("SpotLight","SpotLight",J.flash,{Enabled=true})
+jh.cfg.assist.flashlight=true J:step(.2)
+check(jh.assist.flashPart==J.flash and jh.assist.ownedArm~=nil,"Flashlight needed an intercepted activation despite an active native light")
+light.Enabled=false J:step(.2)
+check(jh.assist.flashPart==nil and jh.assist.ownedArm==nil,"Native flashlight shutdown left stale aiming ownership")
+jh:Destroy() check(jc.fall==originalFall,"Unload retained a controller fall proxy") J:assertClean()
+-- Protected menu reads are forbidden on the native pallet action path.
+local U,uh,um,up=palletFixture(4.8)
+U:hold(false) U.denyHubUI=true
+local actionOk,actionErr=pcall(uh.pallet.step,uh.pallet,U.time+.1)
+check(actionOk and U.dropRequests==1,"Protected UI access still aborts a planned pallet action: "..tostring(actionErr))
+check(pcall(uh.recorder.sample,uh.recorder,U.time+.11),"Recorder sampled protected menu instances")
+U.denyHubUI=false U:unhold() uh:Destroy() U:assertClean()
+-- Auto parry is dormant without the item, respects actions/cooldowns, and uses
+-- a single native controller, including repeated plays of the same attack track.
+local A=fixture() local ah=A:load() ah.ui:setVisible(false) A:step(1.2)
+ah.cfg.assist.parry=true A:step(.3)
+check(ah.parry.stats.attempts==0,"Auto parry activated without the dagger")
+local dagger=A.create("Model","Parrying Dagger",A.character)
+local nativeParry={CanUse=function(c) return not c.cooldown and not c.resolving end,
+    Parry=function(c) c.resolving=true A.parryCalls=(A.parryCalls or 0)+1 end}
+A.module("Items.ParryingDagger.ParryClient",nativeParry) ah.parry:mountModule()
+local pc={tool=dagger,character=A.character,player=A.player}
+nativeParry.CanUse(pc)
+local er=A.enemy:FindFirstChild("HumanoidRootPart") er.CFrame=cf(0,0,-5) er.CFrame.LookVector=vec(0,0,1)
+local animator=A.create("Animator","Animator",A.enemy:FindFirstChildOfClass("Humanoid"))
+local attack={Animation={AnimationId="rbxassetid://101636125032002",Name="attack"},TimePosition=.02,Speed=1,Length=.8,WeightCurrent=1}
+function animator:GetPlayingAnimationTracks() return {attack} end
+ah.actionOwner={kind="pallet",untilAt=A.time+1}
+A:step(.25) check(not A.parryCalls,"Parry competed with a committed pallet action")
+ah.actionOwner=nil A:step(.25)
+check(A.parryCalls==1 and ah.parry.stats.attempts==1,"Eligible native parry did not execute once")
+A:step(.1) check(A.parryCalls==1,"Parry repeated while native resolution was pending")
+local folder=A.services.ReplicatedStorage:FindFirstChild("Remotes"):FindFirstChild("Items")
+local pf=A.create("Folder","Parrying Dagger",folder)
+local result=A.create("RemoteEvent","parryResult",pf) ah.parry:remotes()
+pc.resolving=false pc.cooldown=true
+result.OnClientEvent:Fire(true,6,false,false,A.character)
+A.character:SetAttribute("ParryLands",1) A:step(1.5)
+check(ah.parry.stats.success==1 and not ah.parry.pending,"Server parry result did not resolve the attempt")
+animator.AnimationPlayed:Fire(attack) A:step(.2)
+check(A.parryCalls==1,"Server cooldown was overwritten or bypassed")
+pc.cooldown=false result.OnClientEvent:Fire(false,0,false,true,A.character)
+A:step(.2) check(A.parryCalls==2,"A reused native attack track never rearmed after cooldown reset")
+dagger.Parent=nil A:step(.3)
+check(not ah.parry.pending and ah.cfg.assist.parry and ah.actionOwner==nil,"Item removal failed to disarm while preserving the saved switch")
+ah:Destroy() A:assertClean()
+-- Movement anomalies collect context; ordinary interactions remain distinct.
+local O=fixture() local oh=O:load() oh.ui:setVisible(false) O:step(1.2)
+local ohum=O.character:FindFirstChildOfClass("Humanoid")
+ohum.MoveDirection=vec(1,0,0) ohum.WalkSpeed=0
+O:step(.2) O:step(.2)
+local found=false for _,e in ipairs(oh.recorder.queue) do if e.kind=="movement.stall" then found=true end end
+check(found,"Unexpected stopped movement had no contextual trace")
+check(oh.evidence.snapshot.move==ohum.MoveDirection,"Movement snapshot was not kept in the isolated evidence sampler")
+local recovered=0
+local oc={character=O.character,_movementLocked=function() return false end,_getDesiredBaseSpeed=function() return 17.51 end,
+    _setWalkSpeedSmooth=function(_,value) recovered+=1 check(near(value,17.51),"Recovery bypassed native speed composition") end}
+oh.assist.controller=oc
+O.character:SetAttribute("Rooted",true) O:step(.3) O:step(.3)
+check(recovered==0,"Recovery forced movement through a rooted state")
+O.character:SetAttribute("Rooted",nil) O:step(.3)
+check(recovered==1,"Stranded native zero target did not request native speed recovery")
+oh:Destroy() O:assertClean()
+print("PASS: native colon dispatch/foreign-method preservation; direct gun/fall/light adapters; protected UI isolation;")
+print("      item-aware parry, shared-action ownership, native readiness, cooldown results and reused attack tracks; contextual stalls.")
+
+print("PASS: native camera update survives hub inspection failure; native FOV status preserved; transition readiness reset;")
 print("PASS: cold lobby isolation, protected overlay parenting, deferred round support and typed remote forwarding;")
 print("PASS: overhaul config migration, explicit OFF modes, transparent window adornments, resize/save/clamp and cursor recovery;")
 print("      native pallet action, held-input conflicts, single request, acknowledgements, stun outcomes, bounded reach/rejection;")

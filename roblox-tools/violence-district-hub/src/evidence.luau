@@ -1,0 +1,152 @@
+-- Runtime evidence uses game state and primitive UI caches, never protected GUI.
+local Evidence={}
+local actionNames={"isVaulting","isSliding","isDroppingPallet","isRepairing","isHealing","isUnhooking","isExiting"}
+local lockNames={"Rooted","MovementLocked","IsBeingHealed","IsCarried","IsHooked","Trapped","Ragdolled","Immobile","Aiming","PaceCap","PullPace","Sprinting"}
+function Evidence.mount(hub)
+    local S,scope=hub.S,hub.scope:child()
+    local self={next=0,phase=nil,match=0,flashCandidates={},observers={},lastSlow=nil}
+    function self:gate()
+        -- The UI publishes visibility into config as a plain boolean. Native
+        -- callbacks cannot read a protected ScreenGui even when hidden.
+        local ok,blocked=pcall(function()
+            return (S.Gui and S.Gui.MenuIsOpen==true) or S.Input:GetFocusedTextBox()~=nil
+                or (hub.cursor and hub.cursor.nativeMenu and hub.cursor.nativeMenu()==true)
+        end)
+        hub.inputBlocked=not ok or blocked==true
+        if not ok then hub:report("input-state",blocked) end
+    end
+    local renderName="VexedVD_InputState"
+    S.Run:BindToRenderStep(renderName,Enum.RenderPriority.Camera.Value-3,function() self:gate() end)
+    scope:add(function() S.Run:UnbindFromRenderStep(renderName) end)
+    local function flashlightPart(object)
+        return object:IsA("BasePart") and type(object:GetAttribute("remaining"))=="number"
+            and (object:HasTag("FocusBeam") or object.Name:lower():find("flashlight",1,true)~=nil)
+    end
+    function self:attach(character)
+        if self.charScope then self.charScope:destroy() end
+        self.charScope=scope:child() self.character=character self.flashCandidates={} self.previous=nil self.stall=nil
+        if not character then return end
+        local function inspect(object)
+            if flashlightPart(object) then self.flashCandidates[object]=true end
+        end
+        for _,object in ipairs(character:GetDescendants()) do inspect(object) end
+        self.charScope:connect(character.DescendantAdded,inspect)
+        self.charScope:connect(character.AttributeChanged,function(name)
+            if table.find(lockNames,name) or name=="speedboost" or name=="ParryLands" then
+                hub:record("movement.flag",{name=name,value=character:GetAttribute(name)},true)
+            end
+        end)
+        local context=character:FindFirstChild("CheckInterractable")
+        if context then self.charScope:connect(context.AttributeChanged,function(name)
+            if table.find(actionNames,name) or name=="VaultTier" or name=="VaultReason" then
+                hub:record("action.state",{name=name,value=context:GetAttribute(name)},true)
+            end
+        end) end
+    end
+    function self:observeSlows()
+        local root=S.Replicated:FindFirstChild("Remotes") local mechanics=root and root:FindFirstChild("Mechanics")
+        for _,name in ipairs({"Slow","Slowserver"}) do
+            local object=mechanics and mechanics:FindFirstChild(name)
+            if object and not self.observers[object] then
+                local event=object:IsA("BindableEvent") and object.Event or object:IsA("RemoteEvent") and object.OnClientEvent
+                if event then
+                    self.observers[object]=true
+                    scope:connect(event,function(speed,duration,tail)
+                        self.lastSlow={source=name,speed=speed,duration=duration,tail=tail,at=os.clock()}
+                        hub:record("movement.slow-observed",self.lastSlow,true)
+                    end)
+                end
+            end
+        end
+    end
+    function self:step(now)
+        if now<self.next then return end self.next=now+.1
+        local active=hub:roundActive()
+        if active~=self.phase then
+            self.phase=active if active then self.match+=1 end
+            hub:record(active and "match.start" or "match.waiting",{match=self.match,coverage=hub.coverage},true)
+            if not hub.recorder.closed then hub.recorder:flush(active and "match-start" or "match-boundary") end
+        end
+        if hub.player.Character~=self.character then self:attach(hub.player.Character) end
+        for part in pairs(self.flashCandidates) do
+            if not self.character or not part:IsDescendantOf(self.character) then self.flashCandidates[part]=nil
+            else
+                local light=part:FindFirstChildWhichIsA("SpotLight",true)
+                if light then
+                    local on=light.Enabled==true and (part:GetAttribute("remaining") or 0)>0
+                    if on then hub.assist.flashPart=part elseif hub.assist.flashPart==part then hub.assist.flashPart=nil end
+                    hub:cover("flashlight",on and "active-observed" or "equipped-idle",{part=part,fuel=part:GetAttribute("remaining"),route="native-light"})
+                end
+            end
+        end
+        if not active then return end
+        local character=self.character local root=character and character:FindFirstChild("HumanoidRootPart")
+        local hum=character and character:FindFirstChildOfClass("Humanoid")
+        if not root or not hum then return end
+        local context=character:FindFirstChild("CheckInterractable")
+        local flags,busy={},false
+        for _,name in ipairs(actionNames) do local value=context and context:GetAttribute(name) flags[name]=value if value then busy=true end end
+        for _,name in ipairs(lockNames) do local value=character:GetAttribute(name) flags[name]=value end
+        local state={position=root.Position,velocity=root.AssemblyLinearVelocity,move=hum.MoveDirection,walkSpeed=hum.WalkSpeed,
+            health=hum.Health,anchored=root.Anchored,autoRotate=hum.AutoRotate,grounded=hum.FloorMaterial~=Enum.Material.Air,
+            flags=flags,boost=character:GetAttribute("speedboost"),slow=self.lastSlow,action=hub.actionOwner}
+        self.snapshot=state
+        local controller=hub.assist.controller
+        if controller then state.controller={target=controller.targetBaseWalkSpeed,smoothed=controller.smoothedBaseWalkSpeed,
+            cantUpdate=controller.cantupdatespeed,turnFactor=controller.currentTurnSlowFactor,fallSlow=controller.isSlowedFromFall,
+            vaulting=controller.isVaulting,hitAnimation=controller.isHitAnimating} end
+        local moving=hum.MoveDirection.Magnitude>.1
+        local speed=Vector3.new(state.velocity.X,0,state.velocity.Z).Magnitude
+        local stopped=moving and speed<.3 and not busy and hum.Health>50 and not hub.cfg.menuVisible
+        if stopped then
+            self.stall=self.stall or {at=now,logged=false}
+            if not self.stall.logged and now-self.stall.at>=.15 then
+                self.stall.logged=true hub:record("movement.stall",{duration=now-self.stall.at,state=state},true)
+            end
+            -- Resume only a stranded native target when the native controller
+            -- reports no lock. Do not override slows, actions or movement flags.
+            local c=controller
+            local locked=flags.Rooted or flags.MovementLocked or flags.IsBeingHealed or flags.IsCarried or flags.IsHooked
+                or flags.Trapped or flags.Ragdolled or flags.Immobile or root.Anchored or root:HasTag("doing action")
+                or type(flags.PaceCap)=="number" and flags.PaceCap<=.1
+            if c and now-self.stall.at>.4 and now>=(self.nextRecovery or 0) and hum.WalkSpeed<.1 and not locked
+                and not c.cantupdatespeed and not c.isVaulting and not c.isSlideingPallet and not c.isDroppingPallet
+                and not c.isHitAnimating and not c.isEmoting and type(c._movementLocked)=="function"
+                and type(c._getDesiredBaseSpeed)=="function" and type(c._setWalkSpeedSmooth)=="function" then
+                self.nextRecovery=now+2
+                if c:_movementLocked()==false then
+                    local desired=c:_getDesiredBaseSpeed()
+                    if type(desired)=="number" and desired>0 and desired<60 then
+                        c:_setWalkSpeedSmooth(desired)
+                        hub:record("movement.native-recovery",{desired=desired,state=state},true)
+                    end
+                end
+            end
+        elseif self.stall then
+            if self.stall.logged then hub:record("movement.stall-ended",{duration=now-self.stall.at,state=state},true) end
+            self.stall=nil
+        end
+        if self.previous and now-self.previous.at<1 then
+            local delta=(root.Position-self.previous.position).Magnitude
+            if delta>math.max(8,hum.WalkSpeed*(now-self.previous.at)*2.5) and not busy then
+                hub:record("movement.abrupt-displacement",{distance=delta,elapsed=now-self.previous.at,state=state},true)
+            end
+            if state.grounded and not self.previous.grounded and self.fallTop then
+                local distance=self.fallTop-root.Position.Y
+                if distance>=3 then hub:record("fall.landing-observed",{distance=distance,state=state},true) end
+                self.fallTop=nil
+            end
+        end
+        if not state.grounded then self.fallTop=math.max(self.fallTop or root.Position.Y,root.Position.Y) end
+        self.previous={at=now,position=root.Position,grounded=state.grounded}
+        hub:cover("haste",hub.cfg.assist.haste and "movement-observed" or "disabled",{walkSpeed=hum.WalkSpeed,velocity=speed,boost=state.boost})
+        if now>=(self.nextSummary or 0) then
+            self.nextSummary=now+15
+            hub:record("coverage.summary",{coverage=hub.coverage,errors=hub.errors,capabilities=hub.assist.capabilities},false)
+        end
+    end
+    self:attach(hub.player.Character)
+    self:observeSlows() self:gate()
+    return self
+end
+return Evidence

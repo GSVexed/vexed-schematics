@@ -13,7 +13,7 @@ local defaults = {
     colours = {killer = "FF687D", survivors = "70BDFF", generators = "F4CD69", pallets = "E9C95E", windows = "B69B46",
         hooks = "EEA56D", exits = "83E9C1", traps = "FF9369", zombies = "B3D378", carrying = "FFBD55"},
     style = {strength = .24, tagSize = 13, distance = 800, playerDistance = 3000, states = true, carryCue = true},
-    assist = {gun = false, flashlight = false, skillCheck = false, pallet = false,
+    assist = {gun = false, flashlight = false, skillCheck = false, pallet = false, parry = false,
         fastVault = false, noFall = false, haste = false, radius = 240},
     camera = {zoom = false, zoomDistance = 100000, fov = false, fovValue = 80, preserveAim = true},
 }

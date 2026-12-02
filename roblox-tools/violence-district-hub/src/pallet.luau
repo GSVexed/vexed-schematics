@@ -34,6 +34,26 @@ end
 local attackIds = { ["101636125032002"] = true,["77081789642514"] = true,["100014992013740"] = true,["136820376940910"] = true }
 local holdIds = { ["125430111937587"] = true }
 local stunIds = { ["97354662952727"] = true }
+function Pallet.cue(character)
+    local humanoid=character:FindFirstChildOfClass("Humanoid")
+    local animator=humanoid and humanoid:FindFirstChildOfClass("Animator")
+    local result={attacking=false,holding=false,stunned=character:GetAttribute("IsStunned")==true}
+    if not animator then return result end
+    local ok,tracks=pcall(animator.GetPlayingAnimationTracks,animator)
+    if not ok then return result end
+    for _,track in ipairs(tracks) do
+        local animation=track.Animation local id=animation and animation.AnimationId:match("(%d+)$")
+        local name=animation and animation.Name:lower() or ""
+        local attack=id and (attackIds[id] or name:match("^attack%d*$") or name=="basicattack" or name=="swing" or name=="lunge")
+        if attack and (track.WeightCurrent==nil or track.WeightCurrent>.05) then
+            result.attacking,result.id,result.track=true,id,track
+            result.time,result.speed,result.length=track.TimePosition or 0,track.Speed or 1,track.Length or 0
+        end
+        if id and holdIds[id] then result.holding=true end
+        if id and stunIds[id] then result.stunned=true end
+    end
+    return result
+end
 function Pallet.mount(hub)
     local S,scope = hub.S,hub.scope:child()
     local self = {scope = scope,next = 0,nextCandidate = 0,history = {},cooldown = setmetatable({},{__mode="k"}),
@@ -87,12 +107,15 @@ function Pallet.mount(hub)
         return true
     end
     function self:armed()
-        if not hub.active or not hub:roundActive() or not hub.cfg.assist.pallet or not hub:isFocused() or not hub.ui or hub.ui.window.Visible or S.Input:GetFocusedTextBox() then return false end
-        if hub.cursor and hub.cursor.nativeMenu() then return false end
+        if not hub.active or not hub:roundActive() or not hub.cfg.assist.pallet or not hub:isFocused() or hub.cfg.menuVisible or S.Input:GetFocusedTextBox() then return false end
+        if hub.inputBlocked or hub.actionOwner and hub.actionOwner.untilAt>os.clock() then return false end
         return self.held and S.Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
     end
     scope:connect(S.Input.InputBegan,function(input,processed)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then self.held = not processed and not hub.ui.window.Visible end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            self.held = not processed and not hub.cfg.menuVisible
+            record("armed-input",{held=self.held,processed=processed==true},false)
+        end
     end)
     scope:connect(S.Input.InputEnded,function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 then self.held = false self.rejectedUntilRelease = nil end end)
     scope:connect(S.Input.WindowFocusReleased,function() self.held = false end)
@@ -106,20 +129,8 @@ function Pallet.mount(hub)
         return (state == nil or state == "Upright") and not model:GetAttribute("BreakthroughSmashed") and not model:GetAttribute("PursuitSmashed") and not model:HasTag("Blocked")
     end
     local function cues(character)
-        local humanoid = character:FindFirstChildOfClass("Humanoid") local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
-        local attack,hold,stun,id = false,false,character:GetAttribute("IsStunned") == true,nil
-        if animator then
-            local ok,tracks = pcall(animator.GetPlayingAnimationTracks,animator)
-            if ok then for _,track in ipairs(tracks) do
-                local animation = track.Animation local key = animation and animation.AnimationId:match("(%d+)$")
-                if key then
-                    if attackIds[key] then attack,id = true,key end
-                    if holdIds[key] then hold,id = true,key end
-                    if stunIds[key] then stun = true end
-                end
-            end end
-        end
-        return attack,hold,stun,id
+        local cue=Pallet.cue(character)
+        return cue.attacking,cue.holding,cue.stunned,cue.id
     end
     function self:nearest(ctx,now)
         local best,bestDistance
@@ -200,6 +211,7 @@ function Pallet.mount(hub)
     end
     function self:finishAttempt(reason)
         local a = self.pending if not a then return end self.pending = nil
+        if hub.actionOwner and hub.actionOwner.kind=="pallet" then hub.actionOwner=nil end
         if not a.dropped then self.rejectedUntilRelease = a.model end
         local outcome = a.dropped and (a.stun and (a.damage and "stun-with-damage" or "stun-no-damage-observed") or "drop-stun-unconfirmed") or "drop-unconfirmed"
         if a.stun and a.dropped then self.stats.stuns += 1 if a.damage then self.stats.trades += 1 end end
@@ -227,20 +239,25 @@ function Pallet.mount(hub)
     function self:step(now)
         if now < self.next then return end self.next = now+1/30
         self:observe(now)
-        if not self:armed() or self.pending then return end
+        if not self:armed() or self.pending then
+            hub:cover("pallet",self.pending and "pending" or hub.cfg.assist.pallet and "not-armed" or "disabled")
+            return
+        end
         local character = hub.assist and hub.assist.validCharacter()
-        local ctx = character and self:context(character) if not self:available(ctx) then return end
+        local ctx = character and self:context(character)
+        if not self:available(ctx) then hub:cover("pallet","blocked",{context=ctx~=nil,reason="native-action-or-item-state"}) return end
         if now >= self.nextPing then
             self.nextPing = now+1
             local ok,ping = pcall(hub.player.GetNetworkPing,hub.player)
             if ok and finite(ping) then self.ping = math.clamp(ping,.015,.25) end
         end
-        local enemy = self:nearest(ctx,now) if not enemy or enemy.stunned then return end
+        local enemy = self:nearest(ctx,now) if not enemy or enemy.stunned then hub:cover("pallet","no-eligible-killer") return end
         if now >= self.nextCandidate or not self.candidate or not self.candidate.Parent then
             self.nextCandidate = now+.08 self.candidate = ctx.proximity:findBestPalletDropPoint()
         end
-        local point = self.candidate if not point or not point:IsDescendantOf(S.Workspace) then return end
+        local point = self.candidate if not point or not point:IsDescendantOf(S.Workspace) then hub:cover("pallet","no-native-drop-side") return end
         local decision = self:estimate(ctx,point,enemy,now) if not decision then return end
+        hub:cover("pallet",decision.drop and "opportunity" or "waiting",{reason=decision.reason})
         if decision.reason ~= self.lastReason or now >= (self.nextDecisionLog or 0) then
             self.lastReason,self.nextDecisionLog = decision.reason,now+.5
             record("decision",{reason = decision.reason,state = decision.state,pallet = decision.model,point = point,cue = decision.cue,geometry = decision.geometry},decision.drop)
@@ -252,10 +269,14 @@ function Pallet.mount(hub)
         self.cooldown[decision.model] = now+2
         local a = {at = now,character = character,model = decision.model,enemy = enemy,humanoid = ctx.humanoid,health = ctx.humanoid.Health,delay = decision.state.delay,extraReach = ctx.extraReach}
         self.pending = a
-        local ok,err = pcall(self.actions.startPalletDrop,ctx,point)
+        hub.actionOwner={kind="pallet",untilAt=now+2}
+        record("action-start",{point=point,reason=decision.reason},true)
+        local ok,err = xpcall(function() self.actions.startPalletDrop(ctx,point) end,function(e) return tostring(e).."\n"..debug.traceback() end)
         a.id = ctx.script:GetAttribute("PalletDropRequestId")
         if not ok or not a.id or not ctx.script:GetAttribute("isDroppingPallet") then
-            record("request-error",{error = tostring(err),id = a.id},true) self:finishAttempt("native-action-did-not-start") return
+            record("request-error",{error = tostring(err),id = a.id,stage="native-action"},true)
+            if not a.id then ctx.script:SetAttribute("isDroppingPallet",false) end
+            hub.actionOwner=nil self:finishAttempt("native-action-did-not-start") return
         end
         self.stats.requests += 1 record("request",{id = a.id,point = point,reason = decision.reason,delay = a.delay,ping = self.ping,extraReach = a.extraReach,distanceToPoint = (point.Position-ctx.humanoidRootPart.Position).Magnitude},true)
     end

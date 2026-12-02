@@ -29,6 +29,7 @@ function Assist.mount(hub)
     local self = {scope = scope, remotes = {}, bound = {}, modules = {}, capabilities = {},
         flashPart = nil, challenge = nil, lastGui = nil, lastGoal = nil, previousOffset = nil,
         attempted = false, lastPulse = -10, pressed = {}, native = {}, patches = {}, targetCache = {},
+        controllers=setmetatable({},{__mode="k"}),watched=setmetatable({},{__mode="k"}),
         stats = {gun = 0, flashlight = 0, skill = 0, falls = 0}}
     local function enabled(name) return hub.active and hub:roundActive() and hub.cfg.assist[name] == true end
     local function validCharacter()
@@ -40,6 +41,27 @@ function Assist.mount(hub)
         return character
     end
     self.validCharacter = validCharacter
+    function self:observeController(controller)
+        if type(controller)~="table" or controller.character~=hub.player.Character then return end
+        self.controller=controller
+        if self.controllers[controller] then return end
+        self.controllers[controller]=true
+        -- This field is used only by the captured native fall-report callback.
+        -- A scoped proxy covers colon calls without relying on executor dispatch.
+        local fall=controller.fall
+        if typeof(fall)=="Instance" and fall==self.remotes.fall then
+            local proxy={FireServer=function(_,distance,...)
+                if scope.alive and enabled("noFall") and controller.character==validCharacter() then
+                    self.stats.falls+=1
+                    hub:record("fall.report-filtered",{distance=distance,route="native-controller"},true)
+                    return
+                end
+                return fall:FireServer(distance,...)
+            end}
+            scope:patch(controller,"fall",proxy)
+            hub:cover("noFall","available",{route="native-controller"})
+        end
+    end
     function self:target(kind, fresh)
         local camera, own = S.Workspace.CurrentCamera, validCharacter()
         local ownRoot = own and own:FindFirstChild("HumanoidRootPart")
@@ -111,6 +133,9 @@ function Assist.mount(hub)
     end
     function self:intercept(remote, args)
         if not hub.active or not hub:roundActive() then return false, false end
+        local name=self.watched[remote]
+        if name then hub:cover("network","observed",{remote=name}) end
+        if remote==self.remotes.parryRequest then hub:record("parry.native-request",{character=args[1]},true) end
         if remote == self.remotes.genResult or remote == self.remotes.healResult or remote == self.remotes.scourgeHit then
             local special = remote == self.remotes.scourgeHit
             local character = args[special and 4 or remote == self.remotes.genResult and 6 or 5]
@@ -131,7 +156,7 @@ function Assist.mount(hub)
             if typeof(args[1]) == "Instance" and character and args[1]:IsDescendantOf(character) then
                 self.flashPart = args[2] == true and args[1] or nil
             end
-        elseif remote == self.remotes.gunFire and enabled("gun") and not hub.ui.window.Visible then
+        elseif remote == self.remotes.gunFire and enabled("gun") and not hub.cfg.menuVisible then
             local character = validCharacter()
             if character and typeof(args[1]) == "Instance" and args[1]:IsDescendantOf(character) and typeof(args[2]) == "Vector3" then
                 local target = self:target("gun")
@@ -182,15 +207,16 @@ function Assist.mount(hub)
         local records=hub.env.VEXED_VD_FIRE_HOOKS
         if type(records) ~= "table" then records={} hub.env.VEXED_VD_FIRE_HOOKS=records end
         local record=records[target]
+        local wrap=hub:api("newcclosure") or function(fn) return fn end
         if not record then
             record={target=target}
             local old
-            local wrap=hub:api("newcclosure") or function(fn) return fn end
             local wrapper=wrap(function(object,...)
                 local owner=record.owner
-                if owner and owner.scope.alive then
+                if owner and owner.scope.alive and owner.watched[object] then
                     local args=table.pack(...)
                     local ok,block,changed=pcall(owner.intercept,owner,object,args)
+                    if not ok then owner.hubError("network-intercept",block) end
                     if ok and block then return end
                     if ok and changed then return old(object,table.unpack(args,1,args.n)) end
                 end
@@ -206,14 +232,46 @@ function Assist.mount(hub)
         -- blindly could remove a hook installed later by another script.
         scope:add(function() if record.owner==self then record.owner=nil end end)
         hub:record("network.typed-method-attached",{},true)
+        -- Some executors route native colon calls around a typed function hook.
+        -- The bridge touches only our explicit RemoteEvent identity whitelist.
+        -- Unknown operations immediately use the untouched namecall dispatcher.
+        -- Known FireServer calls use the saved typed method, so nested calls in
+        -- interception cannot corrupt which native operation is dispatched.
+        local hookMeta,method=hub:api("hookmetamethod"),hub:api("getnamecallmethod")
+        if hookMeta and method then
+            local bridge=hub.env.VEXED_VD_REMOTE_BRIDGE
+            if type(bridge)~="table" then
+                bridge={} local oldNamecall
+                local bridgeFn=wrap(function(object,...)
+                    local owner=bridge.owner
+                    if not owner or not owner.scope.alive or method()~="FireServer" or not owner.watched[object] then
+                        return oldNamecall(object,...)
+                    end
+                    local args=table.pack(...)
+                    local ok,block,changed=pcall(owner.intercept,owner,object,args)
+                    if not ok then owner.hubError("network-intercept",block) end
+                    if ok and block then return end
+                    if ok and changed then return record.original(object,table.unpack(args,1,args.n)) end
+                    return record.original(object,...)
+                end)
+                local ok,old=pcall(hookMeta,game,"__namecall",bridgeFn)
+                if ok and type(old)=="function" then oldNamecall=old bridge.wrapper=bridgeFn hub.env.VEXED_VD_REMOTE_BRIDGE=bridge end
+            end
+            if bridge.wrapper then
+                bridge.owner=self self.capabilities.colonDispatch=true
+                scope:add(function() if bridge.owner==self then bridge.owner=nil end end)
+                hub:record("network.whitelist-bridge-attached",{},true)
+            end
+        end
         return true
     end
+    self.hubError=function(key,err) hub:report(key,err) end
     self.capabilities.network=hub:api("hookfunction") ~= nil
     local paths = {gunFire = "Items.Twist of Fate.Fire", flashActivate = "Items.Flashlight.Activate",
         look = "Game.UpdateCharacterLook", fall = "Mechanics.Fall", generator = "Generator.SkillCheckEvent",
         healing = "Healing.SkillCheckEvent", scourge = "KillerPerks.kingscourge.KingScourgeStart",
         scourgeEnd = "KillerPerks.kingscourge.KingScourgeEnd", genResult = "Generator.SkillCheckResultEvent",
-        healResult = "Healing.SkillCheckResultEvent", scourgeHit = "KillerPerks.kingscourge.KingScourgeHit"}
+        healResult = "Healing.SkillCheckResultEvent", scourgeHit = "KillerPerks.kingscourge.KingScourgeHit",parryRequest="Items.Parrying Dagger.parry"}
     local function challenge(kind, token, character)
         if character ~= hub.player.Character then return end
         if self.challenge and self.challenge.kind == kind and self.challenge.token == token then return end
@@ -229,12 +287,17 @@ function Assist.mount(hub)
             local old = self.bound[key]
             if old and old.remote ~= remote then old.scope:destroy() self.bound[key] = nil end
             self.remotes[key] = remote
+            if old and old.remote~=remote then self.watched[old.remote]=nil end
+            if remote then self.watched[remote]=key end
             if remote and not self.bound[key] then
                 local observer = scope:child()
                 self.bound[key] = {remote = remote, scope = observer}
                 if key == "generator" then observer:connect(remote.OnClientEvent, function(_, _, token, character) challenge("generator", token, character) end)
                 elseif key == "healing" then observer:connect(remote.OnClientEvent, function(_, token, character) challenge("healing", token, character) end)
                 elseif key == "scourge" then observer:connect(remote.OnClientEvent, function(_, _, _, token, character) challenge("special", token, character) end)
+                elseif key == "gunFire" then observer:connect(remote.OnClientEvent,function(...)
+                    hub:record("aim.gun-feedback",{arguments=table.pack(...)},true)
+                end)
                 elseif key == "scourgeEnd" then observer:connect(remote.OnClientEvent, function(_, token, character)
                     if self.challenge and self.challenge.kind == "special" and self.challenge.token == token and character == hub.player.Character then self.challenge = nil end
                 end) end
@@ -243,6 +306,7 @@ function Assist.mount(hub)
     end
     self:refreshRemotes()
     local function patch(module, key, factory)
+        if not scope.alive then return false end
         if not module or type(module[key]) ~= "function" then return false end
         local seen = self.patches[module]
         if seen and seen[key] then return true end
@@ -262,23 +326,47 @@ function Assist.mount(hub)
         local vault = hub:module("Survivors.SurvivorVault")
         local fov = hub:module("FOVController")
         local facing = hub:module("Survivors.SurvivorFacing")
-        if fov and self.modules.fov ~= fov then
-            self.native.override, self.native.tween = fov.IsOverrideActive, fov.IsTweening
-            patch(fov, "IsOverrideActive", function(original)
-                return function(...)
-                    if hub.active and hub:roundActive() and hub.cfg.camera.fov then return true end
-                    return original(...)
-                end
-            end)
+        if fov and self.modules.fov~=fov then
+            self.native.override,self.native.tween=fov.IsOverrideActive,fov.IsTweening
         end
         self.modules.fov = fov
         self.modules.keybinds = hub:module("Survivors.KeybindsConfig")
         self.modules.effects = hub:module("Items.TwistOfFate.TwistoffateEffects")
+        self.native.aim=self.modules.effects and (self.native.aim or self.modules.effects.aimDirection)
+        patch(self.modules.effects,"aimDirection",function(original)
+            return function(character,cameraFrame,...)
+                if enabled("gun") and not hub.cfg.menuVisible and not hub.inputBlocked and character==validCharacter() then
+                    local ok,target=pcall(self.target,self,"gun",true)
+                    if ok and target then
+                        local aimed=CFrame.lookAt(cameraFrame.Position,target.part.Position)
+                        local direction=original(character,aimed,...)
+                        hub:cover("gun","direction-produced",{target=target.character,route="native-aim"})
+                        self.observedTarget={object=target.character,untilAt=os.clock()+5,nextAt=0,kind="gun"}
+                        return direction
+                    end
+                end
+                return original(character,cameraFrame,...)
+            end
+        end)
         self.capabilities.haste = patch(animations, "_getSpeedBoost", function(original)
             return function(controller, ...)
                 local amount = original(controller, ...)
+                self:observeController(controller)
                 if enabled("haste") and controller.character == validCharacter() then return amount * 1.03 end
                 return amount
+            end
+        end)
+        patch(animations,"_checkConditions",function(original)
+            return function(controller,...)
+                self:observeController(controller)
+                if enabled("noFall") and controller.character==validCharacter() and controller.isSlowedFromFall then
+                    controller.isSlowedFromFall=false
+                    -- These are the captured controller's fall-only base fields.
+                    -- Other speedboost, action and killer slow sources remain native.
+                    controller.runSpeed,controller.normalWalkSpeed,controller.crouchSpeed=17,10,6
+                    hub:cover("noFall","local-fall-state-cleared",{distance=controller.fallDistance})
+                end
+                return original(controller,...)
             end
         end)
         local validator = patch(vault, "evaluate", function(original)
@@ -308,6 +396,7 @@ function Assist.mount(hub)
                 return original(root, direction, ...)
             end
         end)
+        self.capabilities.gun=self.modules.effects and type(self.modules.effects.aimDirection)=="function" or false
         self.modulesReady = animations ~= nil and vault ~= nil and fov ~= nil and facing ~= nil
     end
     function self:observeOutcome(now)
@@ -385,7 +474,7 @@ function Assist.mount(hub)
     end
     function self:skill(delta, now)
         if not enabled("skillCheck") then self:release() return end
-        if hub.ui.window.Visible or (hub.cursor and hub.cursor.nativeMenu()) then return end
+        if hub.cfg.menuVisible or (hub.cursor and hub.cursor.nativeMenu()) then return end
         if not hub:isFocused() then self:release() return end
         local character = validCharacter()
         if not character or S.Input:GetFocusedTextBox() then return end

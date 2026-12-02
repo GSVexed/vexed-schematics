@@ -17,7 +17,10 @@ function Recorder.clean(value, depth, seen)
     if kind == "number" then return finite(value) and value or tostring(value) end
     if kind == "string" then return boundedString(value,512) end
     if kind == "Vector3" then return {x = Recorder.clean(value.X),y = Recorder.clean(value.Y),z = Recorder.clean(value.Z)} end
-    if kind == "Instance" then local ok,name = pcall(value.GetFullName,value) return boundedString(ok and name or value.Name,240) end
+    if kind == "Instance" then
+        local ok,name=pcall(function() return value:GetFullName() end)
+        return boundedString(ok and name or "<inaccessible-instance>",240)
+    end
     if kind ~= "table" then return boundedString(tostring(value),120) end
     if depth >= 5 or seen[value] then return "<bounded>" end
     seen[value] = true
@@ -44,7 +47,7 @@ function Recorder.mount(hub)
     local guid = S.Http:GenerateGUID(false):gsub("[^%x]",""):sub(1,12)
     self.prefix = "VD_HUB_DIAG_v1_"..os.date("!%Y%m%d_%H%M%S").."_"..guid
     self.manifest = self.prefix.."_manifest.json"
-    local maxBytes,maxParts = 8*1024*1024,2048
+    local maxBytes,maxParts = 16*1024*1024,2048
     self.storage = write ~= nil
     -- Retain the four most recent completed/session checkpoints in this namespace.
     -- Only basenames from validated owned manifests are eligible for removal.
@@ -80,7 +83,10 @@ function Recorder.mount(hub)
         if important and now >= self.nextBurst then
             self.nextBurst,self.burstUntil = now+1,now+2
             for _,sample in ipairs(self.ring) do
-                if #self.queue < 360 then self.queue[#self.queue+1] = sample end
+                if not sample.emitted and #self.queue < 360 then
+                    self.queue[#self.queue+1]={t=sample.t,kind=sample.kind,data=sample.data}
+                    sample.emitted=true
+                end
             end
             table.clear(self.ring)
         end
@@ -102,10 +108,12 @@ function Recorder.mount(hub)
             place = game.PlaceId,placeVersion = game.PlaceVersion,version = hub.version,job = game.JobId,
             parts = self.parts,bytes = self.bytes,events = self.events,state = state or "checkpoint",duration = os.clock()-self.start,
             dropped = self.dropped,coalesced = self.coalesced,failures = self.failures,backoff = self.backoff,
-            cpuSeconds = self.cpu,recordCpuSeconds = self.recordCpu,flushSeconds = self.flushSeconds,maxFlushSeconds = self.maxFlushSeconds,maxStepSeconds = self.maxCpu,maxQueue = self.maxQueue,limits = {bytes = maxBytes,parts = maxParts,queue = 384,sessions = 4},
+            cpuSeconds = self.cpu,recordCpuSeconds = self.recordCpu,flushSeconds = self.flushSeconds,maxFlushSeconds = self.maxFlushSeconds,maxStepSeconds = self.maxCpu,maxQueue = self.maxQueue,
+            coverage=hub.coverage,processingErrors=hub.errors,sampleErrors=self.sampleErrors,limits = {bytes = maxBytes,parts = maxParts,queue = 384,sessions = 4},
             retentionAvailable = list ~= nil and delete ~= nil,noDecompile = true}
     end
     function self:flush(state)
+        if self.closed and self.finalState then state=self.finalState end
         if state then self.pendingState = state end
         if self.busy or not self.storage then return end
         self.busy = true
@@ -171,19 +179,37 @@ function Recorder.mount(hub)
         end)
     end
     function self:sample(now)
-        local character = hub.player.Character
-        local root = character and character:FindFirstChild("HumanoidRootPart")
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        local camera = S.Workspace.CurrentCamera
-        local sample = {t = now-self.start,kind = "sample",data = Recorder.clean({position = root and root.Position,
-            velocity = root and root.AssemblyLinearVelocity,health = humanoid and humanoid.Health,walkSpeed = humanoid and humanoid.WalkSpeed,
-            speedBoost = character and character:GetAttribute("speedboost"),menu = hub.ui and hub.ui.window.Visible,
-            mouse = tostring(S.Input.MouseBehavior),icon = S.Input.MouseIconEnabled,zoomMin = hub.player.CameraMinZoomDistance,
-            zoomMax = hub.player.CameraMaxZoomDistance,fov = camera and camera.FieldOfView,frame = self.frameDelta,
-            highlights = hub.visuals and hub.visuals.highlightCount,aiming = hub.player:GetAttribute("TofAimZoom")})}
-        self.ring[#self.ring+1] = sample if #self.ring > 24 then table.remove(self.ring,1) end
-        if now < self.burstUntil or now >= (self.nextIdle or 0) then
-            self:record("sample",sample.data,false) self.nextIdle = now+3*self.backoff
+        self.sampleId=(self.sampleId or 0)+1
+        local data={sampleId=self.sampleId,movement=hub.evidence and hub.evidence.snapshot,
+            menu=hub.cfg.menuVisible,highlights=hub.visuals and hub.visuals.highlightCount,frame=self.frameDelta}
+        local function group(name,read)
+            local ok,value=pcall(read)
+            if ok then for key,v in pairs(value) do data[key]=v end
+            else
+                self.sampleErrors=self.sampleErrors or {}
+                self.sampleErrors[name]=(self.sampleErrors[name] or 0)+1
+                hub:report("sample:"..name,value)
+                data[name.."Unavailable"]=true
+            end
+        end
+        group("character",function()
+            local character=hub.player.Character local root=character and character:FindFirstChild("HumanoidRootPart")
+            local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+            return {position=root and root.Position,velocity=root and root.AssemblyLinearVelocity,
+                health=humanoid and humanoid.Health,walkSpeed=humanoid and humanoid.WalkSpeed,
+                speedBoost=character and character:GetAttribute("speedboost"),aiming=hub.player:GetAttribute("TofAimZoom")}
+        end)
+        group("camera",function()
+            local camera=S.Workspace.CurrentCamera
+            return {cameraType=camera and tostring(camera.CameraType),cameraPosition=camera and camera.CFrame.Position,
+                cameraSubject=camera and camera.CameraSubject,cameraFocus=camera and camera.Focus and camera.Focus.Position,
+                zoomMin=hub.player.CameraMinZoomDistance,zoomMax=hub.player.CameraMaxZoomDistance,fov=camera and camera.FieldOfView}
+        end)
+        group("input",function() return {mouse=tostring(S.Input.MouseBehavior),icon=S.Input.MouseIconEnabled} end)
+        local sample={t=now-self.start,kind="sample",data=Recorder.clean(data)}
+        self.ring[#self.ring+1]=sample if #self.ring>24 then table.remove(self.ring,1) end
+        if now<self.burstUntil or now>=(self.nextIdle or 0) then
+            sample.emitted=true self:record("sample",sample.data,false) self.nextIdle=now+3*self.backoff
         end
     end
     function self:step(now,delta)
@@ -197,12 +223,18 @@ function Recorder.mount(hub)
     end
     function self:finish(reason)
         if self.closed then return end
-        self:record("session.end",{reason = reason},true) self.closed = true self:flush(reason)
+        self:record("coverage.final",{coverage=hub.coverage,errors=hub.errors},true)
+        self:record("session.end",{reason = reason},true) self.finalState=reason self.closed = true self:flush(reason)
     end
     scope:connect(hub.player.AttributeChanged,function(name)
         if name == "HasEscaped" or name == "IsDead" or name == "RankedFinishOrder" then
             self:record("round.flag",{name = name,value = hub.player:GetAttribute(name)},true)
             self:flush("checkpoint") -- Cleanup death flags alone never stop recording.
+            if name~="IsDead" and hub.player:GetAttribute(name) then
+                task.delay(2,function()
+                    if not self.closed then self:record("coverage.match-tail",{coverage=hub.coverage,errors=hub.errors},true) self:flush("match-tail") end
+                end)
+            end
         end
     end)
     scope:connect(hub.player.CharacterAdded,function(character) self:record("character.added",{character = character},true) end)

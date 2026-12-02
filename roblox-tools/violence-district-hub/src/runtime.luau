@@ -11,7 +11,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.3", active = true, S = S, player = player, env = env, scope = Scope.new(),
+local hub = {version = "2.0.0-rc.5", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
@@ -27,14 +27,33 @@ function hub:api(name)
     local value = self.env[name] or globals[name]
     return type(value) == "function" and value or nil
 end
+function hub:cover(feature,stage,data)
+    local state=self.coverage[feature]
+    if not state then state={counts={}} self.coverage[feature]=state end
+    state.counts[stage]=(state.counts[stage] or 0)+1
+    local now=os.clock() local reason=type(data)=="table" and data.reason or nil
+    if stage~=state.last or reason~=state.reason or now>=(state.next or 0) then
+        state.last,state.reason,state.next=stage,reason,now+10
+        self:record("feature."..feature,{stage=stage,detail=data},false)
+    end
+end
+function hub:guard(key,fn,...)
+    local args=table.pack(...)
+    local ok,err=xpcall(function() return fn(table.unpack(args,1,args.n)) end,function(e) return tostring(e).."\n"..debug.traceback() end)
+    if not ok then self:report(key,err) end
+    return ok
+end
 local io = {read = hub:api("readfile"), write = hub:api("writefile"),
     encode = function(value) return S.Http:JSONEncode(value) end,
     decode = function(value) return S.Http:JSONDecode(value) end}
 hub.cfg, hub.configSource = Config.load(io)
 function hub:report(key, message)
     self.errors[key] = (self.errors[key] or 0) + 1
-    self.errorMessages[key] = tostring(message):sub(1,512)
-    if self.errors[key] <= 3 then warn("[VD HUB] " .. tostring(key) .. ": " .. tostring(message)) end
+    self.errorMessages[key] = tostring(message):sub(1,1500)
+    if self.errors[key] <= 3 then
+        warn("[VD HUB] " .. tostring(key) .. ": " .. tostring(message))
+        self:record("hub.error",{key=tostring(key),message=self.errorMessages[key]:sub(1,512),stack={self.errorMessages[key]:sub(1,500),self.errorMessages[key]:sub(501,1000),self.errorMessages[key]:sub(1001,1500)},count=self.errors[key]},true)
+    end
 end
 function hub:save()
     self.saveDue = nil
@@ -99,11 +118,12 @@ function hub:canEnable(keys, wanted)
     if not self.assist then return false, "Assistance is preparing. Try again in a moment." end
     local name, cap = keys[2], self.assist.capabilities
     if name == "gun" or name == "noFall" then
-        return cap.network == true, "This executor does not expose the required aim / fall hook."
+        if not self:roundActive() then return true end
+        return name=="gun" and cap.gun==true or name=="noFall" and cap.haste==true, "Native item / movement support is still preparing."
     end
     if name == "flashlight" then
         if not self:roundActive() then return cap.network == true,"The executor aim hook is unavailable." end
-        return cap.network == true and cap.flashFacing == true, "Flashlight support is unavailable or still preparing."
+        return cap.flashFacing == true, "Flashlight support is unavailable or still preparing."
     end
     if name == "haste" or name == "fastVault" then
         if not self:roundActive() then return true end
@@ -111,6 +131,7 @@ function hub:canEnable(keys, wanted)
     end
     if name == "pallet" and not self:roundActive() then return true end
     if name == "pallet" then return self.pallet and self.pallet.capable == true, "Pallet support is unavailable or still preparing." end
+    if name=="parry" then return true end -- Item-aware support waits quietly for the dagger.
     if name == "skillCheck" then
         local supported = S.VirtualInput ~= nil or (self:api("keypress") and self:api("keyrelease"))
         return not not supported, "This executor needs a working keyboard input API."
@@ -138,7 +159,7 @@ function hub:cameraStep()
     if not camera then return end
     if self.lastOwnedCamera and self.lastOwnedCamera ~= camera then self:restoreOwned(self.lastOwnedCamera, "FieldOfView") end
     self.lastOwnedCamera = camera
-    if not self:roundActive() or camera.CameraType == Enum.CameraType.Scriptable then
+    if not self:roundActive() or camera.CameraType == Enum.CameraType.Scriptable or not self.camera or not self.camera:canApply() then
         self:restoreOwned(player,"CameraMaxZoomDistance")
         self:restoreOwned(camera,"FieldOfView")
         return
@@ -180,6 +201,7 @@ function hub:GetReport()
     return {version = self.version, running = self.active, settings_source = self.configSource,
         capabilities = self.assist and self.assist.capabilities, actions = self.assist and self.assist.stats,
         highlights = self.visuals and self.visuals.highlightCount, errors = self.errors, errorMessages = self.errorMessages,
+        parry=self.parry and self.parry.stats,coverage=self.coverage,
         pallet = self.pallet and self.pallet.stats, palletSupported = self.pallet and self.pallet.capable == true, cameraInputSupported = self.camera and self.camera.ready == true, roundActive = self:roundActive(), uiHost = self.ui and self.ui.host.ClassName, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped,failures = self.recorder.failures,
             backoff = self.recorder.backoff,events = self.recorder.events,queue = #self.recorder.queue,
             stepSeconds = self.recorder.cpu,recordSeconds = self.recorder.recordCpu,flushSeconds = self.recorder.flushSeconds,
@@ -213,6 +235,10 @@ local ok, failure = xpcall(function()
     hub.visuals = Visuals.mount(hub)
     hub.assist = Assist.mount(hub)
     hub.pallet = Pallet.mount(hub)
+    hub.evidence=Evidence.mount(hub)
+    hub.parry=Parry.mount(hub)
+    for name,on in pairs(hub.cfg.assist) do if type(on)=="boolean" then hub:cover(name,on and "not-yet-observed" or "disabled") end end
+    for name,on in pairs(hub.cfg.camera) do if type(on)=="boolean" then hub:cover("camera."..name,on and "configured" or "disabled") end end
     hub.scope:connect(S.Input.WindowFocused, function() hub.focused = true end)
     hub.scope:connect(S.Input.WindowFocusReleased, function()
         hub.focused = false
@@ -246,6 +272,7 @@ local ok, failure = xpcall(function()
             if not inputOk then hub:report("camera-input",inputErr) end
             local palletOk,palletErr = pcall(hub.pallet.mountModules,hub.pallet)
             if not palletOk then hub:report("pallet-modules",palletErr) end
+            hub:guard("parry-modules",hub.parry.mountModule,hub.parry)
             owner.moduleTask = false
             if not ready then hub:report("assistance-modules", err) end
         end)
@@ -268,15 +295,17 @@ local ok, failure = xpcall(function()
         local good, err = pcall(hub.visuals.step, hub.visuals, now)
         if not good then hub:report("visuals", err) end
         pcall(hub.assist.observeOutcome,hub.assist,now)
-        local palletOk,palletErr = pcall(hub.pallet.step,hub.pallet,now)
-        if not palletOk then hub:report("pallet",palletErr) end
-        local recorderOk,recorderErr = pcall(hub.recorder.step,hub.recorder,now,delta)
-        if not recorderOk then hub:report("recorder",recorderErr) end
+        hub:guard("evidence",hub.evidence.step,hub.evidence,now)
+        hub:guard("pallet",hub.pallet.step,hub.pallet,now)
+        hub:guard("parry",hub.parry.step,hub.parry,now)
+        hub:guard("recorder",hub.recorder.step,hub.recorder,now,delta)
         if now >= hub.nextMaintenance then
             hub.nextMaintenance = now + 1
             hub.assist:refreshRemotes()
             hub.assist:mountNetwork()
             hub.pallet:refreshRemotes()
+            hub.evidence:observeSlows() hub.parry:remotes()
+            if not hub.parry.capable then hub:guard("parry-modules",hub.parry.mountModule,hub.parry) end
             prepareModules()
             local camera = S.Workspace.CurrentCamera
             if camera and camera.ViewportSize ~= hub.lastViewport then hub.lastViewport = camera.ViewportSize hub.ui:fit() end

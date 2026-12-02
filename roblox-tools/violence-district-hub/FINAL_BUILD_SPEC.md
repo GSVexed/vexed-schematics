@@ -51,7 +51,7 @@ The menu remains visible during a held right mouse camera-look gesture; release 
 
 Reduce the default object fill from the current noisy presentation. Keep player outlines clear. Preserve state-colour controls, but use states actually exposed by the game, including `PalletState` and relevant collection tags rather than assuming generic attributes exist. Remove broken targets when confirmed; keep streaming recovery and deduplication.
 
-The capture contains real `Window` models, `Bottom` parts tagged `window` and `VaultTrigger` parts tagged `VaultPoint`. The existing code already queries those tags, so absence of tags is not an established explanation for missing windows. Check transparency, chosen adornee, bounds, rendering and highlight-budget allocation in live data. Use a non-colliding, non-queryable visual proxy only when required; never change map collision or native transparency to make an aura visible. Highlight the opening rather than a room or map ancestor.
+The capture contains real `Window` models, `Bottom` parts tagged `window` and `VaultTrigger` parts tagged `VaultPoint`. The existing code already queries those tags, so absence of tags is not an established explanation for missing windows. Check transparency, chosen adornee, bounds, rendering and highlight-budget allocation in live data. Use a non-colliding, non-queryable visual proxy only when required; never change map collision or native transparency to make an aura visible. Highlight the actual sill or barrier the survivor vaults over, using its dimensions and orientation. The user clarified after rc.4 that the empty opening is not the intended target. Do not highlight a room or map ancestor.
 
 Separate object and player distances to reduce scene clutter. Keep event-based discovery, bounded rendering and low-rate label refresh; prioritize players and nearby gameplay objects. No whole-world scan every frame.
 
@@ -148,3 +148,16 @@ Apply the newly requested stock pallet/window colours and quieter stock aura sty
 - [ ] Publish a versioned release, verify its hosted bytes, then install the checked bootstrap and verify it. Keep a known versioned rollback available.
 
 The build specification is ready. Cursor behaviour, exact rendering, native input and server-accepted gameplay are live validation work, not additional promises that can be established through design discussion alone.
+
+
+## rc.5 requirements confirmed after the first rc.4 Ranked match
+
+The user authorized delivery and automatic installation of the improved build. Preserve exact saved settings and the verified rc.4 camera repair and perfect-check input timing. The window marker follows the actual vault surface, not a generic opening rectangle.
+
+Add one saved Auto parry toggle. It remains dormant without the current character's usable Parrying Dagger, yields to native readiness, cooldown, silence, health and actions, and coordinates with Auto pallet. Use observed melee animation cues and native controller/input paths; do not instantiate a duplicate native item client. Distinguish attempted input, native request, server result, ParryLands and damage. Actual timing across attack profiles remains a live validation gate.
+
+Fix the protected-menu read on the pallet action path. Add direct native gun direction and controller fall-report adapters, actual flashlight-light observation, and a narrowly whitelisted FireServer bridge for native colon dispatch. The bridge must delegate unknown methods immediately and use the saved typed FireServer for matched packets so nested calls cannot corrupt native method selection. Install only after a real round starts.
+
+For unexplained running stops, record intent, velocity, action/slow/lock state and native controller targets. Native recovery may request the controller's own desired speed only after its lock validator says movement is allowed; never force through an anchor, action, slow or movement restriction.
+
+Expand the menu-free recorder with per-feature coverage, native feedback, bounded error stacks, isolated sample groups, short contextual bursts and match-tail summaries. Keep primitive menu caches out of native callbacks, deduplicate the pre-event ring, report sample errors separately from queue drops, and retain validated checkpoints. The rc.5 per-session cap is 16 MiB with four recent sessions where deletion APIs exist; reserved important events and explicit omissions remain required. Update and self-test private retrieval bounds before installation. No in-game decompilation or unrestricted key/chat/remote logging.

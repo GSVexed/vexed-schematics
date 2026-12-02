@@ -199,20 +199,19 @@ function Visuals.mount(hub)
             if active < 96 then
                 if entry.category == "windows" then
                     -- Transparent vault markers cannot reliably render with Highlight.
-                    -- An adornment paints the opening without touching map parts.
+                    -- The adornment follows the actual vault surface dimensions, not an invented opening.
                     if entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
                     if not entry.aura then
                         local aura = Instance.new("BoxHandleAdornment")
                         aura.Name, aura.AlwaysOnTop, aura.ZIndex = "VD_WindowAura", true, 1
                         aura.Parent = folder entry.aura = aura
                         hub:record("visual.window", {target = entry.object, anchor = entry.anchor, transparency = entry.anchor.Transparency,
-                            localTransparency = entry.anchor.LocalTransparencyModifier, size = entry.anchor.Size, renderer = "opening-adornment"}, false)
+                            localTransparency = entry.anchor.LocalTransparencyModifier, size = entry.anchor.Size, renderer = "vault-surface"}, false)
                     end
                     local size = entry.anchor.Size
-                    local wideX = size.X >= size.Z
                     entry.aura.Adornee = entry.anchor
-                    entry.aura.Size = Vector3.new(wideX and math.clamp(size.X,2,9) or .25,4.2,wideX and .25 or math.clamp(size.Z,2,9))
-                    entry.aura.CFrame = CFrame.new(0,2.1,0)
+                    entry.aura.Size = size + Vector3.new(.025,.025,.025)
+                    entry.aura.CFrame = CFrame.new()
                     entry.aura.Color3, entry.aura.Transparency = col, 1-hub.cfg.style.strength
                     active = active + 1
                 else
@@ -255,6 +254,14 @@ function Visuals.mount(hub)
             end
         end
         self.highlightCount = active
+        local counts={}
+        for _,entry in pairs(self.entries) do
+            local c=entry.category counts[c]=counts[c] or {known=0,rendered=0,tags=0}
+            counts[c].known+=1
+            if entry.highlight or entry.aura then counts[c].rendered+=1 end
+            if entry.label then counts[c].tags+=1 end
+        end
+        hub:cover("visuals","render-observed",{categories=counts,rendered=active})
     end
     scope:add(function()
         for object in pairs(self.entries) do remove(object) end
