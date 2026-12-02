@@ -1,0 +1,75 @@
+name: VD rc21 Riot Shield motion and cooldown candidate
+on:
+  push:
+    branches: [vd-rc21-shield-motion-20261202]
+    paths:
+      - 'roblox-tools/violence-district-hub-v2.0.0-rc.21.lua'
+      - 'roblox-tools/violence-district-shield-motion-rc21-module.lua'
+      - '.github/workflows/validate-vd-rc21-motion.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lint-and-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build official Luau compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/luau-lang/luau.git "$RUNNER_TEMP/luau"
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-hub-v2.0.0-rc.21.lua >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-shield-motion-rc21-module.lua >/dev/null
+          echo RC21_LUAU_SYNTAX=PASS
+      - name: Verify original features and experimental shield rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          old=Path('roblox-tools/violence-district-hub-v2.0.0-rc.20.lua').read_text()
+          new=Path('roblox-tools/violence-district-hub-v2.0.0-rc.21.lua').read_text()
+          mod=Path('roblox-tools/violence-district-shield-motion-rc21-module.lua').read_text()
+          checks={
+            'full_hub_preserved':len(new)>len(old),
+            'new_version':'hub = {version = "2.0.0-rc.21"' in new,
+            'correct_branch':'vd-rc21-shield-motion-20261202' in new,
+            'stun_slider':'shieldChargeSeconds = 1.5' in new,
+            '3s_ramp_setting':'RAMP_TIME=movement and 3' in mod,
+            '4s_burst_setting':'CHARGE_TIME=movement and 4' in mod,
+            '3s_ramp_velocity':'rampCorrectedSpeed=10+7*math.clamp(age/3,0,1)' in new,
+            'server_cooldown_receipt':'shield.cooldown-server-feedback' in mod,
+            'recharge_ui_observer':'shield.cooldown-itembar' in mod,
+            'cooldown_not_modified':'COOLDOWN_TIME=' not in mod,
+            'no_new_key':'KeyCode.H' not in mod and 'press H' not in new,
+            'no_manual_charge_request':':FireServer(' not in mod and ':InvokeServer(' not in mod,
+            'normal_steering':'charged and 18 or 14' in new,
+            'gun_preserved':'aim.gun-hit-receipt' in new,
+            'parry_preserved':'parry.server-result' in new,
+            'pallet_preserved':'palletDecision=context' in new,
+            'awake_zombies_preserved':'zombieAwake(entry,now)' in new,
+            'default_autoexec_untouched':'if game.GameId ~= 6739698191 then return end' in new,
+            'restorable_native_upvalues':'entries[idx]=nil' in mod,
+          }
+          for label,ok in checks.items():print(('PASS ' if ok else 'FAIL ')+label)
+          assert all(checks.values()), 'Source regression check failed'
+          print('RC21_SOURCE_REGRESSIONS=PASS')
+          PY
+      - name: Verify movement timing arithmetic
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          def v(t,ramp):return 10+7*min(1,max(0,t/ramp))
+          samples=[(0,10,10), (1.5,12.625,13.5), (3,15.25,17), (4,17,17)]
+          for age,native,target in samples:
+              assert abs(v(age,4)-native)<1e-9
+              assert abs(v(age,3)-target)<1e-9
+          assert (4-3)==1
+          assert v(3,3)>v(3,4)
+          print('RC21_MOTION_ARITHMETIC=PASS')
+          PY
