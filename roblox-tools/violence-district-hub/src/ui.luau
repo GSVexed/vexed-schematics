@@ -75,8 +75,11 @@ function Ui.mount(hub)
     mark.RichText,mark.Font=true,Enum.Font.GothamMedium
     local heading = label(window,"VIOLENCE DISTRICT",86,18,270,16,11,C.accent)
     heading.Font=Enum.Font.GothamMedium
-    local subtitle = label(window,"Make your next move.",85,36,290,24,17,C.text)
+    local subtitle = label(window,"Make your next move.",85,36,290,20,16,C.text)
     subtitle.Font=Enum.Font.GothamMedium
+    local versionBadge = label(window,"",86,57,310,11,10,C.accent)
+    versionBadge.Name,versionBadge.Font = "VersionLabel",Enum.Font.GothamMedium
+    self.versionLabel = versionBadge
     local appearance = button(window,"",0,24,32,32) appearance.Name="Appearance"
     stroke(appearance) icon(appearance,"sliders",8,8,C.dim)
     local close = button(window,"",0,24,32,32) close.Name="HideMenu"
@@ -302,6 +305,7 @@ function Ui.mount(hub)
     end
     function self:refresh()
         for _,fn in ipairs(self.rows) do fn() end
+        versionBadge.Text = "VERSION  " .. tostring(hub.version) .. "  |  BUILD  " .. tostring(hub.build)
         key.Text = self.capturing and "PRESS A KEY" or hub.cfg.menuKey == "RightShift" and "R SHIFT" or hub.cfg.menuKey:upper()
         if self.updateScrolling then self:updateScrolling() end
     end

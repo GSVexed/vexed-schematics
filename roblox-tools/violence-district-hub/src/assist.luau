@@ -35,9 +35,11 @@ function Assist.mount(hub)
     local function validCharacter()
         local character = hub.player.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        if not character or not character.Parent or not humanoid or humanoid.Health <= 50 then return nil end
+        -- A wounded 20-HP survivor is still playable; health <= 50 is not a downed-state check.
+        if not character or not character.Parent or not humanoid or humanoid.Health <= 0 then return nil end
         if Rules.role(hub.player) ~= "survivors" or hub.player:GetAttribute("IsDead") or hub.player:GetAttribute("HasEscaped") then return nil end
-        if character:GetAttribute("IsCarried") or character:GetAttribute("IsHooked") or character:GetAttribute("Trapped") or character:GetAttribute("Rooted") then return nil end
+        if character:GetAttribute("IsCarried") or character:GetAttribute("IsHooked") or character:GetAttribute("Trapped")
+            or character:GetAttribute("Rooted") or character:GetAttribute("Dying") or character:GetAttribute("IsDowned") then return nil end
         return character
     end
     self.validCharacter = validCharacter

@@ -49,6 +49,10 @@ check(preempt and why=="close-fast-contact-preemptive","Captured fast close appr
 fatal.reversed=true check(not Pallet.decide(fatal),"Close preemption accepted a reversal")
 fatal.reversed=false fatal.distance=9 check(not Pallet.decide(fatal),"Close preemption fired too far away")
 fatal.distance=5.13876 fatal.confidence=.3 check(not Pallet.decide(fatal),"Close preemption ignored uncertainty")
+fatal.confidence=.936695 fatal.relativeClosing=-8
+check(not Pallet.decide(fatal),"Fast overlap preemption ignored a fleeing target")
+fatal.relativeClosing=15
+check(select(2,Pallet.decide(fatal))=="close-fast-contact-preemptive","Closing target lost fast-contact preemption")
 planning.height=8 check(not Pallet.decide(planning),"Different floor triggered drop")
 planning.height=0 planning.x=4 planning.vx=1 planning.attacking=true planning.hitTime=.06
 local drop,reason = Pallet.decide(planning)
@@ -455,6 +459,8 @@ local F = fixture()
 local hub = F:load()
 check(hub and hub.active, "Hub startup failed")
 F:step(.25)
+check(F:object("VersionLabel").Text == "VERSION  " .. hub.version .. "  |  BUILD  " .. hub.build,
+    "Visible header version/build does not match the running hub")
 check(next(hub.errors) == nil, "Runtime reported an error during startup")
 local input = F.services.UserInputService
 check(input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.Default and not F:object("HideMenu").Modal, "Open menu did not show and release the cursor")
@@ -803,6 +809,16 @@ pm:SetAttribute("PalletState","Dropped") P.enemy:SetAttribute("IsStunned",true) 
 check(ph.pallet.stats.accepted == 1 and ph.pallet.pending.stun,"Drop/stun observations not independent")
 P:step(2) check(not ph.pallet.pending and ph.pallet.stats.stuns == 1 and ph.pallet.stats.trades == 0,"Pallet observation did not retire")
 P:unhold() ph:Destroy() P:assertClean()
+local I,ih,im,ip=palletFixture(1)
+local injured=I.character:FindFirstChildOfClass("Humanoid")
+injured.Health=20
+check(ih.assist.validCharacter()==I.character, "20-HP active survivor lost all assistance")
+I.character:SetAttribute("Dying",true)
+check(ih.assist.validCharacter()==nil, "Downed survivor incorrectly eligible for assistance")
+I.character:SetAttribute("Dying",false)
+I:hold(false) I:step(.11) I:step(.11)
+check(I.dropRequests == 1 and ih.pallet.pending, "Injured active survivor could not request a pallet drop")
+I:unhold() ih:Destroy() I:assertClean()
 local E,eh,em,ep=palletFixture(5.5)
 E:hold(false) E:step(.04)
 check(E.dropRequests == 1 and eh.pallet.pending.extraReach,"One-stud native edge allowance not used")

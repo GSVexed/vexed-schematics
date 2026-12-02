@@ -1,4 +1,4 @@
--- Violence District Hub 2.0.0-rc.9
+-- Violence District Hub 2.0.0-rc.10
 -- Generated from violence-district-hub/src.
 
 local Config = (function()
@@ -220,9 +220,9 @@ env.VEXED_VD_BOOT = state
 for attempt=1,3 do
     if state.unloaded then break end
     local ok,body = pcall(function()
-        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.9.lua")
+        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.10.lua")
     end)
-    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.9",1,true) then
+    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.10",1,true) then
         local chunk,err = loadstring(body)
         if chunk then
             local ran,result = pcall(chunk)
@@ -1040,9 +1040,11 @@ function Assist.mount(hub)
     local function validCharacter()
         local character = hub.player.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        if not character or not character.Parent or not humanoid or humanoid.Health <= 50 then return nil end
+        -- A wounded 20-HP survivor is still playable; health <= 50 is not a downed-state check.
+        if not character or not character.Parent or not humanoid or humanoid.Health <= 0 then return nil end
         if Rules.role(hub.player) ~= "survivors" or hub.player:GetAttribute("IsDead") or hub.player:GetAttribute("HasEscaped") then return nil end
-        if character:GetAttribute("IsCarried") or character:GetAttribute("IsHooked") or character:GetAttribute("Trapped") or character:GetAttribute("Rooted") then return nil end
+        if character:GetAttribute("IsCarried") or character:GetAttribute("IsHooked") or character:GetAttribute("Trapped")
+            or character:GetAttribute("Rooted") or character:GetAttribute("Dying") or character:GetAttribute("IsDowned") then return nil end
         return character
     end
     self.validCharacter = validCharacter
@@ -1577,6 +1579,7 @@ function Pallet.decide(s)
     -- before the normal full-delay predictor requested a drop.
     local closeFastContact = inside and stable and s.confidence >= .85 and s.history >= .12
         and s.insideFor >= .02 and s.facing and s.distance <= 6 and s.speed >= 12
+        and (not finite(s.relativeClosing) or s.relativeClosing >= 2)
         and s.height <= 3 and leave >= math.max(.07, math.min(s.delay, .10))
     if closeFastContact then
         return true,"close-fast-contact-preemptive",{enter=enter,leave=leave,delay=s.delay,confidence=s.confidence}
@@ -1654,7 +1657,7 @@ function Pallet.mount(hub)
     local blocked = {"Trapped","Rooted","Immobile","IsStunned","IsCarried","IsHooked","Dying","lock_palletdrop","Aiming"}
     local busy = {"isVaulting","isSliding","isDroppingPallet","isRepairing","isHealing","isUnhooking","isExiting","vaultYield","interactYield"}
     function self:available(ctx)
-        if not ctx or hub.player.Character ~= ctx.character or ctx.humanoid.Health <= 50 or ctx.humanoidRootPart.Anchored or ctx.humanoidRootPart:HasTag("doing action") then return false end
+        if not ctx or hub.player.Character ~= ctx.character or ctx.humanoid.Health <= 0 or ctx.humanoidRootPart.Anchored or ctx.humanoidRootPart:HasTag("doing action") then return false end
         for _,name in ipairs(blocked) do if ctx.character:GetAttribute(name) then return false end end
         for _,name in ipairs(busy) do if ctx.script:GetAttribute(name) then return false end end
         if (ctx.character:GetAttribute("HookCount") or 0) >= 3 then return false end
@@ -1841,8 +1844,14 @@ function Pallet.mount(hub)
         end
         local enemy = self:nearest(ctx,now) if not enemy or enemy.stunned then hub:cover("pallet","no-eligible-killer") return end
         if enemy.distance<=15 then self.next=now+1/60 end
-        if now >= self.nextCandidate or not self.candidate or not self.candidate.Parent then
-            self.nextCandidate = now+.08 self.candidate = ctx.proximity:findBestPalletDropPoint()
+        -- Refresh the native drop side each nearby frame: at lunge speed an
+        -- 80-ms cached point can already be a full two studs out of date.
+        local urgent = enemy.distance <= 12
+        if now >= self.nextCandidate or not self.candidate or not self.candidate.Parent
+            or (urgent and now >= (self.nextNearCandidate or 0)) then
+            self.nextCandidate = now+.08
+            self.nextNearCandidate = now+1/60
+            self.candidate = ctx.proximity:findBestPalletDropPoint()
         end
         local point = self.candidate if not point or not point:IsDescendantOf(S.Workspace) then hub:cover("pallet","no-native-drop-side") return end
         local decision = self:estimate(ctx,point,enemy,now) if not decision then return end
@@ -2261,8 +2270,11 @@ function Ui.mount(hub)
     mark.RichText,mark.Font=true,Enum.Font.GothamMedium
     local heading = label(window,"VIOLENCE DISTRICT",86,18,270,16,11,C.accent)
     heading.Font=Enum.Font.GothamMedium
-    local subtitle = label(window,"Make your next move.",85,36,290,24,17,C.text)
+    local subtitle = label(window,"Make your next move.",85,36,290,20,16,C.text)
     subtitle.Font=Enum.Font.GothamMedium
+    local versionBadge = label(window,"",86,57,310,11,10,C.accent)
+    versionBadge.Name,versionBadge.Font = "VersionLabel",Enum.Font.GothamMedium
+    self.versionLabel = versionBadge
     local appearance = button(window,"",0,24,32,32) appearance.Name="Appearance"
     stroke(appearance) icon(appearance,"sliders",8,8,C.dim)
     local close = button(window,"",0,24,32,32) close.Name="HideMenu"
@@ -2488,6 +2500,7 @@ function Ui.mount(hub)
     end
     function self:refresh()
         for _,fn in ipairs(self.rows) do fn() end
+        versionBadge.Text = "VERSION  " .. tostring(hub.version) .. "  |  BUILD  " .. tostring(hub.build)
         key.Text = self.capturing and "PRESS A KEY" or hub.cfg.menuKey == "RightShift" and "R SHIFT" or hub.cfg.menuKey:upper()
         if self.updateScrolling then self:updateScrolling() end
     end
@@ -2611,7 +2624,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.9", build="20261202f", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.10", build="20261202g", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
