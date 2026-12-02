@@ -75,13 +75,15 @@ One ON/OFF control; holding left mouse arms it and releasing stops it. Normal it
 
 Use actual pallet state, a valid reachable drop side, the survivor's alignment/approach delay, killer height and movement, a bounded estimate of latency and any verified replicated attack cues. The captured client provides side selection, drop timing, native requests and acknowledgement handling. It does not provide the full server stun decision or another player's private input.
 
+The user's clarified primary objective is joint: secure the stun before the killer's hit can land. Evaluate the estimated interval in which the pallet can contact the killer inside its impact area before a threatening attack reaches the survivor, including approach/drop delay and a margin for latency and uncertainty. When that interval is credible, choose a drop time within it. Treat resisting feints and timing a protective stun as parts of the same decision; do not force the user to choose one objective in advance. Current position can establish an opportunity without waiting for an attack animation.
+
 Feint resistance: evaluate position within the likely impact area and short-horizon movement confidence; avoid committing on a shallow edge crossing extrapolated indefinitely. Rapid direction changes reduce movement-prediction confidence. Re-evaluate immediately before sending a request. Once a request is sent, treat it as committed rather than claiming it can be unsent.
 
 For an observable incoming attack, consider its verified profile and time-to-impact as well as the pallet's drop delay. Different swing/lunge profiles require separate validation. A close killer alone is not proof of a stun, and an animation observed locally may arrive too late to prevent a server-registered hit.
 
 Use the game's pallet action/request path and acknowledgement lifecycle, one outstanding attempt at a time. Confirm accepted drop, pallet state, damage and observable stun separately. Retire attempts on rejection, destruction, respawn or lost availability; never spam drop requests or silently warp the survivor.
 
-The explicit preference question—defensive drop versus waiting for a likely stun when both cannot be secured—has not been answered. The recommendation is to prevent damage first, accepting occasional defensive drops; keep this marked as the proposed policy rather than treating it as approved. No promise of inevitable stuns or zero damage against all attacks.
+A defensive drop is the planning fallback when a credible shared timing window cannot be established before an imminent hit. It is not a substitute for pursuing the joint objective when both are feasible. Keep this internal to the single Auto pallet control, and tune confidence/margins using live evidence. Measure protective stuns, avoided hits, damage trades and unnecessary drops separately. Some positions, attacks or latency conditions may offer no successful shared window; no promise of inevitable stuns or zero damage against all attacks.
 
 ## Quiet diagnostic included with the overhaul
 
@@ -130,7 +132,7 @@ Apply the newly requested stock pallet/window colours and quieter stock aura sty
 - [ ] Every target can explicitly turn fully OFF; yellow pallets and darker-yellow windows render cleanly in a live map.
 - [ ] Unified checks pass with the feature ON; disabled checks send no synthetic input.
 - [ ] Camera settings work while enabled, after respawn, after aiming and after transitions.
-- [ ] Auto pallet handles feints, approach delay, both sides, different heights, wrong targets, attacks, rejection and held-input conflicts; outcomes are measured rather than inferred from a request.
+- [ ] Auto pallet handles feints, approach delay, both sides, different heights, wrong targets, attacks, rejection and held-input conflicts; validate its joint stun-before-hit objective and distinguish protective stuns, defensive drops and damage trades from mere requests.
 - [ ] Aim and movement features receive separate live outcome checks, with unresolved cases clearly marked.
 - [ ] Recorder overhead/storage are measured, recoverable checkpoints validate and private retrieval passes a synthetic self-test before a real export.
 - [ ] Autoexec works on a real fresh join and a teleport; double launch produces one instance; other games receive no effects; clean unload does not restart itself.
