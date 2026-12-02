@@ -13,17 +13,27 @@ function Rules.percent(value)
     if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then return nil end
     return tostring(math.floor(math.clamp(value, 0, 100) + .5)) .. "%"
 end
-function Rules.zombie(model, isPlayer)
-    if isPlayer or not model:IsA("Model") or not model:FindFirstChildOfClass("Humanoid") then return false end
+-- Zombie waves may use generic names and may not carry a Zombie tag.
+-- Generic NPC fallback is round-scoped and excludes real player characters.
+function Rules.zombie(model, isPlayer, allowGeneric)
+    if isPlayer or not model:IsA("Model") then return false end
     local ancestor = model.Parent
     while ancestor do
         if ancestor:IsA("WorldModel") or ancestor:IsA("ViewportFrame") then return false end
         ancestor = ancestor.Parent
     end
+    local humanoid = model:FindFirstChildOfClass("Humanoid")
+    local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+    if not humanoid and not root then return false end
     local name = string.lower(model.Name)
-    local kind = string.lower(tostring(model:GetAttribute("NPCType") or model:GetAttribute("CreatureType") or ""))
-    return name:match("^zombie[%s%d_%-]*$") ~= nil or model:GetAttribute("IsZombie") == true
-        or model:GetAttribute("Zombie") == true or kind == "zombie" or model:HasTag("Zombie")
+    local kind = string.lower(tostring(model:GetAttribute("NPCType") or model:GetAttribute("CreatureType")
+        or model:GetAttribute("EnemyType") or model:GetAttribute("EntityType") or ""))
+    local explicit = name:find("zombie", 1, true) ~= nil or name:find("undead", 1, true) ~= nil
+        or name:find("infected", 1, true) ~= nil or kind:find("zombie", 1, true) ~= nil
+        or kind:find("undead", 1, true) ~= nil or kind:find("infected", 1, true) ~= nil
+        or model:GetAttribute("IsZombie") == true or model:GetAttribute("Zombie") == true or model:HasTag("Zombie")
+    if explicit then return true end
+    return allowGeneric == true and humanoid ~= nil and humanoid.Health > 0 and root ~= nil
 end
 function Rules.skill(offset, previous, delta, speed)
     if type(offset) ~= "number" or offset ~= offset then return false end

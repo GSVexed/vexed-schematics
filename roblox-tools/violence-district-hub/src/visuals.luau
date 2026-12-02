@@ -108,21 +108,31 @@ function Visuals.mount(hub)
         if players[player] then players[player]:destroy() players[player] = nil end
     end)
     local function npc(object)
-        if object:IsA("Humanoid") then object = object.Parent end
+        -- Zombie models can arrive before their Humanoid or HumanoidRootPart.
+        if object:IsA("Humanoid") or (object:IsA("BasePart") and
+            (object.Name == "HumanoidRootPart" or object.Name == "Head")) then object = object.Parent end
         if not object or not object:IsA("Model") or not object:IsDescendantOf(S.Workspace) then return end
-        if Rules.zombie(object, S.Players:GetPlayerFromCharacter(object) ~= nil) then add(object, "zombies") end
+        if owner(S, object) or S.Players:FindFirstChild(object.Name) then return end
+        if Rules.zombie(object, false, hub:roundActive()) then add(object, "zombies") end
     end
     scope:connect(S.Workspace.DescendantAdded, npc)
-    -- A single startup pass discovers untagged NPCs; world targets use tag signals.
-    task.spawn(function()
-        local ok, descendants = pcall(S.Workspace.GetDescendants, S.Workspace)
-        if not ok then return end
-        for i, object in ipairs(descendants) do
-            if not scope.alive then return end
-            if object:IsA("Humanoid") then npc(object) end
-            if i % 300 == 0 then task.wait() end
-        end
-    end)
+    local scanning, roundScanned = false, false
+    local function scanNpcRigs()
+        if scanning then return end
+        scanning = true
+        task.spawn(function()
+            local ok, descendants = pcall(S.Workspace.GetDescendants, S.Workspace)
+            if ok then
+                for i, object in ipairs(descendants) do
+                    if not scope.alive then return end
+                    if object:IsA("Humanoid") or (object:IsA("Model") and object:HasTag("Zombie")) then npc(object) end
+                    if i % 300 == 0 then task.wait() end
+                end
+            end
+            scanning = false
+        end)
+    end
+    scanNpcRigs()
     local function colour(entry)
         local cfg, object = hub.cfg, entry.object
         local hex = cfg.colours[entry.category]
@@ -130,8 +140,6 @@ function Visuals.mount(hub)
         if entry.category == "killer" and cfg.style.carryCue and object:GetAttribute("IsCarrying") then hex = cfg.colours.carrying end
         if cfg.style.states then
             if entry.category == "generators" then
-                local progress = object:GetAttribute("RepairProgress")
-                if type(progress) == "number" and progress >= 100 then return Color3.fromRGB(118, 223, 165) end
                 if object:GetAttribute("ProgressPaused") then return Color3.fromRGB(238, 165, 109) end
                 if object:GetAttribute("Regressing") or object:GetAttribute("IsRegressing") then return Color3.fromRGB(255, 113, 133) end
             elseif entry.category == "hooks" then
@@ -161,6 +169,11 @@ function Visuals.mount(hub)
         entry.billboard.StudsOffsetWorldSpace = Vector3.new(0, math.clamp(offset, .8, 500), 0)
     end
     function self:step(now)
+        local activeRound = hub:roundActive()
+        if activeRound and not roundScanned then
+            roundScanned = true
+            scanNpcRigs()
+        elseif not activeRound then roundScanned = false end
         if now < self.next then return end
         self.next = now + .2
         local camera = S.Workspace.CurrentCamera
@@ -176,6 +189,10 @@ function Visuals.mount(hub)
                 local dead = entry.player and (entry.player:GetAttribute("IsDead") == true or entry.player:GetAttribute("HasEscaped") == true)
                 if humanoid and humanoid.Health <= 0 then dead = true end
                 if entry.category == "pallets" and object:GetAttribute("PalletState") == "Broken" then dead = true end
+                if entry.category == "generators" then
+                    local progress = object:GetAttribute("RepairProgress")
+                    if object:GetAttribute("Completed") == true or (type(progress) == "number" and progress >= 100) then dead = true end
+                end
                 local held = entry.category == "traps" and owner(S, object)
                 if mode > 0 and not dead and not held and anchor and anchor:IsA("BasePart") then
                     local distance = (anchor.Position - camera.CFrame.Position).Magnitude
@@ -222,9 +239,9 @@ function Visuals.mount(hub)
                     entry.highlight.Parent = folder
                 end
                 active = active + 1
-                local human = entry.category == "killer" or entry.category == "survivors"
-                entry.highlight.FillTransparency = human and 1 or (1 - hub.cfg.style.strength)
-                entry.highlight.OutlineTransparency = human and (1 - hub.cfg.style.strength) * .35 or 1
+                local hollow = entry.category == "killer" or entry.category == "survivors" or entry.category == "zombies"
+                entry.highlight.FillTransparency = hollow and 1 or (1 - hub.cfg.style.strength)
+                entry.highlight.OutlineTransparency = hollow and (1 - hub.cfg.style.strength) * .35 or 1
                 entry.highlight.FillColor, entry.highlight.OutlineColor = col, col
                 end
             else

@@ -35,6 +35,20 @@ planning.x=2.6 planning.vx=-5 planning.speed=5 planning.reversed=true
 check(not Pallet.decide(planning),"Reversal bait caused a speculative drop")
 planning.reversed=false planning.confidence=.9
 check(Pallet.decide(planning),"Steady incoming shared timing window rejected")
+local edge = {available=true,height=0,maxHeight=3.5,x=1.9,z=0,hx=2,hz=2,vx=-2,vz=0,delay=.15,confidence=.92,reversed=false,
+    insideFor=0,history=.2,speed=2,attacking=false,facing=true,distance=5}
+check(Pallet.decide(edge),"Stable current overlap waited through an unnecessary edge dwell")
+edge.reversed=true check(not Pallet.decide(edge),"Shallow reversal bypassed edge protection")
+edge.reversed=false edge.confidence=.4 check(not Pallet.decide(edge),"Uncertain shallow edge bypassed protection")
+-- Captured at t=543.958s, 70 ms before the recorded 40-HP hit.
+local fatal={available=true,height=.775,maxHeight=3.5,x=-1.5706787,z=-2.0170898,hx=2.3200359,hz=3.2644856,
+    vx=25.561096,vz=.951324,delay=.155104,confidence=.936695,history=.5,reversed=false,
+    insideFor=.0372117,speed=25.5788,attacking=false,facing=true,distance=5.13876}
+local preempt,why=Pallet.decide(fatal)
+check(preempt and why=="close-fast-contact-preemptive","Captured fast close approach still waited until damage")
+fatal.reversed=true check(not Pallet.decide(fatal),"Close preemption accepted a reversal")
+fatal.reversed=false fatal.distance=9 check(not Pallet.decide(fatal),"Close preemption fired too far away")
+fatal.distance=5.13876 fatal.confidence=.3 check(not Pallet.decide(fatal),"Close preemption ignored uncertainty")
 planning.height=8 check(not Pallet.decide(planning),"Different floor triggered drop")
 planning.height=0 planning.x=4 planning.vx=1 planning.attacking=true planning.hitTime=.06
 local drop,reason = Pallet.decide(planning)
@@ -470,8 +484,17 @@ check(entries[F.enemy].category == "survivors", "Stale RankedRole overrode the c
 F.killer.Team = {Name = "Killer"} F:step(.25)
 check(entries[F.generator].label.Text == "43%" and entries[F.generator].billboard.StudsOffsetWorldSpace.Y > 0, "Generator tag placement or percent")
 local n = 0 for object in pairs(entries) do if object == F.generator then n += 1 end end check(n == 1, "Duplicate generator target")
-F.generator:SetAttribute("RepairProgress", 100) F:step(.25)
-check(entries[F.generator].label.Text == "100%", "Generator progress did not update")
+F.generator:SetAttribute("Completed", true) F:step(.016)
+check(not entries[F.generator].highlight and not entries[F.generator].billboard and not entries[F.generator].label, "Completed flag retained generator aura or tag")
+F.generator:SetAttribute("Completed", false) F:step(.016)
+check(entries[F.generator].highlight and entries[F.generator].label.Text == "43%", "Reset generator did not return")
+F.generator:SetAttribute("RepairProgress", 100) F:step(.016)
+check(not entries[F.generator].highlight and not entries[F.generator].billboard, "100 percent generator retained aura or tag")
+for _, mode in ipairs({1,2}) do
+    F:object("Mode_generators_"..mode).Activated:Fire() F:step(.25)
+    check(not entries[F.generator].highlight and not entries[F.generator].billboard, "Mode change restored completed generator ESP")
+end
+F.generator:SetAttribute("RepairProgress", 43.35) F:step(.016)
 -- Exercise the actual menu callbacks, including explicit OFF and numeric editing.
 F:object("Mode_generators_0").Activated:Fire() F:step(.25)
 check(hub.cfg.modes.generators == 0 and entries[F.generator].highlight == nil and hub.cfg.modes.killer == 2, "Mode click did not disable exactly its category")
@@ -513,6 +536,19 @@ local zombie = F.create("Model", "Zombie_1", F.services.Workspace)
 F.create("Humanoid", "Humanoid", zombie) F.create("Part", "Head", zombie, {Size = vec(2, 1, 1), CFrame = cf(8, 0, -18)})
 F:step(.25)
 check(entries[zombie] and entries[zombie].label.Text == "zombie", "Zombie tag adapter failed")
+check(entries[zombie].highlight and entries[zombie].highlight.FillTransparency==1
+    and entries[zombie].highlight.OutlineTransparency<1, "Zombie aura was not hollow")
+local generic = F.create("Model", "Enemy_42", F.services.Workspace)
+F.create("Humanoid", "Humanoid", generic)
+F.create("Part", "HumanoidRootPart", generic, {Size=vec(2,2,1),CFrame=cf(7,0,-15)})
+F:step(.25)
+check(entries[generic] and entries[generic].label.Text=="zombie" and entries[generic].highlight,
+    "Spawned generic NPC zombie was not rendered")
+local playerLookalike = F.create("Model", F.ally.Name, F.services.Workspace)
+F.create("Humanoid", "Humanoid", playerLookalike)
+F.create("Part", "HumanoidRootPart", playerLookalike, {Size=vec(2,2,1),CFrame=cf(7,0,-12)})
+F:step(.25)
+check(not entries[playerLookalike], "Player-name model was incorrectly highlighted")
 local viewport = F.create("ViewportFrame", "Shop", F.services.Workspace)
 local preview = F.create("Model", "Zombie", viewport) F.create("Humanoid", "Humanoid", preview)
 check(entries[preview] == nil, "Highlighted a shop-preview zombie")
@@ -602,7 +638,11 @@ local genView = hub.visuals.entries[F.generator]
 F.generator.Parent = nil F:step(.25)
 check(hub.visuals.entries[F.generator] == nil and genView.highlight == nil, "Streamed-out target survived")
 F.generator.Parent = F.services.Workspace F.services.CollectionService:GetInstanceAddedSignal("Generator"):Fire(F.generator) F:step(.25)
-check(hub.visuals.entries[F.generator] and hub.visuals.entries[F.generator].label.Text == "100%", "Streamed-in target not recovered")
+check(hub.visuals.entries[F.generator] and hub.visuals.entries[F.generator].label.Text == "43%", "Streamed-in target not recovered")
+F.generator.Parent = nil F:step(.25) F.generator:SetAttribute("Completed", true)
+F.generator.Parent = F.services.Workspace F.services.CollectionService:GetInstanceAddedSignal("Generator"):Fire(F.generator) F:step(.25)
+check(hub.visuals.entries[F.generator] and not hub.visuals.entries[F.generator].highlight and not hub.visuals.entries[F.generator].billboard,
+    "Already completed streamed-in generator received ESP")
 hub.cfg.camera.fov = true F:step(.1) F.camera.FieldOfView = 65
 hub:Destroy() F:assertClean()
 check(F.camera.FieldOfView == 65, "Unload overwrote a newer camera value")
@@ -747,6 +787,8 @@ local function palletFixture(distance)
 end
 local P,ph,pm,point=palletFixture(1)
 check(ph.pallet.capable,"Pallet native adapter missing")
+P:step(.11) P:step(.11)
+check(not P.dropRequests and ph.pallet.history[P.enemy] and ph.pallet.history[P.enemy].history>=.09,"Unarmed history was cold or sent an action")
 P:hold(true) P:step(.04) check(not P.dropRequests,"Processed/UI hold armed auto pallet") P:unhold()
 P:hold(false) P.context:SetAttribute("isRepairing",true) P:step(.04) check(not P.dropRequests,"Auto pallet interrupted repair")
 P.context:SetAttribute("isRepairing",false) P.character:SetAttribute("Aiming",true) P:step(.04) check(not P.dropRequests,"Auto pallet interrupted item aim")
@@ -772,6 +814,34 @@ eh:Destroy() E:assertClean()
 local D,dh,dm,dp=palletFixture(6.2)
 D:hold(false) D:step(.1) check(not D.dropRequests,"Reach exceeded the bounded allowance")
 dh:Destroy() D:assertClean()
+-- Actual estimate path: own motion changes the incoming contact deadline, and
+-- the native windup base remains correct while current WalkSpeed is smoothed.
+local M,mh,mm,mp=palletFixture(4.8)
+local own=M.character:FindFirstChild("HumanoidRootPart") local er=M.enemy:FindFirstChild("HumanoidRootPart")
+er.CFrame=cf(0,0,-10) er.CFrame.LookVector=vec(0,0,1)
+local ctx=mh.pallet:context(M.character)
+local enemy={root=er,character=M.enemy,velocity=vec(0,0,17),confidence=.95,reversed=false,history=.3,distance=10,attacking=true}
+own.AssemblyLinearVelocity=vec(0,0,-10)
+local toward=mh.pallet:estimate(ctx,mp,enemy,M.time)
+check(near(toward.state.relativeClosing,27) and near(toward.state.hitTime,4.5/27),"Survivor approach was omitted from contact timing")
+own.AssemblyLinearVelocity=vec(0,0,17)
+local away=mh.pallet:estimate(ctx,mp,enemy,M.time)
+check(near(away.state.relativeClosing,0) and away.state.hitTime>toward.state.hitTime,"Running away retained the old killer-only closing speed")
+M.character:SetAttribute("Sprinting",true) ctx.humanoid.WalkSpeed=1
+mh.assist.controller={character=M.character,runSpeed=17,normalWalkSpeed=10,_getSpeedBoost=function() return 1.02 end}
+local windup=mh.pallet:estimate(ctx,mp,enemy,M.time)
+check(near(windup.state.windupSpeed,17.34),"Pallet estimate used smoothed WalkSpeed instead of native windup speed")
+-- A straight lunge acceleration is not a reversal; a real reversal remains blocked.
+local motion={history={}}
+er.CFrame=cf(0,0,-10) er.AssemblyLinearVelocity=vec(0,0,17)
+mh.pallet.nearest(motion,{humanoidRootPart=own},1)
+er.CFrame=cf(0,0,-7.3) er.AssemblyLinearVelocity=vec(0,0,27)
+local acceleration=mh.pallet.nearest(motion,{humanoidRootPart=own},1.1)
+check(not acceleration.reversed and acceleration.confidence>=.85,"Collinear lunge acceleration was classified as an unstable turn")
+er.CFrame=cf(0,0,-10) er.AssemblyLinearVelocity=vec(0,0,-27)
+local reverse=mh.pallet.nearest(motion,{humanoidRootPart=own},1.2)
+check(reverse.reversed,"Lunge acceleration handling erased reversal detection")
+mh:Destroy() M:assertClean()
 local Z=fixture() local nativeFovProbe=Z.native.fov.IsOverrideActive local zh=Z:load() zh.ui:setVisible(false)
 Z:step(.1) Z:step(1.1)
 zh:set({"camera","zoom"},true)

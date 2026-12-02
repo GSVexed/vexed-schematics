@@ -26,11 +26,22 @@ function Pallet.decide(s)
     local horizon=math.clamp(s.delay+.06,.16,.45)
     local predictive=stable and s.history>=.09 and enter>0 and enter<horizon
     if enter>.16 then predictive=predictive and s.history>=.18 and s.confidence>=.85 end
-    local credible = (inside and (deep or s.insideFor >= .05)) or predictive
+    -- Stable current overlap need not wait another 50 ms just because it is
+    -- near an edge. The leave-time test still requires occupancy at impact.
+    local settled = stable and s.confidence >= .85 and s.history >= .12
+    local credible = (inside and (deep or s.insideFor >= .05 or settled)) or predictive
     local window = credible and s.delay >= enter+.015 and s.delay <= leave-.025
     if inside and s.speed < .4 and deep then window = s.delay < .6 end
     local beforeHit = not s.attacking or s.hitTime == nil or s.delay+.025 < s.hitTime
     if window and beforeHit then return true,"stun-before-hit-window",{enter = enter,leave = leave,delay = s.delay,confidence = s.confidence} end
+    -- Recorded fatal encounter: stable fast contact reached the pallet area
+    -- before the normal full-delay predictor requested a drop.
+    local closeFastContact = inside and stable and s.confidence >= .85 and s.history >= .12
+        and s.insideFor >= .02 and s.facing and s.distance <= 6 and s.speed >= 12
+        and s.height <= 3 and leave >= math.max(.07, math.min(s.delay, .10))
+    if closeFastContact then
+        return true,"close-fast-contact-preemptive",{enter=enter,leave=leave,delay=s.delay,confidence=s.confidence}
+    end
     local defensiveReach=math.min(12,7+s.speed*math.min(s.delay,.2))
     local inApproachLane=finite(enter) and enter>=0 and enter<=s.delay+.05 and leave>.06
     if s.attacking and s.facing and s.distance<=defensiveReach and (s.distance<=7 or inApproachLane)
@@ -122,6 +133,7 @@ function Pallet.mount(hub)
     scope:connect(S.Input.InputBegan,function(input,processed)
         if input.UserInputType == Enum.UserInputType.MouseButton1 then
             self.held = not processed and not hub.cfg.menuVisible
+            if self.held then self.next = 0 end
             record("armed-input",{held=self.held,processed=processed==true},false)
         end
     end)
@@ -164,6 +176,13 @@ function Pallet.mount(hub)
                 if reversed then self.reversalUntil = now+.22 end
                 local variance = (velocity-old.velocity).Magnitude
                 confidence = math.clamp(1-variance/18,.1,1)
+                -- A straight acceleration into a lunge is different from a
+                -- turn or brake. Keep those uncertain; do not reject a stable
+                -- heading solely because its speed increased.
+                local before,after = old.velocity.Magnitude,velocity.Magnitude
+                if not reversed and before>=2 and after>=before and velocity.Unit:Dot(old.velocity.Unit)>=.97 then
+                    confidence = math.max(confidence,math.clamp(1-(after-before)/math.max(after*3,1),.1,.94))
+                end
                 history = math.min(.5,old.history+now-old.at)
             end
         end
@@ -186,18 +205,30 @@ function Pallet.mount(hub)
         local target = (point.CFrame*CFrame.new(.05,1.4,.4)).Position
         local approach = flat(ctx.humanoidRootPart.Position-target).Magnitude
         local speed = math.clamp(ctx.humanoid.WalkSpeed,1,40)
+        -- Match SurvivorAnimationsController:_onPalletDrop: its windup uses
+        -- run/walk base * native boost, rather than the smoothed/turn-capped
+        -- Humanoid.WalkSpeed which can still be catching up at the request.
+        local controller = hub.assist and hub.assist.controller
+        if controller and controller.character == ctx.character and type(controller._getSpeedBoost)=="function" then
+            local base = ctx.character:GetAttribute("Sprinting") and controller.runSpeed or controller.normalWalkSpeed
+            local ok,boost = pcall(controller._getSpeedBoost,controller)
+            if ok and finite(base) and finite(boost) and base>0 and boost>0 then speed = math.clamp(base*boost,1,40) end
+        end
         local config = self.config or {}
         local delay = math.max(approach/speed-math.max(config.PALLET_DROP_LEAD or .15,(config.PALLET_DROP_START_RADIUS or 2)/speed),0)
             +(config.PALLET_STUN_ARM or .1)+self.ping+.035
         local toOwn = flat(ctx.humanoidRootPart.Position-enemy.root.Position)
         local facing = toOwn.Magnitude > .01 and flat(enemy.root.CFrame.LookVector):Dot(toOwn.Unit) > .25
-        local closing = toOwn.Magnitude > .01 and enemy.velocity:Dot(toOwn.Unit) or 0
+        local ownVelocity = vector(ctx.humanoidRootPart.AssemblyLinearVelocity) and flat(ctx.humanoidRootPart.AssemblyLinearVelocity) or Vector3.new()
+        if ownVelocity.Magnitude>65 then ownVelocity=Vector3.new() end
+        local closing = toOwn.Magnitude > .01 and (enemy.velocity-ownVelocity):Dot(toOwn.Unit) or 0
         -- Attack contact timing is explicitly an estimate; no invented per-killer
         -- windup constants or assumption of access to the killer's private input.
         local hitTime = enemy.attacking and facing and math.max(0,(enemy.distance-5.5)/math.max(closing,1)) or nil
         local state = {available = true,x = localPosition.X,z = localPosition.Z,vx = localVelocity.X,vz = localVelocity.Z,hx = hx,hz = hz,
             height = math.abs(enemy.root.Position.Y-ctx.humanoidRootPart.Position.Y),maxHeight = 3.5,delay = delay,
             confidence = enemy.confidence,reversed = enemy.reversed,history = enemy.history,speed = enemy.velocity.Magnitude,
+            ownVelocity = ownVelocity,relativeClosing = closing,windupSpeed = speed,holding = enemy.holding,
             insideFor = now-(self.insideAt or now),attacking = enemy.attacking,facing = facing,distance = enemy.distance,hitTime = hitTime}
         local drop,reason,window = Pallet.decide(state)
         return {drop = drop,reason = reason,window = window,state = state,model = model,point = point,enemy = enemy,geometry = "client-hitbox-estimate",cue = enemy.cue}
@@ -250,6 +281,15 @@ function Pallet.mount(hub)
         self:observe(now)
         if not self:armed() or self.pending then
             hub:cover("pallet",self.pending and "pending" or hub.cfg.assist.pallet and "not-armed" or "disabled")
+            -- Keep cheap nearby motion history warm before the button press.
+            -- No proximity/action path or input is invoked in this branch.
+            if not self.pending and hub.cfg.assist.pallet and hub:roundActive() and hub:isFocused()
+                and not hub.cfg.menuVisible and not hub.inputBlocked and now >= (self.nextWarm or 0) then
+                self.nextWarm=now+.1
+                local character=hub.assist and hub.assist.validCharacter()
+                local root=character and character:FindFirstChild("HumanoidRootPart")
+                if root then self:nearest({humanoidRootPart=root},now) end
+            end
             return
         end
         local character = hub.assist and hub.assist.validCharacter()
@@ -261,6 +301,7 @@ function Pallet.mount(hub)
             if ok and finite(ping) then self.ping = math.clamp(ping,.015,.25) end
         end
         local enemy = self:nearest(ctx,now) if not enemy or enemy.stunned then hub:cover("pallet","no-eligible-killer") return end
+        if enemy.distance<=15 then self.next=now+1/60 end
         if now >= self.nextCandidate or not self.candidate or not self.candidate.Parent then
             self.nextCandidate = now+.08 self.candidate = ctx.proximity:findBestPalletDropPoint()
         end
