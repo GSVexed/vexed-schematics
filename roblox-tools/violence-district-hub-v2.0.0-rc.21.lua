@@ -3411,7 +3411,7 @@ local ok, failure = xpcall(function()
     -- Isolated experimental module. If unavailable, retain every rc18 feature.
     do
         local okModule,moduleText=pcall(function()
-            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/vd-rc21-shield-motion-20261202/roblox-tools/violence-district-shield-motion-rc21-module.lua")
+            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/a972c74a03b6e577775c6e24f4aaa4bf7918db60/roblox-tools/violence-district-shield-motion-rc21-module.lua")
         end)
         if okModule and type(moduleText)=="string" then
             local chunk,compileErr=loadstring(moduleText,"VD-shield-motion-rc21")
