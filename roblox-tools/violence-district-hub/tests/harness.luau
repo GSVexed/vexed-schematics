@@ -1,0 +1,458 @@
+local function check(value, message) if not value then error(message, 2) end end
+local function near(a, b) return math.abs(a - b) < .00001 end
+local function copy(value)
+    if type(value) ~= "table" then return value end
+    local result = {} for k, v in pairs(value) do result[k] = copy(v) end return result
+end
+local function json(value)
+    if type(value) == "nil" then return "null" end
+    if type(value) == "boolean" then return tostring(value) end
+    if type(value) == "number" then check(value == value and math.abs(value) < math.huge, "Nonfinite JSON") return tostring(value) end
+    if type(value) == "string" then
+        return '"' .. value:gsub('[%z\1-\31\\"]', function(c) return c == '"' and '\\"' or c == '\\' and '\\\\' or string.format('\\u%04x', string.byte(c)) end) .. '"'
+    end
+    local entries = {}
+    for k, v in pairs(value) do entries[#entries + 1] = json(tostring(k)) .. ":" .. json(v) end
+    table.sort(entries) return "{" .. table.concat(entries, ",") .. "}"
+end
+local Config = assert(loadstring(CONFIG))()
+local Scope = assert(loadstring(SCOPE))()
+local Rules = assert(loadstring(RULES))()
+local settings = Config.sanitize({schema = 1, modes = {killer = 0, generators = 2}, assist = {gun = true, flashlight = false},
+    camera = {fov = false, preserveAim = false, fovValue = math.huge}, style = {strength = 0 / 0}, colours = {killer = "#12abef"}})
+check(settings.modes.killer == 0 and settings.assist.gun and not settings.assist.flashlight, "False/off settings lost")
+check(not settings.camera.preserveAim and settings.camera.fovValue == 80 and settings.style.strength == .6, "Invalid values or false flags")
+check(settings.colours.killer == "12ABEF", "Custom colour lost")
+local snapshots, configFiles = {}, {}
+local io = {encode = function(value) local text = json(value) snapshots[text] = copy(value) return text end,
+    decode = function(text) return assert(snapshots[text], "Invalid JSON") end,
+    read = function(path) return assert(configFiles[path], "missing") end,
+    write = function(path, text) configFiles[path] = text end}
+check(Config.save(io, settings), "Save failed")
+configFiles[Config.file] = "corrupt"
+local restored, source = Config.load(io)
+check(source:find("backup", 1, true) and restored.modes.killer == 0 and restored.assist.gun, "Backup recovery failed")
+check(Rules.percent(43.35) == "43%" and Rules.percent(100) == "100%", "Generator percentage multiplied incorrectly")
+check(Rules.mode(2, 2) == 0 and Rules.mode(1, 2) == 2, "Two-button mode behaviour")
+check(Rules.skill(109, nil, .016, 300) and not Rules.skill(-20, nil, .016, 300), "Skill window")
+local outer, disposed = Scope.new(), 0
+for _ = 1, 200 do local child = outer:child() child:add(function() disposed += 1 end) child:destroy() end
+check(next(outer.children) == nil and disposed == 200, "Retired child scopes retained")
+local target = {fn = function() return 1 end}
+local original, mine, later = target.fn, function() return 2 end, function() return 3 end
+outer:patch(target, "fn", mine) target.fn = later outer:destroy()
+check(target.fn == later, "Cleanup overwrote a later owner")
+
+local vectorMT = {}
+local function vec(x, y, z, kind) return setmetatable({X = x or 0, Y = y or 0, Z = z or 0, _type = kind or "Vector3"}, vectorMT) end
+vectorMT.__index = function(v, key)
+    if key == "Magnitude" then return math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z) end
+    if key == "Unit" then local m = v.Magnitude return vec(v.X / m, v.Y / m, v.Z / m, v._type) end
+    if key == "Lerp" then return function(a, b, t) return a + (b - a) * t end end
+    if key == "Dot" then return function(a, b) return a.X * b.X + a.Y * b.Y + a.Z * b.Z end end
+end
+vectorMT.__add = function(a, b) return vec(a.X + b.X, a.Y + b.Y, a.Z + b.Z, a._type) end
+vectorMT.__sub = function(a, b) return vec(a.X - b.X, a.Y - b.Y, a.Z - b.Z, a._type) end
+vectorMT.__mul = function(a, b) if type(a) == "number" then a, b = b, a end return vec(a.X * b, a.Y * b, a.Z * b, a._type) end
+vectorMT.__div = function(a, b) return a * (1 / b) end
+vectorMT.__eq = function(a, b) return a.X == b.X and a.Y == b.Y and a.Z == b.Z end
+local cfMT = {}
+local function cf(x, y, z) return setmetatable({Position = type(x) == "table" and x or vec(x, y, z), LookVector = vec(0, 0, -1), _type = "CFrame"}, cfMT) end
+cfMT.__mul = function(a, b) return cf(a.Position + b.Position) end
+cfMT.__sub = function(a, b) return cf(a.Position - b) end
+cfMT.__index = {Inverse = function(a) return cf(a.Position * -1) end, ToEulerAnglesYXZ = function() return 0, 0, 0 end}
+local function signal()
+    local self = {handlers = {}}
+    function self:Connect(fn)
+        local c = {Connected = true, fn = fn}
+        function c:Disconnect() self.Connected = false end
+        self.handlers[#self.handlers + 1] = c return c
+    end
+    function self:Fire(...)
+        for _, c in ipairs(table.clone(self.handlers)) do if c.Connected then c.fn(...) end end
+    end
+    return self
+end
+local function enumNamespace(name)
+    return setmetatable({}, {__index = function(self, key)
+        local value = {_type = "EnumItem", Name = key, Value = name == "RenderPriority" and 2000 or 0}
+        rawset(self, key, value) return value
+    end})
+end
+local enum = setmetatable({}, {__index = function(self, key) local value = enumNamespace(key) rawset(self, key, value) return value end})
+local function udim2(xs, xo, ys, yo) return {X = {Scale = xs, Offset = xo}, Y = {Scale = ys, Offset = yo}} end
+local guiClasses = {Frame = true, TextLabel = true, TextButton = true, TextBox = true, ScrollingFrame = true}
+local methods = {}
+local signalNames = {"AttributeChanged", "AncestryChanged", "Destroying", "DescendantAdded", "DescendantRemoving", "ChildAdded",
+    "CharacterAdded", "CharacterRemoving", "OnTeleport", "OnClientEvent", "Activated", "InputBegan", "InputEnded", "InputChanged", "FocusLost"}
+local function fixture(options)
+    options = options or {}
+    local F = {time = 0, timers = {}, files = {}, jsonValues = {}, calls = {}, created = {}, keyEvents = {}, downKeys = {}, services = {}, objects = {}}
+    local env
+    local function create(class, name, parent, properties)
+        local values = {ClassName = class, Name = name or class, Parent = nil, Visible = true, Enabled = true, Text = "", Size = udim2(0, 100, 0, 30), Position = udim2(0, 0, 0, 0),
+            AnchorPoint = vec(0, 0, 0, "Vector2"), Scale = 1, Rotation = 0, Health = 100, CFrame = cf(), Transform = cf(), C0 = cf(), C1 = cf()}
+        for k, v in pairs(properties or {}) do values[k] = v end
+        local object = {values = values, children = {}, attributes = {}, tags = {}, signals = {}}
+        for _, name in ipairs(signalNames) do values[name] = signal() end
+        setmetatable(object, {__index = function(self, key)
+            if key == "Source" then error("Source/decompilation is prohibited") end
+            if key == "AbsolutePosition" then
+                local p = self.values.Parent
+                local base = p and p.AbsolutePosition or vec(0, 0, 0, "Vector2")
+                local size = p and p.AbsoluteSize or vec(1000, 800, 0, "Vector2")
+                return base + vec(self.values.Position.X.Scale * size.X + self.values.Position.X.Offset, self.values.Position.Y.Scale * size.Y + self.values.Position.Y.Offset, 0, "Vector2")
+            end
+            if key == "AbsoluteSize" then
+                if self.values.ClassName == "PlayerGui" or self.values.ClassName == "ScreenGui" then return F.camera and F.camera.ViewportSize or vec(1000, 800, 0, "Vector2") end
+                local p = self.values.Parent
+                local size = p and p.AbsoluteSize or vec(1000, 800, 0, "Vector2")
+                return vec(self.values.Size.X.Scale * size.X + self.values.Size.X.Offset, self.values.Size.Y.Scale * size.Y + self.values.Size.Y.Offset, 0, "Vector2")
+            end
+            if key == "Position" and (self.values.ClassName == "Part" or self.values.ClassName == "MeshPart") then return self.values.CFrame.Position end
+            return self.values[key] ~= nil and self.values[key] or methods[key]
+        end, __newindex = function(self, key, value)
+            local old = self.values[key]
+            if key == "Parent" and old ~= value then
+                if old then local i = table.find(old.children, self) if i then table.remove(old.children, i) end end
+                self.values.Parent = value
+                if value then value.children[#value.children + 1] = self end
+                self.AncestryChanged:Fire(self, value)
+                local n = value
+                while n do n.DescendantAdded:Fire(self) n = n.Parent end
+            else self.values[key] = value end
+            if old ~= value and self.signals[key] then self.signals[key]:Fire() end
+        end})
+        F.created[#F.created + 1] = object
+        if parent then object.Parent = parent end
+        return object
+    end
+    F.create = create
+    F.game = create("DataModel", "game", nil, {GameId = options.wrongGame and 1 or 6739698191})
+    function F.game:IsLoaded() return true end
+    function F.game:GetService(name) return assert(F.services[name], name) end
+    for _, name in ipairs({"Players", "ReplicatedStorage", "Workspace", "RunService", "CollectionService", "UserInputService", "HttpService", "ContextActionService", "VirtualInputManager"}) do
+        F.services[name] = create(name, name, F.game)
+    end
+    local S = F.services
+    S.RunService.Heartbeat = signal() S.RunService.render = {}
+    function S.RunService:BindToRenderStep(name, _, fn) self.render[name] = fn end
+    function S.RunService:UnbindFromRenderStep(name) self.render[name] = nil end
+    S.Players.PlayerAdded, S.Players.PlayerRemoving = signal(), signal()
+    function S.Players:GetPlayers() return F.players end
+    function S.Players:GetPlayerFromCharacter(character) for _, p in ipairs(F.players or {}) do if p.Character == character then return p end end end
+    F.player = create("Player", "ActualLocal", S.Players, {CameraMaxZoomDistance = 6, CameraMinZoomDistance = 6, Team = {Name = "Survivors"}, DisplayName = "OtherDisplayName"})
+    F.killer = create("Player", "ActualKiller", S.Players, {Team = {Name = "Killer"}, DisplayName = "NotTheUsername"})
+    F.friend = create("Player", "ActualFriend", S.Players, {Team = {Name = "Survivors"}})
+    F.players = {F.player, F.killer, F.friend} S.Players.LocalPlayer = F.player
+    F.player.attributes.RankedRole, F.killer.attributes.RankedRole = "Survivor", "Killer"
+    F.pg = create("PlayerGui", "PlayerGui", F.player)
+    local function character(player, z)
+        local model = create("Model", player.Name, S.Workspace)
+        create("Humanoid", "Humanoid", model, {Health = 100, MaxHealth = 100})
+        local root = create("Part", "HumanoidRootPart", model, {CFrame = cf(0, 0, z), Size = vec(2, 2, 1)})
+        local torso = create("Part", "Torso", model, {CFrame = cf(0, 1, z), Size = vec(2, 2, 1)})
+        create("Part", "Head", model, {CFrame = cf(0, 3, z), Size = vec(2, 1, 1)})
+        create("Motor6D", "RootJoint", root)
+        local arm = create("Motor6D", "Right Shoulder", torso)
+        arm.attributes.PortraitNeutralC0 = cf()
+        model.PrimaryPart = root
+        player.Character = model
+        return model
+    end
+    F.character = character(F.player, 0) F.enemy = character(F.killer, -30) F.ally = character(F.friend, -15)
+    F.context = create("LocalScript", "CheckInterractable", F.character)
+    F.character.attributes.speedboost = 1.2
+    F.camera = create("Camera", "Camera", S.Workspace, {CFrame = cf(0, 5, 8), FieldOfView = 70,
+        CameraType = enum.CameraType.Custom, ViewportSize = vec(1000, 800, 0, "Vector2")})
+    function F.camera:WorldToViewportPoint(position) return vec(500 + position.X * 10, 400 - position.Y, 40), true end
+    S.Workspace.CurrentCamera = F.camera
+    function S.Workspace:Raycast() return F.wall and {Instance = F.wall} or nil end
+    local tags = S.CollectionService
+    tags.added, tags.removed, tags.lists = {}, {}, {}
+    function tags:GetTagged(name) return self.lists[name] or {} end
+    function tags:GetInstanceAddedSignal(name) self.added[name] = self.added[name] or signal() return self.added[name] end
+    function tags:GetInstanceRemovedSignal(name) self.removed[name] = self.removed[name] or signal() return self.removed[name] end
+    function F:tag(object, tag)
+        object.tags[tag] = true
+        tags.lists[tag] = tags.lists[tag] or {} table.insert(tags.lists[tag], object)
+        tags:GetInstanceAddedSignal(tag):Fire(object)
+    end
+    F.generator = create("Model", "Generator", S.Workspace)
+    create("Part", "Main", F.generator, {CFrame = cf(10, 0, -20), Size = vec(4, 5, 4)})
+    F.generator.attributes.RepairProgress = 43.35 F:tag(F.generator, "Generator")
+    local genPoint = create("Part", "GeneratorPoint1", F.generator, {Size = vec(1, 1, 1)}) F:tag(genPoint, "GeneratorPoint")
+    F.gui = create("ScreenGui", "SkillCheckPromptGui", F.pg)
+    F.check = create("Frame", "Check", F.gui, {Visible = false})
+    F.line = create("Frame", "Line", F.check, {Rotation = 241}) F.goal = create("Frame", "Goal", F.check, {Rotation = 132})
+    local remotes = create("Folder", "Remotes", S.ReplicatedStorage)
+    local function remote(names)
+        local parent = remotes
+        local segments = string.split(names, ".")
+        for i, name in ipairs(segments) do
+            local child = parent:FindFirstChild(name) or create(i == #segments and "RemoteEvent" or "Folder", name, parent)
+            parent = child
+        end
+        return parent
+    end
+    F.gunRemote = remote("Items.Twist of Fate.Fire") F.flashRemote = remote("Items.Flashlight.Activate") F.lookRemote = remote("Game.UpdateCharacterLook")
+    F.fallRemote = remote("Mechanics.Fall") F.genRemote = remote("Generator.SkillCheckEvent") F.healRemote = remote("Healing.SkillCheckEvent")
+    F.scourgeRemote = remote("KillerPerks.kingscourge.KingScourgeStart") F.scourgeEnd = remote("KillerPerks.kingscourge.KingScourgeEnd")
+    F.gun = create("Model", "Gun", F.character) F.gun.attributes.shots = 0
+    F.flash = create("Part", "Flashlight", F.character, {CFrame = cf(.5, 1, -2), Size = vec(1, 1, 1)}) F.flash.attributes.remaining = 100
+    F.native = {
+        animations = {_getSpeedBoost = function(controller) return controller.character:GetAttribute("speedboost") or 1 end,
+            _onVaultAnimation = function(_, _, sprinting, request) return sprinting, request end},
+        vault = {evaluate = function(_, snapshot) return false, snapshot.blocked and "locked" or "distance", 0 end},
+        fov = {IsOverrideActive = function() return F.nativeOverride == true end, IsTweening = function() return F.nativeTween == true end},
+        facing = {request = function(_, direction) F.facingDirection = direction end},
+        effects = {aimDirection = function(_, _) F.nativeAimUsed = true return vec(.02, .04, -1).Unit end},
+    }
+    local modules = create("Folder", "Modules", S.ReplicatedStorage)
+    local function module(names, exports)
+        local parent = modules local segments = string.split(names, ".")
+        for i, name in ipairs(segments) do
+            parent = parent:FindFirstChild(name) or create(i == #segments and "ModuleScript" or "Folder", name, parent)
+        end
+        parent.exports = exports
+    end
+    if not options.lateModules then
+        module("Survivors.SurvivorAnimationsController", F.native.animations)
+        module("Survivors.SurvivorVault", F.native.vault)
+        module("FOVController", F.native.fov)
+        module("Survivors.SurvivorFacing", F.native.facing)
+        module("Items.TwistOfFate.TwistoffateEffects", F.native.effects)
+    end
+    F.module = module
+    function S.HttpService:JSONEncode(value) local text = json(value) F.jsonValues[text] = copy(value) return text end
+    function S.HttpService:JSONDecode(text) return assert(F.jsonValues[text], "Invalid JSON") end
+    function S.UserInputService:GetFocusedTextBox() return F.focus end
+    function S.UserInputService:IsKeyDown(key) return F.downKeys[key.Name] == true end
+    function S.UserInputService:IsMouseButtonPressed(key) return F.downKeys[key.Name] == true end
+    function S.VirtualInputManager:SendKeyEvent(pressed, key)
+        F.keyEvents[#F.keyEvents + 1] = {pressed = pressed, key = key.Name}
+        F.downKeys[key.Name] = pressed
+        if pressed and F.check.Visible and key.Name == (F.player:GetAttribute("kb_skillcheck") or "Space") then
+            local offset = F.line.Rotation - F.goal.Rotation
+            check(offset >= 102 and offset <= 116, "Native input missed the best-result interval")
+            F.perfect = (F.perfect or 0) + 1
+            if F.specialRemaining and F.specialRemaining > 1 then
+                F.specialRemaining -= 1 F.goal.Rotation += 150 F.line.Rotation = F.goal.Rotation - 10
+            else F.check.Visible = false end
+        end
+    end
+    S.ContextActionService.actions = {}
+    function S.ContextActionService:UnbindAction(name) self.actions[name] = nil end
+    function S.ContextActionService:BindActionAtPriority(name, fn, _, priority, key) self.actions[name] = {fn = fn, priority = priority, key = key} end
+    env = setmetatable({}, {__index = getfenv()})
+    env.game, env.getgenv, env.getfenv = F.game, function() return env end, function() return env end
+    env.Enum = enum
+    env.Vector3 = {new = function(x, y, z) return vec(x, y, z) end}
+    env.Vector2 = {new = function(x, y) return vec(x, y, 0, "Vector2") end}
+    env.CFrame = {new = cf, Angles = function() return cf() end, lookAt = function(p, target) local value = cf(p) value.LookVector = (target - p).Unit return value end}
+    env.UDim = {new = function(scale, offset) return {Scale = scale, Offset = offset} end}
+    env.UDim2 = {new = udim2, fromOffset = function(x, y) return udim2(0, x, 0, y) end, fromScale = function(x, y) return udim2(x, 0, y, 0) end}
+    env.Color3 = {fromRGB = function(r, g, b) return {R = r / 255, G = g / 255, B = b / 255} end,
+        fromHex = function(v) return {R = tonumber(v:sub(1, 2), 16) / 255, G = tonumber(v:sub(3, 4), 16) / 255, B = tonumber(v:sub(5, 6), 16) / 255} end}
+    env.RaycastParams = {new = function() return {} end}
+    env.Instance = {new = function(class) return create(class) end}
+    env.typeof = function(value) return type(value) == "table" and (value.ClassName and "Instance" or value._type) or typeof(value) end
+    env.require = function(m) return assert(m.exports, "Missing module export") end
+    env.readfile = function(p) return assert(F.files[p], "missing") end
+    env.writefile = function(p, text) F.files[p] = text end
+    env.os = {clock = function() return F.time end}
+    env.task = {spawn = function(fn) local co = coroutine.create(fn) local ok, err = coroutine.resume(co) check(ok, err) end,
+        delay = function(dt, fn) F.timers[#F.timers + 1] = {at = F.time + dt, fn = fn} end, wait = function() end}
+    env.print, env.warn = function() end, function() end
+    env.decompile, env.getgc = function() error("In-game introspection is forbidden") end, function() error("Heap scans are forbidden") end
+    F.meta = {__namecall = function(remote, ...) F.calls[#F.calls + 1] = {remote = remote, args = table.pack(...)} return "forwarded" end}
+    env.hookmetamethod = options.noHook and false or function(_, _, fn) local old = F.meta.__namecall F.meta.__namecall = fn return old end
+    env.getnamecallmethod, env.newcclosure, env.getrawmetatable = function() return "FireServer" end, function(fn) return fn end, function() return F.meta end
+    F.env = env
+    function F:load()
+        local chunk = assert(loadstring(SOURCE)) setfenv(chunk, env)
+        return chunk()
+    end
+    function F:step(dt)
+        self.time += dt or .25
+        local remaining = {}
+        for _, timer in ipairs(self.timers) do if timer.at <= self.time then timer.fn() else remaining[#remaining + 1] = timer end end
+        self.timers = remaining
+        S.RunService.Heartbeat:Fire()
+        for _, fn in pairs(S.RunService.render) do fn(dt or .25) end
+    end
+    function F:fire(remote, ...) return self.meta.__namecall(remote, ...) end
+    function F:button(text)
+        for _, object in ipairs(self.created) do if object.Parent and object:IsA("TextButton") and object.Text == text then return object end end
+        error("Missing button " .. text)
+    end
+    function F:assertClean()
+        check(next(S.RunService.render) == nil and next(S.ContextActionService.actions) == nil, "Render/key listeners survived unload")
+        check(not S.Workspace:FindFirstChild("VexedVD_Visuals") and not self.pg:FindFirstChild("VexedVD_Hub"), "UI survived unload")
+    end
+    return F
+end
+function methods:IsA(class)
+    return self.ClassName == class or class == "Instance" or class == "BasePart" and (self.ClassName == "Part" or self.ClassName == "MeshPart")
+        or class == "GuiObject" and guiClasses[self.ClassName] or class == "LayerCollector" and self.ClassName == "ScreenGui"
+end
+function methods:GetChildren() return table.clone(self.children) end
+function methods:GetDescendants()
+    local result = {} local function visit(o) for _, child in ipairs(o.children) do result[#result + 1] = child visit(child) end end visit(self) return result
+end
+function methods:FindFirstChild(name, recursive)
+    for _, child in ipairs(self.children) do if child.Name == name then return child end end
+    if recursive then for _, child in ipairs(self.children) do local result = child:FindFirstChild(name, true) if result then return result end end end
+end
+function methods:FindFirstChildOfClass(class) for _, child in ipairs(self.children) do if child:IsA(class) then return child end end end
+function methods:FindFirstChildWhichIsA(class, recursive)
+    local found = self:FindFirstChildOfClass(class) if found then return found end
+    if recursive then for _, child in ipairs(self.children) do local result = child:FindFirstChildWhichIsA(class, true) if result then return result end end end
+end
+function methods:WaitForChild(name) return assert(self:FindFirstChild(name), "WaitForChild missing " .. name) end
+function methods:IsDescendantOf(root) local p = self.Parent while p do if p == root then return true end p = p.Parent end return false end
+function methods:GetAttribute(name) return self.attributes[name] end
+function methods:SetAttribute(name, value) self.attributes[name] = value self.AttributeChanged:Fire(name) end
+function methods:HasTag(name) return self.tags[name] == true end
+function methods:GetPropertyChangedSignal(name) self.signals[name] = self.signals[name] or signal() return self.signals[name] end
+function methods:IsFocused() return false end
+function methods:GetBoundingBox()
+    local p = self.PrimaryPart or self:FindFirstChildWhichIsA("BasePart", true)
+    return p and p.CFrame or cf(), vec(4, 6, 4)
+end
+function methods:Destroy()
+    self.Destroying:Fire()
+    for _, child in ipairs(table.clone(self.children)) do child:Destroy() end
+    self.Parent = nil
+    for _, value in pairs(self.values) do if type(value) == "table" and value.handlers then for _, c in ipairs(value.handlers) do c.Connected = false end end end
+end
+
+local F = fixture()
+local hub = F:load()
+check(hub and hub.active, "Hub startup failed")
+F:step(.25)
+check(next(hub.errors) == nil, "Runtime reported an error during startup")
+check(hub.assist.capabilities.network and hub.assist.capabilities.fastVault and hub.assist.capabilities.haste, "Native support not attached")
+local entries = hub.visuals.entries
+check(entries[F.character] == nil and entries[F.enemy] and entries[F.ally], "Player filtering")
+check(entries[F.enemy].highlight.FillTransparency == 1 and entries[F.enemy].highlight.OutlineTransparency < 1, "Players are not outline-only")
+check(entries[F.enemy].highlight.DepthMode == enum.HighlightDepthMode.AlwaysOnTop, "Outline is not through-wall")
+check(entries[F.enemy].label.Text == "ActualKiller", "Used a display name")
+check(entries[F.generator].label.Text == "43%" and entries[F.generator].billboard.StudsOffsetWorldSpace.Y > 0, "Generator tag placement or percent")
+local n = 0 for object in pairs(entries) do if object == F.generator then n += 1 end end check(n == 1, "Duplicate generator target")
+F.generator:SetAttribute("RepairProgress", 100) F:step(.25)
+check(entries[F.generator].label.Text == "100%", "Generator progress did not update")
+-- Exercise the actual menu callbacks, including explicit OFF and numeric editing.
+F:button("AURA & TAG").Activated:Fire() F:step(.25)
+check(hub.cfg.modes.generators == 0 and entries[F.generator].highlight == nil and hub.cfg.modes.killer == 2, "Mode click did not disable exactly its category")
+F:button("AURA").Activated:Fire() F:step(.25)
+check(hub.cfg.modes.generators == 1 and entries[F.generator].highlight and not entries[F.generator].label, "Aura-only mode retained the percentage tag")
+F:button("AURA & TAG").Activated:Fire() F:step(.25)
+check(hub.cfg.modes.generators == 2 and entries[F.generator].label, "Aura/tag mode did not restore")
+for _ = 1, 8 do F:button("Camera").Activated:Fire() F:button("Visuals").Activated:Fire() end
+local pageCount = 0 for _ in pairs(hub.ui.scope.children) do pageCount += 1 end check(pageCount == 1, "Page switching leaked child scopes")
+F:button("Camera").Activated:Fire()
+local valueBox
+for _, object in ipairs(F.created) do if object.Parent and object.ClassName == "TextBox" and object.Text == "80 degrees" then valueBox = object end end
+check(valueBox, "FOV value field missing")
+valueBox.Text = "92 degrees" valueBox.FocusLost:Fire()
+check(hub.cfg.camera.fovValue == 92, "Numeric field parsing failed")
+hub:set({"camera", "fovValue"}, 80) F:button("Visuals").Activated:Fire()
+local zombie = F.create("Model", "Zombie_1", F.services.Workspace)
+F.create("Humanoid", "Humanoid", zombie) F.create("Part", "Head", zombie, {Size = vec(2, 1, 1), CFrame = cf(8, 0, -18)})
+F:step(.25)
+check(entries[zombie] and entries[zombie].label.Text == "zombie", "Zombie tag adapter failed")
+local viewport = F.create("ViewportFrame", "Shop", F.services.Workspace)
+local preview = F.create("Model", "Zombie", viewport) F.create("Humanoid", "Humanoid", preview)
+check(entries[preview] == nil, "Highlighted a shop-preview zombie")
+local heldTrap = F.create("Model", "BearTrap", F.enemy) F:tag(heldTrap, "BearTrap")
+check(entries[heldTrap] == nil, "Held trap treated as deployed")
+local deployed = F.create("Model", "BearTrap", F.services.Workspace)
+F.create("Part", "hitbox", deployed, {Size = vec(2, 1, 2), CFrame = cf(3, 0, -12)}) F:tag(deployed, "BearTrap") F:step(.25)
+check(entries[deployed] and entries[deployed].highlight, "Deployed trap not discovered")
+hub.ui:setVisible(false) F:step(.25)
+check(entries[F.enemy].highlight.Parent and not hub.ui.window.Visible, "Hiding the menu hid gameplay features")
+hub.cfg.assist.gun = true
+local originalDirection = vec(0, 0, -1)
+F:fire(F.gunRemote, F.gun, originalDirection, 3, nil)
+check(F.nativeAimUsed and F.calls[#F.calls].args[3] == 3 and F.calls[#F.calls].args.n == 4, "Aim changed charge/item or lost nil arguments")
+check(hub.assist.stats.gun == 1, "Gun aim not applied")
+F.wall = F.create("Part", "Wall", F.services.Workspace, {Size = vec(2, 2, 2)})
+F:fire(F.gunRemote, F.gun, originalDirection, 2)
+check(F.calls[#F.calls].args[2] == originalDirection and hub.assist.stats.gun == 1, "Aim selected through a wall")
+F.wall = nil
+hub.cfg.assist.gun = false F:fire(F.gunRemote, F.gun, originalDirection, 1)
+check(F.calls[#F.calls].args[2] == originalDirection, "Disabled aim still active")
+hub.cfg.assist.flashlight = true
+F:fire(F.flashRemote, F.flash, true)
+F:fire(F.lookRemote, cf(), cf(), cf(), cf(), cf(), originalDirection, nil, false)
+check(hub.assist.stats.flashlight == 1 and F.calls[#F.calls].args.n == 8, "Flashlight look path or nil slot")
+local cameraCF = F.camera.CFrame F:step(.1)
+check(F.camera.CFrame == cameraCF and hub.assist.ownedArm ~= nil, "Flashlight changed the camera or did not aim the arm")
+F:fire(F.flashRemote, F.flash, false) F:step(.1)
+check(hub.assist.ownedArm == nil, "Flashlight pose was not restored")
+hub.cfg.assist.noFall = true
+local before = #F.calls F:fire(F.fallRemote, 12)
+check(#F.calls == before and hub.assist.stats.falls == 1, "Fall request was not filtered")
+hub.cfg.assist.noFall = false F:fire(F.fallRemote, 12)
+check(#F.calls == before + 1, "Disabled no-fall still active")
+hub.cfg.assist.haste = true
+local controller = {character = F.character}
+check(near(F.native.animations._getSpeedBoost(controller), 1.236), "Haste erased an existing modifier")
+hub.assist.modulesReady = false hub.assist:mountModules()
+check(near(F.native.animations._getSpeedBoost(controller), 1.236), "Native retry stacked the haste multiplier")
+hub.cfg.assist.fastVault = true
+check(F.native.vault.evaluate({}, {blocked = false}) == true and F.native.vault.evaluate({}, {blocked = true}) == false, "Vault lock handling")
+local sprint = F.native.animations._onVaultAnimation(controller, nil, false, "request") check(sprint == true, "Fast vault did not preserve native request path")
+hub.cfg.assist.generator = true F.context.attributes.isRepairing = true
+F.genRemote.OnClientEvent:Fire(F.generator, nil, "gen-token", F.character)
+F.check.Visible = true F.line.Rotation, F.goal.Rotation = 240, 132
+F:step(.016)
+check(F.perfect == 1 and hub.assist.stats.skill == 1, "Generator check did not use native perfect input")
+F:step(.1) check(F.perfect == 1, "Repeated an already finished check")
+hub.cfg.assist.healing = true F.context.attributes.isRepairing, F.context.attributes.isHealing = false, true
+F.healRemote.OnClientEvent:Fire(F.ally, "heal-token", F.character)
+F.check.Visible = true F.line.Rotation, F.goal.Rotation = 240, 132 F:step(.1)
+check(F.perfect == 2, "Healing check did not run")
+hub.cfg.assist.special = true F.context.attributes.isRepairing, F.context.attributes.isHealing = true, false
+F.scourgeRemote.OnClientEvent:Fire(F.generator, nil, 3, "special-token", F.character)
+F.specialRemaining = 3 F.check.Visible = true
+for _ = 1, 3 do F.line.Rotation = F.goal.Rotation + 109 F:step(.12) end
+check(F.perfect == 5 and not F.check.Visible, "Repeated special checks failed")
+F.scourgeEnd.OnClientEvent:Fire(nil, "special-token", F.character)
+hub.cfg.camera.zoom, hub.cfg.camera.fov = true, true F:step(.1)
+check(F.player.CameraMaxZoomDistance == 100000 and F.camera.FieldOfView == 80, "Camera settings did not apply")
+F.nativeOverride = true F.camera.FieldOfView = 62 F:step(.1)
+check(F.camera.FieldOfView == 62, "Base FOV fought aiming zoom")
+F.nativeOverride = false F:step(.1) check(F.camera.FieldOfView == 80, "FOV was not restored after aiming")
+hub:set({"modes", "pallets"}, 0) hub:set({"assist", "gun"}, true)
+hub:save()
+local old = hub
+hub = F:load() F:step(.25)
+check(not old.active and hub.cfg.modes.pallets == 0 and hub.cfg.assist.gun, "Re-execution lost saved choices")
+check(not hub.ui.window.Visible, "Re-execution lost menu visibility")
+check(next(old.scope.children) == nil and #old.scope.tasks == 0, "Old hub retained scopes")
+local genView = hub.visuals.entries[F.generator]
+F.generator.Parent = nil F:step(.25)
+check(hub.visuals.entries[F.generator] == nil and genView.highlight == nil, "Streamed-out target survived")
+F.generator.Parent = F.services.Workspace F.services.CollectionService:GetInstanceAddedSignal("Generator"):Fire(F.generator) F:step(.25)
+check(hub.visuals.entries[F.generator] and hub.visuals.entries[F.generator].label.Text == "100%", "Streamed-in target not recovered")
+hub.cfg.camera.fov = true F:step(.1) F.camera.FieldOfView = 65
+hub:Destroy() F:assertClean()
+check(F.camera.FieldOfView == 65, "Unload overwrote a newer camera value")
+check(F.native.animations._getSpeedBoost(controller) == 1.2, "Native movement patch survived unload")
+
+local G = fixture({wrongGame = true})
+local count = #G.created
+check(G:load() == nil and #G.created == count and next(G.files) == nil, "Executed in a different game")
+local L = fixture({lateModules = true}) local late = L:load() L:step(.25)
+check(late.active and not late.assist.capabilities.haste, "Missing modules crashed startup")
+L.module("Survivors.SurvivorAnimationsController", L.native.animations) L.module("Survivors.SurvivorVault", L.native.vault)
+L.module("FOVController", L.native.fov) L.module("Survivors.SurvivorFacing", L.native.facing)
+L:step(1.1) check(late.assist.capabilities.haste and late.assist.capabilities.fastVault, "Late modules never attached")
+local ours = L.meta.__namecall local laterHook = function(...) return ours(...) end L.meta.__namecall = laterHook
+late:Destroy() check(L.meta.__namecall == laterHook, "Unload removed a later third-party hook") L:assertClean()
+print("PASS: config validation/backup/false flags; complete bundle startup and UI creation; through-wall player outlines; real usernames;")
+print("      generator dedup/progress/top tags; menu isolation; gun/flashlight request routing; obstruction checks; manual empty shots;")
+print("      native perfect gen/heal/repeated checks; no-fall isolation; composed haste; idempotent module retries; camera ownership;")
+print("      saved-state re-execution; streamed target recovery; other-game guard; late modules; third-party hook preservation and clean unload.")

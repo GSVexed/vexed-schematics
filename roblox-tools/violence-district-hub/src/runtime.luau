@@ -1,0 +1,202 @@
+if game.GameId ~= 6739698191 then return end
+if not game:IsLoaded() then game.Loaded:Wait() end
+local env = type(getgenv) == "function" and getgenv() or _G
+local globals = getfenv(0)
+local previous = env.VEXED_VD_HUB
+if type(previous) == "table" and type(previous.Destroy) == "function" then pcall(previous.Destroy, previous) end
+local S = {Players = game:GetService("Players"), Replicated = game:GetService("ReplicatedStorage"),
+    Workspace = game:GetService("Workspace"), Run = game:GetService("RunService"), Tags = game:GetService("CollectionService"),
+    Input = game:GetService("UserInputService"), Http = game:GetService("HttpService"), Actions = game:GetService("ContextActionService")}
+pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
+local player = S.Players.LocalPlayer
+if not player then return end
+local hub = {version = "1.0.0", active = true, S = S, player = player, env = env, scope = Scope.new(),
+    errors = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil}
+env.VEXED_VD_HUB = hub
+function hub:api(name)
+    local value = self.env[name] or globals[name]
+    return type(value) == "function" and value or nil
+end
+local io = {read = hub:api("readfile"), write = hub:api("writefile"),
+    encode = function(value) return S.Http:JSONEncode(value) end,
+    decode = function(value) return S.Http:JSONDecode(value) end}
+hub.cfg, hub.configSource = Config.load(io)
+function hub:report(key, message)
+    self.errors[key] = (self.errors[key] or 0) + 1
+    if self.errors[key] <= 3 then warn("[VD HUB] " .. tostring(key) .. ": " .. tostring(message)) end
+end
+function hub:save()
+    local ok, reason = Config.save(io, self.cfg)
+    if not ok then
+        self:report("settings", reason)
+        if self.ui then self.ui.toast("Settings could not be saved in this executor.") end
+    end
+    return ok
+end
+function hub:get(keys)
+    local value = self.cfg
+    for _, key in ipairs(keys) do value = value[key] end
+    return value
+end
+function hub:set(keys, value, deferred)
+    local cursor = self.cfg
+    for i = 1, #keys - 1 do cursor = cursor[keys[i]] end
+    cursor[keys[#keys]] = value
+    self.cfg = Config.sanitize(self.cfg)
+    if not deferred then self:save() end
+    if self.ui then self.ui:refresh() end
+    if self.visuals then self.visuals.next = 0 end
+end
+function hub:module(names)
+    local object = S.Replicated:FindFirstChild("Modules")
+    for name in names:gmatch("[^.]+") do object = object and object:FindFirstChild(name) end
+    if not object or not object:IsA("ModuleScript") then return nil end
+    local record = self.modules[names]
+    if record and record.object == object then return record.value end
+    local ok, value = pcall(require, object)
+    if ok and type(value) == "table" then self.modules[names] = {object = object, value = value} return value end
+    self:report("module:" .. names, ok and "Unexpected module value" or value)
+end
+function hub:canEnable(keys, wanted)
+    if not wanted or keys[1] ~= "assist" then return true end
+    if not self.assist then return false, "Assistance is preparing. Try again in a moment." end
+    local name, cap = keys[2], self.assist.capabilities
+    if name == "gun" or name == "noFall" then
+        return cap.network == true, "This executor does not expose the required aim / fall hook."
+    end
+    if name == "flashlight" then
+        return cap.network == true and cap.flashFacing == true, "Flashlight support is unavailable or still preparing."
+    end
+    if name == "haste" or name == "fastVault" then
+        return cap[name] == true, "Movement support is unavailable or still preparing."
+    end
+    if name == "generator" or name == "healing" or name == "special" then
+        local supported = S.VirtualInput ~= nil or (self:api("keypress") and self:api("keyrelease"))
+        return not not supported, "This executor needs a working keyboard input API."
+    end
+    return true
+end
+function hub:writeOwned(object, key, value)
+    local fields = self.owned[object]
+    if not fields then fields = {} self.owned[object] = fields end
+    local record = fields[key]
+    if not record then record = {original = object[key]} fields[key] = record end
+    if object[key] ~= value then object[key] = value end
+    record.last = value
+end
+function hub:restoreOwned(object, key)
+    local fields = self.owned[object]
+    local record = fields and fields[key]
+    if not record then return end
+    pcall(function() if object[key] == record.last then object[key] = record.original end end)
+    fields[key] = nil
+    if not next(fields) then self.owned[object] = nil end
+end
+function hub:cameraStep()
+    local camera = S.Workspace.CurrentCamera
+    if not camera then return end
+    if self.lastOwnedCamera and self.lastOwnedCamera ~= camera then self:restoreOwned(self.lastOwnedCamera, "FieldOfView") end
+    self.lastOwnedCamera = camera
+    if self.cfg.camera.zoom then self:writeOwned(player, "CameraMaxZoomDistance", math.max(player.CameraMinZoomDistance, self.cfg.camera.zoomDistance))
+    else self:restoreOwned(player, "CameraMaxZoomDistance") end
+    if camera.CameraType == Enum.CameraType.Scriptable then return end
+    local native, modules = self.assist and self.assist.native, self.assist and self.assist.modules
+    local fovModule = modules and modules.fov
+    local override = native and native.override and native.override(fovModule)
+    local tweening = native and native.tween and native.tween(fovModule)
+    local aiming = player:GetAttribute("TofAimZoom") == true or (self.assist and self.assist.flashPart ~= nil) or override
+    if self.cfg.camera.fov then
+        if not self.cfg.camera.preserveAim or (not aiming and not tweening) then self:writeOwned(camera, "FieldOfView", self.cfg.camera.fovValue) end
+    else self:restoreOwned(camera, "FieldOfView") end
+end
+local menuAction, captureAction = "VexedVD_MenuKey", "VexedVD_CaptureKey"
+function hub:bindMenuKey()
+    S.Actions:UnbindAction(menuAction)
+    local ok, key = pcall(function() return Enum.KeyCode[self.cfg.menuKey] end)
+    if not ok or not key then key = Enum.KeyCode.RightShift end
+    S.Actions:BindActionAtPriority(menuAction, function(_, state)
+        if not self.active or not self.ui or self.ui.capturing or S.Input:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+        if state == Enum.UserInputState.Begin then self.ui:setVisible(not self.ui.window.Visible) end
+        return Enum.ContextActionResult.Sink
+    end, false, 4000, key)
+end
+function hub:GetReport()
+    return {version = self.version, running = self.active, settings_source = self.configSource,
+        capabilities = self.assist and self.assist.capabilities, actions = self.assist and self.assist.stats,
+        highlights = self.visuals and self.visuals.highlightCount, errors = self.errors}
+end
+function hub:Destroy()
+    if not self.active then return end
+    self:save()
+    self.active = false
+    self.scope:destroy()
+    local objects = {}
+    for object in pairs(self.owned) do objects[#objects + 1] = object end
+    for _, object in ipairs(objects) do
+        local keys = {}
+        for key in pairs(self.owned[object]) do keys[#keys + 1] = key end
+        for _, key in ipairs(keys) do self:restoreOwned(object, key) end
+    end
+    self.ui, self.visuals, self.assist = nil, nil, nil
+end
+hub.scope:add(function() S.Actions:UnbindAction(menuAction) S.Actions:UnbindAction(captureAction) end)
+local ok, failure = xpcall(function()
+    hub.ui = Ui.mount(hub)
+    hub.visuals = Visuals.mount(hub)
+    hub.assist = Assist.mount(hub)
+    hub:bindMenuKey()
+    S.Actions:BindActionAtPriority(captureAction, function(_, state, input)
+        if not hub.active or not hub.ui.capturing then return Enum.ContextActionResult.Pass end
+        if state == Enum.UserInputState.Begin then
+            hub.ui.capturing = false
+            if input.KeyCode ~= Enum.KeyCode.Unknown and input.KeyCode ~= Enum.KeyCode.Escape then
+                hub:set({"menuKey"}, input.KeyCode.Name) hub:bindMenuKey()
+            end
+            hub.ui:refresh()
+        end
+        return Enum.ContextActionResult.Sink
+    end, false, 4500, Enum.UserInputType.Keyboard)
+    local renderName = "VexedVD_Render"
+    local function prepareModules()
+        if hub.assist.moduleTask or hub.assist.modulesReady then return end
+        hub.assist.moduleTask = true
+        task.spawn(function()
+            local owner = hub.assist
+            if not owner then return end
+            local ready, err = pcall(owner.mountModules, owner)
+            owner.moduleTask = false
+            if not ready then hub:report("assistance-modules", err) end
+        end)
+    end
+    S.Run:BindToRenderStep(renderName, Enum.RenderPriority.Last.Value + 5, function(delta)
+        if not hub.active then return end
+        local cameraOk, err = pcall(hub.cameraStep, hub)
+        if not cameraOk then hub:report("camera", err) end
+        local skillOk, skillErr = pcall(hub.assist.skill, hub.assist, delta, os.clock())
+        if not skillOk then hub:report("skill", skillErr) end
+        local flashOk, flashErr = pcall(hub.assist.flashlightStep, hub.assist)
+        if not flashOk then hub:report("flashlight", flashErr) end
+    end)
+    hub.scope:add(function() S.Run:UnbindFromRenderStep(renderName) end)
+    hub.scope:connect(S.Run.Heartbeat, function()
+        local now = os.clock()
+        local good, err = pcall(hub.visuals.step, hub.visuals, now)
+        if not good then hub:report("visuals", err) end
+        if now >= hub.nextMaintenance then
+            hub.nextMaintenance = now + 1
+            hub.assist:refreshRemotes()
+            prepareModules()
+            local camera = S.Workspace.CurrentCamera
+            if camera and camera.ViewportSize ~= hub.lastViewport then hub.lastViewport = camera.ViewportSize hub.ui:fit() end
+        end
+    end)
+    hub.scope:connect(player.OnTeleport, function() hub:save() end)
+    prepareModules()
+end, function(err) return tostring(err) .. "\n" .. debug.traceback() end)
+if not ok then
+    hub:report("startup", failure)
+    hub:Destroy()
+    return hub
+end
+print("[VD HUB] " .. hub.version .. " ready. " .. hub.cfg.menuKey .. " opens the menu. Settings save automatically.")
+return hub

@@ -1,0 +1,83 @@
+local Config = {}
+Config.file = "VEXED_VD_HUB_CONFIG_v1.json"
+Config.categories = {"killer", "survivors", "generators", "pallets", "windows", "hooks", "exits", "traps", "zombies"}
+local function clone(value)
+    if type(value) ~= "table" then return value end
+    local result = {}
+    for k, v in pairs(value) do result[k] = clone(v) end
+    return result
+end
+local defaults = {
+    schema = 1, page = "Visuals", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5},
+    modes = {killer = 2, survivors = 2, generators = 2, pallets = 1, windows = 1, hooks = 1, exits = 2, traps = 1, zombies = 2},
+    colours = {killer = "FF687D", survivors = "70BDFF", generators = "F4CD69", pallets = "78DDB8", windows = "AFA4FF",
+        hooks = "EEA56D", exits = "83E9C1", traps = "FF9369", zombies = "B3D378", carrying = "FFBD55"},
+    style = {strength = .6, tagSize = 14, distance = 3000, states = true, carryCue = true},
+    assist = {gun = false, flashlight = false, generator = false, healing = false, special = false,
+        fastVault = false, noFall = false, haste = false, radius = 240},
+    camera = {zoom = false, zoomDistance = 100000, fov = false, fovValue = 80, preserveAim = true},
+}
+function Config.defaults() return clone(defaults) end
+local function finite(value, fallback, low, high)
+    if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then return fallback end
+    return math.clamp(value, low, high)
+end
+function Config.sanitize(raw)
+    local result = Config.defaults()
+    if type(raw) ~= "table" then return result end
+    for _, category in ipairs(Config.categories) do
+        result.modes[category] = math.floor(finite(type(raw.modes) == "table" and raw.modes[category], result.modes[category], 0, 2))
+    end
+    if raw.page == "Visuals" or raw.page == "Assistance" or raw.page == "Camera" then result.page = raw.page end
+    if type(raw.menuVisible) == "boolean" then result.menuVisible = raw.menuVisible end
+    if type(raw.menuKey) == "string" and #raw.menuKey <= 24 and raw.menuKey:match("^[%a%d]+$") then result.menuKey = raw.menuKey end
+    if type(raw.position) == "table" then
+        result.position.x = finite(raw.position.x, .5, .05, .95)
+        result.position.y = finite(raw.position.y, .5, .05, .95)
+    end
+    for group, template in pairs({style = defaults.style, assist = defaults.assist, camera = defaults.camera}) do
+        local supplied = type(raw[group]) == "table" and raw[group] or {}
+        for key, default in pairs(template) do
+            if type(default) == "boolean" and type(supplied[key]) == "boolean" then result[group][key] = supplied[key] end
+        end
+    end
+    local s, a, c = type(raw.style) == "table" and raw.style or {}, type(raw.assist) == "table" and raw.assist or {}, type(raw.camera) == "table" and raw.camera or {}
+    result.style.strength = finite(s.strength, result.style.strength, .05, 1)
+    result.style.tagSize = math.floor(finite(s.tagSize, result.style.tagSize, 10, 24))
+    result.style.distance = finite(s.distance, result.style.distance, 50, 1000000)
+    result.assist.radius = finite(a.radius, result.assist.radius, 30, 2000)
+    result.camera.zoomDistance = finite(c.zoomDistance, result.camera.zoomDistance, 8, 1000000)
+    result.camera.fovValue = finite(c.fovValue, result.camera.fovValue, 40, 120)
+    if type(raw.colours) == "table" then
+        for key in pairs(result.colours) do
+            local value = raw.colours[key]
+            if type(value) == "string" then
+                value = value:gsub("^#", ""):upper()
+                if #value == 6 and value:match("^%x+$") then result.colours[key] = value end
+            end
+        end
+    end
+    return result
+end
+function Config.load(io)
+    if type(io.read) == "function" and type(io.decode) == "function" then
+        for _, path in ipairs({Config.file, Config.file .. ".backup"}) do
+            local ok, text = pcall(io.read, path)
+            if ok and type(text) == "string" and #text <= 131072 then
+                local decoded, value = pcall(io.decode, text)
+                if decoded and type(value) == "table" and value.schema == 1 then return Config.sanitize(value), path end
+            end
+        end
+    end
+    return Config.defaults(), "defaults"
+end
+function Config.save(io, value)
+    if type(io.write) ~= "function" then return false, "File saving is unavailable" end
+    local ok, result = pcall(function()
+        local text = io.encode(Config.sanitize(value))
+        io.write(Config.file .. ".backup", text)
+        io.write(Config.file, text)
+    end)
+    return ok, result
+end
+return Config

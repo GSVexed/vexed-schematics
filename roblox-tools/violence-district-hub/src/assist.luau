@@ -1,0 +1,375 @@
+local Assist = {}
+local function path(root, names)
+    local object = root
+    for name in names:gmatch("[^.]+") do object = object and object:FindFirstChild(name) end
+    return object
+end
+local function down(input, key)
+    local ok, value = pcall(function()
+        if key == "MouseButton1" then return input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) end
+        if key == "MouseButton2" then return input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) end
+        if key == "MouseButton3" then return input:IsMouseButtonPressed(Enum.UserInputType.MouseButton3) end
+        return input:IsKeyDown(Enum.KeyCode[key])
+    end)
+    return ok and value == true
+end
+local function vkey(name)
+    if #name == 1 then return string.byte(name:upper()) end
+    local f = name:match("^F(%d+)$")
+    if f then return 111 + tonumber(f) end
+    return ({Space = 32, LeftShift = 160, RightShift = 161, LeftControl = 162, RightControl = 163,
+        LeftAlt = 164, RightAlt = 165, Return = 13, Tab = 9, Backspace = 8})[name]
+end
+function Assist.mount(hub)
+    local S, scope = hub.S, hub.scope:child()
+    local self = {scope = scope, remotes = {}, bound = {}, modules = {}, capabilities = {},
+        flashPart = nil, challenge = nil, lastGui = nil, lastGoal = nil, previousOffset = nil,
+        attempted = false, lastPulse = -10, pressed = {}, native = {}, patches = {}, targetCache = {},
+        stats = {gun = 0, flashlight = 0, skill = 0, falls = 0}}
+    local function enabled(name) return hub.active and hub.cfg.assist[name] == true end
+    local function validCharacter()
+        local character = hub.player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if not character or not character.Parent or not humanoid or humanoid.Health <= 50 then return nil end
+        if Rules.role(hub.player) ~= "survivors" or hub.player:GetAttribute("IsDead") or hub.player:GetAttribute("HasEscaped") then return nil end
+        if character:GetAttribute("IsCarried") or character:GetAttribute("IsHooked") or character:GetAttribute("Trapped") or character:GetAttribute("Rooted") then return nil end
+        return character
+    end
+    self.validCharacter = validCharacter
+    function self:target(kind)
+        local camera, own = S.Workspace.CurrentCamera, validCharacter()
+        local ownRoot = own and own:FindFirstChild("HumanoidRootPart")
+        if not camera or not ownRoot then return nil end
+        local cached = self.targetCache[kind]
+        if kind == "flashlight" and cached and os.clock() - cached.at < .025 and cached.own == own
+            and cached.radius == hub.cfg.assist.radius and cached.part.Parent then
+            local origin = self.flashPart and self.flashPart.Parent and self.flashPart.Position
+            if origin then
+                local delta = cached.part.Position - origin
+                if delta.Magnitude > .01 then return {part = cached.part, character = cached.character, direction = delta.Unit} end
+            end
+        end
+        local best, bestScore
+        for _, player in ipairs(S.Players:GetPlayers()) do
+            if player ~= hub.player and Rules.role(player) == "killer" and not player:GetAttribute("IsDead") then
+                local character = player.Character
+                local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+                local aim = character and (kind == "flashlight" and character:FindFirstChild("Head")
+                    or character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso") or character:FindFirstChild("HumanoidRootPart"))
+                if aim and humanoid and humanoid.Health > 0 and character:IsDescendantOf(S.Workspace) then
+                    local point, onScreen = camera:WorldToViewportPoint(aim.Position)
+                    local centre = camera.ViewportSize * .5
+                    local score = (Vector2.new(point.X, point.Y) - centre).Magnitude
+                    local origin = kind == "flashlight" and self.flashPart and self.flashPart.Position
+                        or (ownRoot.CFrame * CFrame.new(.7, 1.373, -2.5)).Position
+                    local delta = aim.Position - origin
+                    local range = kind == "flashlight" and 80 or 1000
+                    if onScreen and point.Z > 0 and score <= hub.cfg.assist.radius and delta.Magnitude > .01 and delta.Magnitude <= range then
+                        local params = RaycastParams.new()
+                        params.FilterType, params.IgnoreWater = Enum.RaycastFilterType.Exclude, true
+                        local ignore = {own}
+                        for _, other in ipairs(S.Players:GetPlayers()) do
+                            if other ~= player and other.Character then ignore[#ignore + 1] = other.Character end
+                        end
+                        params.FilterDescendantsInstances = ignore
+                        local hit = S.Workspace:Raycast(origin, delta, params)
+                        if not hit or hit.Instance:IsDescendantOf(character) then
+                            if not bestScore or score < bestScore then best, bestScore = {part = aim, character = character, direction = delta.Unit}, score end
+                        end
+                    end
+                end
+            end
+        end
+        if best then self.targetCache[kind] = {at = os.clock(), own = own, radius = hub.cfg.assist.radius, part = best.part, character = best.character} end
+        return best
+    end
+    function self:flashlightPose(direction)
+        local character = validCharacter()
+        local torso = character and character:FindFirstChild("Torso")
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local arm = torso and torso:FindFirstChild("Right Shoulder")
+        local joint = root and root:FindFirstChild("RootJoint")
+        local neutral = arm and arm:GetAttribute("PortraitNeutralC0")
+        if not joint or typeof(neutral) ~= "CFrame" then return nil end
+        local basis = joint.C0 * joint.Transform * joint.C1:Inverse()
+        local rotation = basis - basis.Position
+        local _, yaw = rotation:ToEulerAnglesYXZ()
+        local unyaw = CFrame.Angles(0, -yaw, 0) * rotation
+        local pitch = math.clamp(math.asin(math.clamp(direction.Y, -1, 1)), -math.pi / 3, math.pi * 5 / 12)
+        return arm, unyaw:Inverse() * neutral * CFrame.Angles(0, 0, pitch)
+    end
+    function self:intercept(remote, args)
+        if not hub.active then return false, false end
+        if remote == self.remotes.fall and enabled("noFall") and validCharacter() then
+            self.stats.falls = self.stats.falls + 1
+            return true, false
+        end
+        if remote == self.remotes.flashActivate then
+            local character = hub.player.Character
+            if typeof(args[1]) == "Instance" and character and args[1]:IsDescendantOf(character) then
+                self.flashPart = args[2] == true and args[1] or nil
+            end
+        elseif remote == self.remotes.gunFire and enabled("gun") then
+            local character = validCharacter()
+            if character and typeof(args[1]) == "Instance" and args[1]:IsDescendantOf(character) and typeof(args[2]) == "Vector3" then
+                local target = self:target("gun")
+                if target then
+                    local effects = self.modules.effects
+                    local direction = target.direction
+                    if effects and type(effects.aimDirection) == "function" then
+                        local camera = S.Workspace.CurrentCamera
+                        local good, nativeDirection = pcall(effects.aimDirection, character, CFrame.lookAt(camera.CFrame.Position, target.part.Position))
+                        if good and typeof(nativeDirection) == "Vector3" then direction = nativeDirection end
+                    end
+                    args[2] = direction self.stats.gun = self.stats.gun + 1 return false, true
+                end
+            end
+        elseif remote == self.remotes.look and enabled("flashlight") and self.flashPart and self.flashPart.Parent then
+            if (self.flashPart:GetAttribute("remaining") or 0) > 0 and typeof(args[6]) == "Vector3" then
+                local target = self:target("flashlight")
+                if target then
+                    args[6] = target.direction
+                    local _, pose = self:flashlightPose(target.direction)
+                    if pose and typeof(args[5]) == "CFrame" then args[5] = pose end
+                    self.stats.flashlight = self.stats.flashlight + 1
+                    return false, true
+                end
+            end
+        end
+        return false, false
+    end
+    local function hookNetwork()
+        local hook, method = hub:api("hookmetamethod"), hub:api("getnamecallmethod")
+        if not hook or not method then return false end
+        local record = hub.env.VEXED_VD_NETWORK_HOOK
+        if type(record) == "table" and record.installed then
+            record.owner = self
+            scope:add(function() if record.owner == self then record.owner = nil end end)
+            return true
+        end
+        record = {owner = self, installed = true}
+        local wrap = hub:api("newcclosure") or function(fn) return fn end
+        local old
+        local wrapped = wrap(function(remote, ...)
+            local current = record.owner
+            if current and current.scope.alive and method() == "FireServer" then
+                local args = table.pack(...)
+                local ok, block, changed = pcall(current.intercept, current, remote, args)
+                if ok and block then return end
+                if ok and changed then return old(remote, table.unpack(args, 1, args.n)) end
+            end
+            return old(remote, ...)
+        end)
+        local ok, original = pcall(hook, game, "__namecall", wrapped)
+        if not ok or type(original) ~= "function" then return false end
+        old, record.original, record.wrapper = original, original, wrapped
+        hub.env.VEXED_VD_NETWORK_HOOK = record
+        scope:add(function()
+            if record.owner == self then record.owner = nil end
+            -- Never replace a later hook belonging to another script.
+            local getmt = hub:api("getrawmetatable")
+            if getmt then
+                local readable, mt = pcall(getmt, game)
+                if readable and mt and mt.__namecall == wrapped then
+                    local restored = pcall(hook, game, "__namecall", old)
+                    if restored then record.installed = false end
+                end
+            end
+        end)
+        return true
+    end
+    self.capabilities.network = hookNetwork()
+    local paths = {gunFire = "Items.Twist of Fate.Fire", flashActivate = "Items.Flashlight.Activate",
+        look = "Game.UpdateCharacterLook", fall = "Mechanics.Fall", generator = "Generator.SkillCheckEvent",
+        healing = "Healing.SkillCheckEvent", scourge = "KillerPerks.kingscourge.KingScourgeStart",
+        scourgeEnd = "KillerPerks.kingscourge.KingScourgeEnd"}
+    local function challenge(kind, token, character)
+        if character ~= hub.player.Character then return end
+        if self.challenge and self.challenge.kind == kind and self.challenge.token == token then return end
+        self.challenge = {kind = kind, token = token, character = character, at = os.clock()}
+        self.attempted, self.previousOffset = false, nil
+    end
+    function self:refreshRemotes()
+        local root = S.Replicated:FindFirstChild("Remotes")
+        if not root then return end
+        for key, names in pairs(paths) do
+            local remote = path(root, names)
+            if remote and remote:IsA("RemoteEvent") then
+                self.remotes[key] = remote
+                if not self.bound[remote] then
+                    -- Strongly retain each subscribed remote for its observer lifetime.
+                    self.bound[remote] = true
+                    if key == "generator" then scope:connect(remote.OnClientEvent, function(_, _, token, character) challenge("generator", token, character) end)
+                    elseif key == "healing" then scope:connect(remote.OnClientEvent, function(_, token, character) challenge("healing", token, character) end)
+                    elseif key == "scourge" then scope:connect(remote.OnClientEvent, function(_, _, _, token, character) challenge("special", token, character) end)
+                    elseif key == "scourgeEnd" then scope:connect(remote.OnClientEvent, function(_, token, character)
+                        if self.challenge and self.challenge.kind == "special" and self.challenge.token == token and character == hub.player.Character then self.challenge = nil end
+                    end) end
+                end
+            end
+        end
+    end
+    self:refreshRemotes()
+    local function patch(module, key, factory)
+        if not module or type(module[key]) ~= "function" then return false end
+        local seen = self.patches[module]
+        if seen and seen[key] then return true end
+        local original = module[key]
+        local wrapper = factory(original)
+        local ok = pcall(scope.patch, scope, module, key, wrapper)
+        if ok then
+            if not seen then seen = {} self.patches[module] = seen end
+            seen[key] = true
+        end
+        return ok
+    end
+    function self:mountModules()
+        if self.modulesReady or not scope.alive then return end
+        local animations = hub:module("Survivors.SurvivorAnimationsController")
+        local vault = hub:module("Survivors.SurvivorVault")
+        local fov = hub:module("FOVController")
+        local facing = hub:module("Survivors.SurvivorFacing")
+        if fov and self.modules.fov ~= fov then
+            self.native.override, self.native.tween = fov.IsOverrideActive, fov.IsTweening
+            patch(fov, "IsOverrideActive", function(original)
+                return function(...)
+                    if hub.active and hub.cfg.camera.fov then return true end
+                    return original(...)
+                end
+            end)
+        end
+        self.modules.fov = fov
+        self.modules.effects = hub:module("Items.TwistOfFate.TwistoffateEffects")
+        self.capabilities.haste = patch(animations, "_getSpeedBoost", function(original)
+            return function(controller, ...)
+                local amount = original(controller, ...)
+                if enabled("haste") and controller.character == validCharacter() then return amount * 1.03 end
+                return amount
+            end
+        end)
+        local validator = patch(vault, "evaluate", function(original)
+            return function(samples, snapshot, ...)
+                if enabled("fastVault") and validCharacter() and type(snapshot) == "table" and not snapshot.blocked then
+                    return true, "ready", 4
+                end
+                return original(samples, snapshot, ...)
+            end
+        end)
+        local action = patch(animations, "_onVaultAnimation", function(original)
+            return function(controller, point, sprinting, ...)
+                if enabled("fastVault") and controller.character == validCharacter() then sprinting = true end
+                return original(controller, point, sprinting, ...)
+            end
+        end)
+        self.capabilities.fastVault = validator and action
+        self.capabilities.flashFacing = patch(facing, "request", function(original)
+            return function(root, direction, ...)
+                if enabled("flashlight") and self.flashPart and self.flashPart.Parent then
+                    local character = validCharacter()
+                    if character and root == character:FindFirstChild("HumanoidRootPart") then
+                        local target = self:target("flashlight")
+                        if target then direction = target.direction end
+                    end
+                end
+                return original(root, direction, ...)
+            end
+        end)
+        self.modulesReady = animations ~= nil and vault ~= nil and fov ~= nil and facing ~= nil
+    end
+    function self:flashlightStep()
+        local target = enabled("flashlight") and self.flashPart and self.flashPart.Parent
+            and (self.flashPart:GetAttribute("remaining") or 0) > 0 and self:target("flashlight")
+        if target then
+            local arm, pose = self:flashlightPose(target.direction)
+            if arm and pose then
+                if self.ownedArm and self.ownedArm ~= arm then hub:restoreOwned(self.ownedArm, "C0") end
+                self.ownedArm = arm
+                hub:writeOwned(arm, "C0", pose)
+                return
+            end
+        end
+        if self.ownedArm then hub:restoreOwned(self.ownedArm, "C0") self.ownedArm = nil end
+    end
+    function self:release()
+        for key, release in pairs(self.pressed) do pcall(release) self.pressed[key] = nil end
+    end
+    scope:add(function() self:release() self.challenge, self.flashPart = nil, nil end)
+    function self:pulse(key)
+        if self.pressed[key] or down(S.Input, key) then return false end
+        local press, release
+        if key == "MouseButton1" or key == "MouseButton2" then
+            local prefix = key == "MouseButton1" and "mouse1" or "mouse2"
+            press, release = hub:api(prefix .. "press"), hub:api(prefix .. "release")
+        else
+            local vk, kp, kr = vkey(key), hub:api("keypress"), hub:api("keyrelease")
+            if vk and kp and kr then press, release = function() kp(vk) end, function() kr(vk) end end
+        end
+        if not press and S.VirtualInput then
+            local ok, enum = pcall(function() return Enum.KeyCode[key] end)
+            if ok and enum then
+                press = function() S.VirtualInput:SendKeyEvent(true, enum, false, game) end
+                release = function() S.VirtualInput:SendKeyEvent(false, enum, false, game) end
+            end
+        end
+        if not press or not release then return false end
+        local ok = pcall(press)
+        if not ok then return false end
+        self.pressed[key] = release
+        task.delay(.035, function()
+            if self.pressed[key] == release then pcall(release) self.pressed[key] = nil end
+        end)
+        return true
+    end
+    local function visible(object)
+        local node = object
+        while node and node ~= hub.player do
+            if node:IsA("GuiObject") and not node.Visible then return false end
+            if node:IsA("LayerCollector") and not node.Enabled then return false end
+            node = node.Parent
+        end
+        return true
+    end
+    function self:skill(delta, now)
+        if not enabled("generator") and not enabled("healing") and not enabled("special") then return end
+        local character = validCharacter()
+        if not character or S.Input:GetFocusedTextBox() then return end
+        local pg = hub.player:FindFirstChildOfClass("PlayerGui")
+        local gui = pg and pg:FindFirstChild("SkillCheckPromptGui")
+        local check = gui and gui:FindFirstChild("Check")
+        local line, goal = check and check:FindFirstChild("Line"), check and check:FindFirstChild("Goal")
+        if not line or not goal or not visible(check) then
+            self.lastGui, self.lastGoal, self.previousOffset, self.attempted = nil, nil, nil, false
+            return
+        end
+        local context = character:FindFirstChild("CheckInterractable")
+        local kind = self.challenge and self.challenge.character == character and self.challenge.kind
+            or (context and context:GetAttribute("isRepairing") and "generator")
+            or (context and context:GetAttribute("isHealing") and "healing")
+        if not kind or not enabled(kind) then return end
+        if kind == "generator" and (not context or not context:GetAttribute("isRepairing")) then return end
+        if kind == "healing" and (not context or not context:GetAttribute("isHealing")) then return end
+        if self.lastGui ~= check or (kind == "special" and self.lastGoal ~= goal.Rotation) then
+            self.attempted, self.previousOffset = false, nil
+        end
+        self.lastGui, self.lastGoal = check, goal.Rotation
+        local offset = line.Rotation - goal.Rotation
+        local rotationSpeed = 360 / math.max(1.3 * (character:GetAttribute("skillcheckspeed") or 1), .4)
+        if not self.attempted and now - self.lastPulse > .09 and Rules.skill(offset, self.previousOffset, delta, rotationSpeed) then
+            -- Stay inside the actual best-result interval while the native key handler runs.
+            local previous = line.Rotation
+            line.Rotation = goal.Rotation + 109
+            local key = hub.player:GetAttribute("kb_skillcheck") or "Space"
+            if self:pulse(key) then
+                self.attempted, self.lastPulse = true, now
+                self.stats.skill = self.stats.skill + 1
+            else
+                line.Rotation = previous
+                if now - self.lastPulse > 3 then hub:report("skill-input", "Skill-check input is unavailable or its key is already held") self.lastPulse = now end
+            end
+        end
+        self.previousOffset = offset
+    end
+    scope:connect(hub.player.CharacterRemoving, function() self:release() self.challenge, self.flashPart, self.lastGui = nil, nil, nil end)
+    return self
+end
+return Assist
