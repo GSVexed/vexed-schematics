@@ -21,6 +21,7 @@ function Scope:child()
     return child
 end
 function Scope:patch(target, key, wrapper)
+    if not self.alive then return nil end
     local original = target[key]
     target[key] = wrapper
     self:add(function() if target[key] == wrapper then target[key] = original end end)

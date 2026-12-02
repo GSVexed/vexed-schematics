@@ -180,6 +180,8 @@ function Recorder.mount(hub)
             speedBoost = character and character:GetAttribute("speedboost"),menu = hub.ui and hub.ui.window.Visible,
             mouse = tostring(S.Input.MouseBehavior),icon = S.Input.MouseIconEnabled,zoomMin = hub.player.CameraMinZoomDistance,
             zoomMax = hub.player.CameraMaxZoomDistance,fov = camera and camera.FieldOfView,frame = self.frameDelta,
+            cameraType = camera and tostring(camera.CameraType),cameraPosition = camera and camera.CFrame.Position,
+            cameraSubject = camera and camera.CameraSubject,cameraFocus = camera and camera.Focus and camera.Focus.Position,
             highlights = hub.visuals and hub.visuals.highlightCount,aiming = hub.player:GetAttribute("TofAimZoom")})}
         self.ring[#self.ring+1] = sample if #self.ring > 24 then table.remove(self.ring,1) end
         if now < self.burstUntil or now >= (self.nextIdle or 0) then

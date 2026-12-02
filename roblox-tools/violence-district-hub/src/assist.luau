@@ -243,6 +243,7 @@ function Assist.mount(hub)
     end
     self:refreshRemotes()
     local function patch(module, key, factory)
+        if not scope.alive then return false end
         if not module or type(module[key]) ~= "function" then return false end
         local seen = self.patches[module]
         if seen and seen[key] then return true end
@@ -262,14 +263,8 @@ function Assist.mount(hub)
         local vault = hub:module("Survivors.SurvivorVault")
         local fov = hub:module("FOVController")
         local facing = hub:module("Survivors.SurvivorFacing")
-        if fov and self.modules.fov ~= fov then
-            self.native.override, self.native.tween = fov.IsOverrideActive, fov.IsTweening
-            patch(fov, "IsOverrideActive", function(original)
-                return function(...)
-                    if hub.active and hub:roundActive() and hub.cfg.camera.fov then return true end
-                    return original(...)
-                end
-            end)
+        if fov and self.modules.fov~=fov then
+            self.native.override,self.native.tween=fov.IsOverrideActive,fov.IsTweening
         end
         self.modules.fov = fov
         self.modules.keybinds = hub:module("Survivors.KeybindsConfig")

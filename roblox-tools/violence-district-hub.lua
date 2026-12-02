@@ -1,4 +1,4 @@
--- Violence District Hub 2.0.0-rc.3
+-- Violence District Hub 2.0.0-rc.4
 -- Generated from violence-district-hub/src.
 
 local Config = (function()
@@ -127,6 +127,7 @@ function Scope:child()
     return child
 end
 function Scope:patch(target, key, wrapper)
+    if not self.alive then return nil end
     local original = target[key]
     target[key] = wrapper
     self:add(function() if target[key] == wrapper then target[key] = original end end)
@@ -209,9 +210,9 @@ env.VEXED_VD_BOOT = state
 for attempt=1,3 do
     if state.unloaded then break end
     local ok,body = pcall(function()
-        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.3.lua")
+        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/vd-camera-rc4/roblox-tools/violence-district-hub-v2.0.0-rc.4.lua")
     end)
-    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.3",1,true) then
+    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.4",1,true) then
         local chunk,err = loadstring(body)
         if chunk then
             local ran,result = pcall(chunk)
@@ -411,6 +412,8 @@ function Recorder.mount(hub)
             speedBoost = character and character:GetAttribute("speedboost"),menu = hub.ui and hub.ui.window.Visible,
             mouse = tostring(S.Input.MouseBehavior),icon = S.Input.MouseIconEnabled,zoomMin = hub.player.CameraMinZoomDistance,
             zoomMax = hub.player.CameraMaxZoomDistance,fov = camera and camera.FieldOfView,frame = self.frameDelta,
+            cameraType = camera and tostring(camera.CameraType),cameraPosition = camera and camera.CFrame.Position,
+            cameraSubject = camera and camera.CameraSubject,cameraFocus = camera and camera.Focus and camera.Focus.Position,
             highlights = hub.visuals and hub.visuals.highlightCount,aiming = hub.player:GetAttribute("TofAimZoom")})}
         self.ring[#self.ring+1] = sample if #self.ring > 24 then table.remove(self.ring,1) end
         if now < self.burstUntil or now >= (self.nextIdle or 0) then
@@ -569,58 +572,92 @@ return Cursor
 end)()
 
 local Camera = (function()
--- Extend the observed native input module; keep its movement, sensitivity,
--- occlusion and character camera rather than assigning camera transforms.
+-- Native camera callbacks may run in a different script/security context.
+-- Their wrappers read plain cached values only; all hub/UI/engine inspection
+-- happens in our isolated pre-camera step, never inside the native update.
 local Camera = {}
 function Camera.mount(hub)
     local S,scope = hub.S,hub.scope:child()
-    local self = {scope = scope,wheel = 0,ready = false}
-    local function canZoom()
-        local camera = S.Workspace.CurrentCamera
-        if not hub.active or not hub:roundActive() or not hub.cfg.camera.zoom or not hub:isFocused() or not camera or camera.CameraType == Enum.CameraType.Scriptable then return false end
-        if S.Input:GetFocusedTextBox() or (S.Gui and S.Gui.MenuIsOpen) then return false end
-        if hub.cfg.camera.preserveAim and hub.player:GetAttribute("TofAimZoom") then return false end
-        return not hub.ui.window.Visible or (hub.cursor and hub.cursor:cameraHold())
+    local self={scope=scope,wheel=0,ready=false,state={hold=false,zoom=false},stableSince=nil,lastCamera=nil}
+    local function calculate()
+        local camera=S.Workspace.CurrentCamera
+        local character=hub.player.Character
+        local root=character and character:FindFirstChild("HumanoidRootPart")
+        local custom=camera and camera.CameraType~=Enum.CameraType.Scriptable
+        local subject=camera and camera.CameraSubject
+        if not hub.active or not hub:roundActive() or not custom or not subject or not subject.Parent or not root then
+            self.stableSince=nil self.wheel=0 self.state.hold,self.state.zoom=false,false return
+        end
+        if self.lastCamera~=camera or self.lastCharacter~=character then
+            self.lastCamera,self.lastCharacter,self.stableSince=camera,character,nil
+        end
+        self.stableSince=self.stableSince or os.clock()
+        local focused=hub:isFocused()
+        local menu=S.Gui and S.Gui.MenuIsOpen
+        local typing=S.Input:GetFocusedTextBox()~=nil
+        local aiming=hub.cfg.camera.preserveAim and hub.player:GetAttribute("TofAimZoom")==true
+        self.state.hold=not menu and focused and hub.cursor and hub.cursor:cameraHold()==true or false
+        self.state.zoom=hub.cfg.camera.zoom==true and Rules.role(hub.player)=="survivors" and focused
+            and not menu and not typing and not aiming and (not hub.ui.window.Visible or self.state.hold)
+        if not self.state.zoom then self.wheel=0 end
+    end
+    function self:update()
+        local ok,err=pcall(calculate)
+        if not ok then
+            self.state.hold,self.state.zoom=false,false self.stableSince=nil self.wheel=0
+            hub:report("camera-state",err)
+        end
+    end
+    function self:canApply()
+        return self.stableSince~=nil and os.clock()-self.stableSince>=1
     end
     scope:connect(S.Input.InputChanged,function(input,processed)
-        if input.UserInputType ~= Enum.UserInputType.MouseWheel or processed or not canZoom() then return end
-        local z = input.Position.Z
-        if type(z) == "number" and z == z and math.abs(z) < 100 then self.wheel = math.clamp(self.wheel-z,-12,12) end
+        if input.UserInputType~=Enum.UserInputType.MouseWheel or processed then return end
+        self:update()
+        if not self.state.zoom then return end
+        local z=input.Position.Z
+        if type(z)=="number" and z==z and math.abs(z)<100 then self.wheel=math.clamp(self.wheel-z,-12,12) end
     end)
-    scope:connect(S.Input.WindowFocusReleased,function() self.wheel = 0 end)
+    scope:connect(S.Input.WindowFocusReleased,function()
+        self.wheel=0 self.state.hold,self.state.zoom=false,false
+    end)
+    local renderName="VexedVD_CameraState"
+    S.Run:BindToRenderStep(renderName,Enum.RenderPriority.Camera.Value-2,function() self:update() end)
+    scope:add(function()
+        self.state.hold,self.state.zoom=false,false self.wheel=0
+        S.Run:UnbindFromRenderStep(renderName)
+    end)
     function self:mountModule()
-        if not hub:roundActive() then return end
-        local scripts = hub.player:FindFirstChild("PlayerScripts")
-        local module = scripts and hub:module("PlayerModule.CameraModule.CameraInput",scripts)
-        if not module or type(module.getZoomDelta) ~= "function" or type(module.getRotationActivated) ~= "function"
-            or type(module.resetInputForFrameEnd) ~= "function" then return end
-        if self.module == module then return end
+        if not scope.alive or not self:canApply() then return end
+        local scripts=hub.player:FindFirstChild("PlayerScripts")
+        local module=scripts and hub:module("PlayerModule.CameraModule.CameraInput",scripts)
+        if not scope.alive then return end
+        if not module or type(module.getZoomDelta)~="function" or type(module.getRotationActivated)~="function"
+            or type(module.resetInputForFrameEnd)~="function" then return end
+        if self.module==module then return end
         if self.patchScope then self.patchScope:destroy() end
-        local own = scope:child() self.patchScope,self.module = own,module
-        local zoom,rotation,reset,panning = module.getZoomDelta,module.getRotationActivated,module.resetInputForFrameEnd,module.getPanning
+        local own=scope:child() self.patchScope,self.module=own,module
+        local zoom,rotation,reset,panning=module.getZoomDelta,module.getRotationActivated,module.resetInputForFrameEnd,module.getPanning
         own:patch(module,"getZoomDelta",function(...)
-            local amount = zoom(...)
-            -- The captured survivor branch deliberately returns zero. Supply only
-            -- this frame's genuine wheel input when the setting permits it.
-            if canZoom() and Rules.role(hub.player) == "survivors" and amount == 0 then return self.wheel end
+            local amount=zoom(...)
+            if self.state.zoom and amount==0 then return self.wheel end
             return amount
         end)
         own:patch(module,"getRotationActivated",function(...)
-            if hub.cursor and hub.cursor:cameraHold() then return true end
+            if self.state.hold then return true end
             return rotation(...)
         end)
-        if type(panning) == "function" then
+        if type(panning)=="function" then
             own:patch(module,"getPanning",function(...)
-                if hub.cursor and hub.cursor:cameraHold() then return true end
+                if self.state.hold then return true end
                 return panning(...)
             end)
         end
         own:patch(module,"resetInputForFrameEnd",function(...)
-            self.wheel = 0
-            return reset(...)
+            self.wheel=0 return reset(...)
         end)
-        self.ready = true
-        hub:record("camera.native-input-attached",{zoom = true,rightMouse = true},true)
+        self.ready=true
+        hub:record("camera.native-input-attached",{cachedState=true,zoom=true,rightMouse=true},true)
     end
     return self
 end
@@ -1143,6 +1180,7 @@ function Assist.mount(hub)
     end
     self:refreshRemotes()
     local function patch(module, key, factory)
+        if not scope.alive then return false end
         if not module or type(module[key]) ~= "function" then return false end
         local seen = self.patches[module]
         if seen and seen[key] then return true end
@@ -1162,14 +1200,8 @@ function Assist.mount(hub)
         local vault = hub:module("Survivors.SurvivorVault")
         local fov = hub:module("FOVController")
         local facing = hub:module("Survivors.SurvivorFacing")
-        if fov and self.modules.fov ~= fov then
-            self.native.override, self.native.tween = fov.IsOverrideActive, fov.IsTweening
-            patch(fov, "IsOverrideActive", function(original)
-                return function(...)
-                    if hub.active and hub:roundActive() and hub.cfg.camera.fov then return true end
-                    return original(...)
-                end
-            end)
+        if fov and self.modules.fov~=fov then
+            self.native.override,self.native.tween=fov.IsOverrideActive,fov.IsTweening
         end
         self.modules.fov = fov
         self.modules.keybinds = hub:module("Survivors.KeybindsConfig")
@@ -2035,7 +2067,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.3", active = true, S = S, player = player, env = env, scope = Scope.new(),
+local hub = {version = "2.0.0-rc.4", active = true, S = S, player = player, env = env, scope = Scope.new(),
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
@@ -2058,7 +2090,10 @@ hub.cfg, hub.configSource = Config.load(io)
 function hub:report(key, message)
     self.errors[key] = (self.errors[key] or 0) + 1
     self.errorMessages[key] = tostring(message):sub(1,512)
-    if self.errors[key] <= 3 then warn("[VD HUB] " .. tostring(key) .. ": " .. tostring(message)) end
+    if self.errors[key] <= 3 then
+        warn("[VD HUB] " .. tostring(key) .. ": " .. tostring(message))
+        self:record("hub.error",{key=tostring(key),message=self.errorMessages[key],count=self.errors[key]},true)
+    end
 end
 function hub:save()
     self.saveDue = nil
@@ -2162,7 +2197,7 @@ function hub:cameraStep()
     if not camera then return end
     if self.lastOwnedCamera and self.lastOwnedCamera ~= camera then self:restoreOwned(self.lastOwnedCamera, "FieldOfView") end
     self.lastOwnedCamera = camera
-    if not self:roundActive() or camera.CameraType == Enum.CameraType.Scriptable then
+    if not self:roundActive() or camera.CameraType == Enum.CameraType.Scriptable or not self.camera or not self.camera:canApply() then
         self:restoreOwned(player,"CameraMaxZoomDistance")
         self:restoreOwned(camera,"FieldOfView")
         return

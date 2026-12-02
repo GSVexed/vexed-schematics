@@ -168,9 +168,9 @@ local function fixture(options)
     F.originalMouseEnabled = options.freeCursor == true
     F.originalMouseBehavior = options.freeCursor and enum.MouseBehavior.Default or enum.MouseBehavior.LockCenter
     S.UserInputService.MouseIconEnabled, S.UserInputService.MouseBehavior = F.originalMouseEnabled, F.originalMouseBehavior
-    S.RunService.Heartbeat = signal() S.RunService.render = {}
-    function S.RunService:BindToRenderStep(name, _, fn) self.render[name] = fn end
-    function S.RunService:UnbindFromRenderStep(name) self.render[name] = nil end
+    S.RunService.Heartbeat = signal() S.RunService.render = {} S.RunService.renderOrder = {}
+    function S.RunService:BindToRenderStep(name, priority, fn) self.render[name] = fn self.renderOrder[name]=priority end
+    function S.RunService:UnbindFromRenderStep(name) self.render[name] = nil self.renderOrder[name]=nil end
     S.Players.PlayerAdded, S.Players.PlayerRemoving = signal(), signal()
     function S.Players:GetPlayers() return F.players end
     function S.Players:GetPlayerFromCharacter(character) for _, p in ipairs(F.players or {}) do if p.Character == character then return p end end end
@@ -198,7 +198,7 @@ local function fixture(options)
     if not options.lobby then F.character:SetAttribute("RoundScriptsActive",true) end
     F.character.attributes.speedboost = 1.2
     F.camera = create("Camera", "Camera", S.Workspace, {CFrame = cf(0, 5, 8), FieldOfView = 70,
-        CameraType = enum.CameraType.Custom, ViewportSize = vec(1000, 800, 0, "Vector2")})
+        CameraSubject = F.character:FindFirstChildOfClass("Humanoid"), Focus = cf(), CameraType = enum.CameraType.Custom, ViewportSize = vec(1000, 800, 0, "Vector2")})
     function F.camera:WorldToViewportPoint(position) return vec(500 + position.X * 10, 400 - position.Y, 40), true end
     S.Workspace.CurrentCamera = F.camera
     function S.Workspace:Raycast() return F.wall and {Instance = F.wall} or nil end
@@ -365,7 +365,9 @@ local function fixture(options)
         for _, timer in ipairs(self.timers) do if timer.at <= self.time then timer.fn() else remaining[#remaining + 1] = timer end end
         self.timers = remaining
         S.RunService.Heartbeat:Fire(dt or .25)
-        for _, fn in pairs(S.RunService.render) do fn(dt or .25) end
+        local ordered={} for name in pairs(S.RunService.render) do ordered[#ordered+1]=name end
+        table.sort(ordered,function(a,b) return S.RunService.renderOrder[a]<S.RunService.renderOrder[b] end)
+        for _,name in ipairs(ordered) do S.RunService.render[name](dt or .25) end
     end
     function F:fire(remote, ...) return self.meta.__namecall(remote, ...) end
     function F:button(text)
@@ -657,6 +659,7 @@ check(M.services.UserInputService.MouseIconEnabled and M.services.UserInputServi
 M.services.GuiService.MenuIsOpen = false M:step(.016)
 check(not M.services.UserInputService.MouseIconEnabled,"Pause close failed to recover mouse look")
 mh.ui:setVisible(true)
+M:step(1.1) M:step(1.1)
 M.downKeys.MouseButton2=true
 M.services.UserInputService.InputBegan:Fire({UserInputType=enum.UserInputType.MouseButton2},true)
 M:step(.016)
@@ -749,7 +752,8 @@ eh:Destroy() E:assertClean()
 local D,dh,dm,dp=palletFixture(6.2)
 D:hold(false) D:step(.1) check(not D.dropRequests,"Reach exceeded the bounded allowance")
 dh:Destroy() D:assertClean()
-local Z=fixture() local zh=Z:load() zh.ui:setVisible(false)
+local Z=fixture() local nativeFovProbe=Z.native.fov.IsOverrideActive local zh=Z:load() zh.ui:setVisible(false)
+Z:step(.1) Z:step(1.1)
 zh:set({"camera","zoom"},true)
 Z.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseWheel,Position=vec(0,0,-1)},false)
 check(Z.native.cameraInput.getZoomDelta() == 1,"Survivor scroll lock still returned zero")
@@ -764,6 +768,35 @@ check(Z.native.cameraInput.getZoomDelta() == 0,"Zoom input fought normal item ai
 Z.player:SetAttribute("TofAimZoom",nil) zh:set({"camera","zoom"},false)
 Z.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseWheel,Position=vec(0,0,-1)},false)
 check(Z.native.cameraInput.getZoomDelta() == 0,"Disabled zoom unlocked native input")
+zh:set({"camera","zoom"},true)
+Z.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseWheel,Position=vec(0,0,-1)},false)
+check(Z.native.cameraInput.getZoomDelta()==1,"Pending wheel input was not retained")
+Z.camera.CameraType=enum.CameraType.Scriptable zh.camera:update()
+Z.camera.CameraType=enum.CameraType.Custom zh.camera:update()
+check(Z.native.cameraInput.getZoomDelta()==0,"Camera transition replayed stale wheel input")
+local focusProbe=zh.isFocused
+zh.isFocused=function() error("Simulated protected-context failure") end
+local updateOk=pcall(function()
+    Z.native.cameraInput.getRotationActivated()
+    Z.native.cameraInput.getZoomDelta()
+    Z.native.cameraInput.getPanning()
+    Z.camera.CFrame=cf(Z.character:FindFirstChild("HumanoidRootPart").Position)
+end)
+check(updateOk,"Hub inspection escaped into the native camera update")
+zh.camera:update()
+check(not zh.camera.state.zoom and not zh.camera.state.hold,"Failed state inspection left native overrides active")
+local savedCameraError=false
+for _,event in ipairs(zh.recorder.queue) do
+    if event.kind=="hub.error" and event.data.key=="camera-state" then savedCameraError=true end
+end
+check(savedCameraError,"Camera state failure was absent from the bounded recorder")
+zh.isFocused=focusProbe
+zh:set({"camera","fov"},true)
+check(Z.native.fov.IsOverrideActive==nativeFovProbe and not Z.native.fov.IsOverrideActive(),"Custom FOV replaced the game's override status")
+Z.camera.CameraType=enum.CameraType.Scriptable zh.camera:update()
+check(not zh.camera:canApply(),"Scriptable transition retained camera readiness")
+Z.camera.CameraType=enum.CameraType.Custom zh.camera:update()
+check(not zh.camera:canApply(),"New native camera transition skipped the stability interval")
 zh:Destroy() Z:assertClean()
 -- Recorder handles cycles, nonfinite values, invalid bytes, bounded queues and final drains.
 local Q=fixture() local qh=Q:load() local rec=qh.recorder
@@ -835,7 +868,7 @@ check(K.player.CameraMaxZoomDistance==6 and K.camera.FieldOfView==70,"Cold lobby
 check(not K.pg:FindFirstChild("VexedVD_Hub") and kh.ui.host==K.services.CoreGui,"Overlay entered native PlayerGui namespace")
 local native=K.create("ScreenGui","menu",K.pg)
 check(K.pg:FindFirstChildOfClass("ScreenGui")~=kh.ui.gui,"Native first-GUI lookup selected the hub")
-K.character:SetAttribute("RoundScriptsActive",true) K:step(1.1)
+K.character:SetAttribute("RoundScriptsActive",true) K:step(1.1) K:step(1.1)
 check(kh.assist.capabilities.haste and kh.pallet.capable and kh.camera.ready and kh.assist.networkInstalled,"Round start failed to attach deferred support")
 check(K.meta.__namecall==originalMeta,"Gameplay altered the global method dispatcher")
 K.character:SetAttribute("RoundScriptsActive",false) K:step(1.1)
@@ -843,6 +876,7 @@ local oldCalls=#K.calls
 K:fire(K.gunRemote,K.gun,vec(0,0,-1),2)
 check(#K.calls==oldCalls+1 and K.calls[#K.calls].args[2]==vec(0,0,-1),"Returning to lobby kept gameplay interception active")
 kh:Destroy() K:assertClean()
+print("PASS: native camera update survives hub inspection failure; native FOV status preserved; transition readiness reset;")
 print("PASS: cold lobby isolation, protected overlay parenting, deferred round support and typed remote forwarding;")
 print("PASS: overhaul config migration, explicit OFF modes, transparent window adornments, resize/save/clamp and cursor recovery;")
 print("      native pallet action, held-input conflicts, single request, acknowledgements, stun outcomes, bounded reach/rejection;")

@@ -1,10 +1,18 @@
-# Violence District Hub 2.0.0-rc.3
+# Violence District Hub 2.0.0-rc.4 — camera repair candidate
 
-Release candidate for the agreed overhaul. Local fixtures validate code paths, not Roblox rendering or server acceptance. Live validation is recorded separately below.
+This candidate is held on `vd-camera-rc4`; it has not replaced the main release or been installed on the user's PC. Its teleport fallback stays on that candidate branch. Local fixtures validate code paths, not Roblox rendering or server acceptance.
 
-```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.3.lua"))()
-```
+The user reported a stationary camera in an rc.3 Ranked match while their character continued moving. Unloading restored the camera. Treat rc.3 as affected and do not recommend it for Ranked. The separate headphone-output problem persisted after a clean Roblox restart and cleared after a PC restart; no audio settings were changed during this investigation.
+
+## Camera repair and evidence
+
+The previous native CameraInput wrappers called hub/UI inspection from inside the game's camera update. The captured native update has no error boundary before assigning the camera transform, so a failing added call could interrupt camera following. This is a credible failure path, not a proven explanation of the observed freeze: rc.3 diagnostics did not record the camera transform, subject or native exception.
+
+The revised wrappers read plain cached flags and wheel input. An isolated pre-camera callback performs all hub/UI inspection under an error boundary and clears its overrides on failure. The candidate leaves the native FOV override probe unchanged, waits for a valid round camera and subject to remain ready for one second, and yields camera limits/FOV during transitions. It never assigns camera CFrame, Focus, CameraSubject or CameraType. Late module tasks cannot install patches after unload. Camera transition resets also discard stale wheel input.
+
+The quiet recorder now includes camera type, position, focus and subject plus the first three hub errors per category, within its existing limits. Local regressions cover a simulated inspection failure without aborting the native update, failure recording, unchanged native FOV status, readiness reset and stale-wheel disposal. A live match check remains outstanding. No hub was injected or autoexec reinstalled during incident retrieval or candidate preparation.
+
+## Agreed interface and features
 
 Right Shift opens/closes the charcoal/brass menu. Drag the header to move it; drag an edge or corner to resize it. Size, position, visibility and feature choices save automatically. While the menu is open, hold right mouse to look around and release it to return to editing. Scrolling and the scrollbar switch off whenever the current page fits. Appearance contains colours, aura strength, tag size and independent player/object ranges. Every visual row has an explicit OFF option. Players use hollow through-wall outlines and actual usernames; object tags stay above their targets. Transparent window openings use non-physical adornments without changing map parts.
 
@@ -16,9 +24,9 @@ A one-stud edge allowance is attempted only when the ordinary native search fail
 
 The quiet recorder runs alongside the hub without a menu, decompilation, bytecode export, heap scans or chat/key logging. It writes small numbered JSONL checkpoints with checksums and a recoverable manifest. Queued write batches are detached before executor I/O, so events arriving during a yielded write cannot be consumed by an older batch. Queues are bounded to 384 events and a 24-sample ring; sampling/writes back off under load. Storage is capped at 8 MiB per session and four recent sessions when the executor exposes listing/deletion. If those APIs are missing, only the per-session cap can be enforced. Oldest owned sessions rotate; no promise of indefinite retention. Storage failures stop recording after bounded retries and do not stop the hub. It flushes on teleport/unload and records round flags without treating cleanup death flags alone as elimination.
 
-The private retrieval adapter validates identities, schema, game, counts, sizes, checksums and path safety. It collects up to four recent sessions so a match-to-lobby transition does not hide the preceding match. Retrieval occurs after the user reports finishing, into a fresh branch of the already approved private helper repository. The adapter's Windows synthetic test passed on 2026-12-02, including corruption/traversal/bounds rejection and backup identity. No actual match diagnostics were retrieved during that test.
+The private retrieval adapter validates identities, schema, game, counts, sizes, checksums and path safety. It collects up to four recent sessions so a match-to-lobby transition does not hide the preceding match. Retrieval occurs after the user reports finishing, into a fresh branch of the already approved private helper repository. The adapter's Windows synthetic test passed on 2026-12-02, including corruption/traversal/bounds rejection and backup identity. Subsequent retrieval of real lobby/match records succeeded and their transfer hashes were verified. Raw records and captured source remain private.
 
-The bootstrap checks universe `6739698191` before fetching or changing anything, covers all places in that universe, and uses a per-client duplicate/unload guard plus queued teleport fallback. Potassium must be running and attached. The scoped installer uses the existing Potassium autoexec directory and verifies a bootstrap pinned to the reviewed hub commit. It changes no other game's file or Windows startup task. The installer verified the exact installed bytes on 2026-12-02. A subsequent user-reported fresh join was inspected without loading or changing the hub: rc.2 was running with one menu instance, the correct session guard, and a queued teleport fallback. Further Ranked/public teleport coverage remains a live gate.
+The bootstrap checks universe `6739698191` before fetching or changing anything, covers all places in that universe, and uses a per-client duplicate/unload guard plus queued teleport fallback. Potassium must be running and attached. Earlier scoped installations used the existing Potassium autoexec directory and verified a bootstrap pinned to a reviewed hub commit. The user removed autoexec after the rc.3 incident; it remains removed. No candidate bootstrap has been installed. Further Ranked/public teleport coverage remains a live gate.
 
 ## Validation
 
@@ -32,9 +40,9 @@ Live lobby startup of rc.2 succeeded on 2026-12-02 without reported errors. Nati
 
 Versioned 1.x files remain available for rollback, but 1.1.1 has the reported cursor defect. This candidate should be evaluated by itself so overlapping automation does not obscure results.
 
-Generate the pinned bootstrap only after verifying the hub at an immutable commit:
+For a later reviewed release, generate the pinned bootstrap only after verifying its hub at an immutable commit. Do not reuse an rc.3 SHA:
 
-`python roblox-tools/violence-district-hub/build.py --bootstrap-ref 94cfcf95cfc86bc0670ac1caf2eb953c564d5004`
+`python roblox-tools/violence-district-hub/build.py --bootstrap-ref <verified-candidate-commit-sha>`
 
 ## Ranked lobby compatibility repair
 
@@ -42,6 +50,6 @@ The Ranked entry place exposed a separate native menu bootstrap failure before i
 
 Fixtures reproduce a cold lobby, check that no native gameplay modules or network/camera changes occur, preserve native first-ScreenGui discovery, and then verify delayed attachment when a round starts. These changes remove avoidable interference; the precise cause of the original native startup exception was not conclusively isolated by the later method probes.
 
-The rc.1/rc.2 URLs on main are retired forwarding loaders so a previously queued teleport cannot reintroduce either incompatible startup. Their original complete sources remain in their immutable release commits. The current alias and installed bootstrap target rc.3.
+The rc.1/rc.2 URLs on main are retired forwarding loaders to rc.3. Their original complete sources remain in their immutable release commits. The main alias still targets rc.3, which is affected by the reported match camera regression. The rc.4 candidate has not been promoted through any of those URLs.
 
-The replacement loader was installed and its exact bytes verified. The failed native Ranked startup was recovered in the existing lobby, then the user performed a fresh Ranked-lobby entry and confirmed that the menu, perks and items looked normal. This validates the reported lobby regression; match-only movement/aim/pallet/skill-check outcomes remain separate tests.
+The rc.3 loader's installed bytes were verified. The failed native Ranked startup was recovered in the existing lobby, then the user performed a fresh Ranked-lobby entry and confirmed that the menu, perks and items looked normal. That validated the lobby repair only; the later match camera freeze remains a release blocker until checked in game. Match-only movement/aim/pallet/skill-check outcomes also remain separate tests.

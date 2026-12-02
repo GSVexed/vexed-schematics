@@ -11,7 +11,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.3", active = true, S = S, player = player, env = env, scope = Scope.new(),
+local hub = {version = "2.0.0-rc.4", active = true, S = S, player = player, env = env, scope = Scope.new(),
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
@@ -34,7 +34,10 @@ hub.cfg, hub.configSource = Config.load(io)
 function hub:report(key, message)
     self.errors[key] = (self.errors[key] or 0) + 1
     self.errorMessages[key] = tostring(message):sub(1,512)
-    if self.errors[key] <= 3 then warn("[VD HUB] " .. tostring(key) .. ": " .. tostring(message)) end
+    if self.errors[key] <= 3 then
+        warn("[VD HUB] " .. tostring(key) .. ": " .. tostring(message))
+        self:record("hub.error",{key=tostring(key),message=self.errorMessages[key],count=self.errors[key]},true)
+    end
 end
 function hub:save()
     self.saveDue = nil
@@ -138,7 +141,7 @@ function hub:cameraStep()
     if not camera then return end
     if self.lastOwnedCamera and self.lastOwnedCamera ~= camera then self:restoreOwned(self.lastOwnedCamera, "FieldOfView") end
     self.lastOwnedCamera = camera
-    if not self:roundActive() or camera.CameraType == Enum.CameraType.Scriptable then
+    if not self:roundActive() or camera.CameraType == Enum.CameraType.Scriptable or not self.camera or not self.camera:canApply() then
         self:restoreOwned(player,"CameraMaxZoomDistance")
         self:restoreOwned(camera,"FieldOfView")
         return
