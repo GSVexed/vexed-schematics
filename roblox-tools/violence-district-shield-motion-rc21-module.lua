@@ -145,8 +145,9 @@ function M.mount(hub)
             scope:connect(response.OnClientEvent,function(...)
                 local values,_,seq=argsInfo(...)
                 local nowAck=os.clock()
-                if values[1]==false then self.last="Server denied rush" return end
-                if values[1]~=true or values[3]~=hub.player.Character then return end
+                if values[3]~=hub.player.Character then return end
+                local accepted=values[1]==true
+                if values[1]~=true and values[1]~=false then return end
                 local serverValue=values[2]
                 if validNumber(serverValue) then
                     self.cooldownRaw=serverValue
@@ -161,8 +162,16 @@ function M.mount(hub)
                     numeric=validNumber(serverValue),
                     value=validNumber(serverValue) and serverValue or nil,
                     likelySeconds=validNumber(serverValue) and serverValue>0 and serverValue<600 or false,
+                    accepted=accepted,
                     note="This is the server-supplied cooldown argument, not a locally changed timer"
                 },true)
+                if not accepted then
+                    self.last="Server denied shield rush"
+                    hub:record("shield.cooldown-rush-rejected",{
+                        value=validNumber(serverValue) and serverValue or nil,
+                        note="Native rejection; may indicate cooldown or other gating"},true)
+                    return
+                end
                 local a=self.rush
                 if a and seq~=nil and a.sequence~=nil and seq~=a.sequence then
                     hub:record("shield.early-unmatched-rush",{sequenceKnown=true},false) return
