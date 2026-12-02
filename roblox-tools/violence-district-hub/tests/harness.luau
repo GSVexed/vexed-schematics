@@ -112,10 +112,13 @@ local function fixture(options)
     options = options or {}
     local F = {time = 0, timers = {}, files = {}, jsonValues = {}, calls = {}, created = {}, keyEvents = {}, downKeys = {}, services = {}, objects = {}, focused = true}
     local env
+    F.fireServerFunction=function(remote,...) F.calls[#F.calls+1]={remote=remote,args=table.pack(...)} return "forwarded" end
+    F.fireServerDispatch=F.fireServerFunction
     local function create(class, name, parent, properties)
         local values = {ClassName = class, Name = name or class, Parent = nil, Visible = true, Enabled = true, Text = "", Size = udim2(0, 100, 0, 30), Position = udim2(0, 0, 0, 0),
             AnchorPoint = vec(0, 0, 0, "Vector2"), Scale = 1, Rotation = 0, Health = 100, WalkSpeed = 16, MoveDirection = vec(), AssemblyLinearVelocity = vec(), Transparency = 0, LocalTransparencyModifier = 0, CFrame = cf(), Transform = cf(), C0 = cf(), C1 = cf()}
         for k, v in pairs(properties or {}) do values[k] = v end
+        if class == "RemoteEvent" then values.FireServer=F.fireServerFunction end
         local object = {values = values, children = {}, attributes = {}, tags = {}, signals = {}}
         for _, name in ipairs(signalNames) do values[name] = signal() end
         setmetatable(object, {__index = function(self, key)
@@ -155,7 +158,7 @@ local function fixture(options)
     F.game = create("DataModel", "game", nil, {GameId = options.wrongGame and 1 or 6739698191})
     function F.game:IsLoaded() return true end
     function F.game:GetService(name) return assert(F.services[name], name) end
-    for _, name in ipairs({"Players", "ReplicatedStorage", "Workspace", "RunService", "CollectionService", "UserInputService", "HttpService", "ContextActionService", "VirtualInputManager", "GuiService"}) do
+    for _, name in ipairs({"Players", "ReplicatedStorage", "Workspace", "RunService", "CollectionService", "UserInputService", "HttpService", "ContextActionService", "VirtualInputManager", "GuiService", "CoreGui"}) do
         F.services[name] = create(name, name, F.game)
     end
     local S = F.services
@@ -192,6 +195,7 @@ local function fixture(options)
     end
     F.character = character(F.player, 0) F.enemy = character(F.killer, -30) F.ally = character(F.friend, -15)
     F.context = create("LocalScript", "CheckInterractable", F.character)
+    if not options.lobby then F.character:SetAttribute("RoundScriptsActive",true) end
     F.character.attributes.speedboost = 1.2
     F.camera = create("Camera", "Camera", S.Workspace, {CFrame = cf(0, 5, 8), FieldOfView = 70,
         CameraType = enum.CameraType.Custom, ViewportSize = vec(1000, 800, 0, "Vector2")})
@@ -342,9 +346,13 @@ local function fixture(options)
         delay = function(dt, fn) F.timers[#F.timers + 1] = {at = F.time + dt, fn = fn} end, wait = function() end}
     env.print, env.warn = function() end, function() end
     env.decompile, env.getgc = function() error("In-game introspection is forbidden") end, function() error("Heap scans are forbidden") end
-    F.meta = {__namecall = function(remote, ...) F.calls[#F.calls + 1] = {remote = remote, args = table.pack(...)} return "forwarded" end}
+    F.meta = {__namecall = function(remote,...) return F.fireServerDispatch(remote,...) end}
     env.hookmetamethod = function(_, _, fn) local old = F.meta.__namecall F.meta.__namecall = fn return old end
-    if options.noHook then env.hookmetamethod = false end
+    env.hookfunction=function(target,wrapper)
+        check(target == F.fireServerFunction,"Hooked an unrelated function")
+        local original=F.fireServerDispatch F.fireServerDispatch=wrapper return original
+    end
+    if options.noHook then env.hookmetamethod=false env.hookfunction=false end
     env.getnamecallmethod, env.newcclosure, env.getrawmetatable = function() return "FireServer" end, function(fn) return fn end, function() return F.meta end
     F.env = env
     function F:load()
@@ -370,7 +378,7 @@ local function fixture(options)
     end
     function F:assertClean()
         check(next(S.RunService.render) == nil and next(S.ContextActionService.actions) == nil, "Render/key listeners survived unload")
-        check(not S.Workspace:FindFirstChild("VexedVD_Visuals") and not self.pg:FindFirstChild("VexedVD_Hub"), "UI survived unload")
+        check(not S.Workspace:FindFirstChild("VexedVD_Visuals") and not self.pg:FindFirstChild("VexedVD_Hub") and not S.CoreGui:FindFirstChild("VexedVD_Hub"), "UI survived unload")
         check(S.UserInputService.MouseIconEnabled == self.originalMouseEnabled and S.UserInputService.MouseBehavior == self.originalMouseBehavior,
             "Menu cursor state survived unload")
     end
@@ -629,7 +637,7 @@ R:step(.1) recovery:Destroy() R:assertClean()
 local N = fixture({noHook = true}) local unsupported = N:load()
 check(unsupported.active and not unsupported.assist.capabilities.network and not unsupported:canEnable({"assist", "gun"}, true), "Unavailable hook was presented as supported")
 unsupported:Destroy() N:assertClean()
-local C = fixture({freeCursor = true}) C.services.GuiService.MenuIsOpen = true local cursor = C:load()
+local C = fixture({freeCursor = true,lobby = true}) C.services.GuiService.MenuIsOpen = true local cursor = C:load()
 cursor.ui:setVisible(false)
 check(C.services.UserInputService.MouseIconEnabled and C.services.UserInputService.MouseBehavior == enum.MouseBehavior.Default,
     "Closing the hub disabled a cursor belonging to the game's own menu")
@@ -810,6 +818,32 @@ T:assertClean()
 local U=fixture({wrongGame=true}) local ub=assert(U.env.loadstring(BOOTSTRAP))()
 assert(U.env.loadstring(ub.source))()
 check(not U.httpCount and not U.queueCount and next(U.files) == nil,"Autoexec touched another game")
+-- A cold Ranked lobby must receive no gameplay module requires or camera writes.
+local K=fixture({lobby=true,freeCursor=true})
+local required={}
+local originalRequire=K.env.require
+K.env.require=function(object) required[#required+1]=object return originalRequire(object) end
+local originalMeta=K.meta.__namecall
+local kh=K:load()
+for _,name in ipairs({"gun","flashlight","pallet","fastVault","haste","skillCheck","noFall"}) do
+    check(kh:canEnable({"assist",name},true),"Lobby cannot save a pending option: "..name)
+    kh:set({"assist",name},true)
+end
+kh:set({"camera","zoom"},true) kh:set({"camera","fov"},true) K:step(2)
+check(#required==0 and K.meta.__namecall==originalMeta and K.fireServerDispatch==K.fireServerFunction,"Cold lobby attached gameplay/global hooks")
+check(K.player.CameraMaxZoomDistance==6 and K.camera.FieldOfView==70,"Cold lobby camera was overridden")
+check(not K.pg:FindFirstChild("VexedVD_Hub") and kh.ui.host==K.services.CoreGui,"Overlay entered native PlayerGui namespace")
+local native=K.create("ScreenGui","menu",K.pg)
+check(K.pg:FindFirstChildOfClass("ScreenGui")~=kh.ui.gui,"Native first-GUI lookup selected the hub")
+K.character:SetAttribute("RoundScriptsActive",true) K:step(1.1)
+check(kh.assist.capabilities.haste and kh.pallet.capable and kh.camera.ready and kh.assist.networkInstalled,"Round start failed to attach deferred support")
+check(K.meta.__namecall==originalMeta,"Gameplay altered the global method dispatcher")
+K.character:SetAttribute("RoundScriptsActive",false) K:step(1.1)
+local oldCalls=#K.calls
+K:fire(K.gunRemote,K.gun,vec(0,0,-1),2)
+check(#K.calls==oldCalls+1 and K.calls[#K.calls].args[2]==vec(0,0,-1),"Returning to lobby kept gameplay interception active")
+kh:Destroy() K:assertClean()
+print("PASS: cold lobby isolation, protected overlay parenting, deferred round support and typed remote forwarding;")
 print("PASS: overhaul config migration, explicit OFF modes, transparent window adornments, resize/save/clamp and cursor recovery;")
 print("      native pallet action, held-input conflicts, single request, acknowledgements, stun outcomes, bounded reach/rejection;")
 print("      recorder serialization, queue bounds, yielded-write isolation, multiple-part final drain and storage failure isolation;")

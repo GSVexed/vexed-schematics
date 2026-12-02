@@ -40,6 +40,7 @@ function Pallet.mount(hub)
         extensionRejected = setmetatable({},{__mode="k"}),ping = .06,nextPing = 0,held = false,stats = {requests = 0,accepted = 0,rejected = 0,stuns = 0,trades = 0},remoteScopes = {}}
     local function record(kind,data,important) hub:record("pallet."..kind,data,important) end
     function self:mountModules()
+        if not hub:roundActive() then return end
         self.actions = hub:module("Survivors.SurvivorActions")
         self.proximityModule = hub:module("Survivors.SurvivorProximity")
         self.config = hub:module("Survivors.SurvivorConfig")
@@ -86,7 +87,7 @@ function Pallet.mount(hub)
         return true
     end
     function self:armed()
-        if not hub.active or not hub.cfg.assist.pallet or not hub:isFocused() or not hub.ui or hub.ui.window.Visible or S.Input:GetFocusedTextBox() then return false end
+        if not hub.active or not hub:roundActive() or not hub.cfg.assist.pallet or not hub:isFocused() or not hub.ui or hub.ui.window.Visible or S.Input:GetFocusedTextBox() then return false end
         if hub.cursor and hub.cursor.nativeMenu() then return false end
         return self.held and S.Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
     end

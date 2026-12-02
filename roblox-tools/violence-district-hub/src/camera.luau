@@ -6,7 +6,7 @@ function Camera.mount(hub)
     local self = {scope = scope,wheel = 0,ready = false}
     local function canZoom()
         local camera = S.Workspace.CurrentCamera
-        if not hub.active or not hub.cfg.camera.zoom or not hub:isFocused() or not camera or camera.CameraType == Enum.CameraType.Scriptable then return false end
+        if not hub.active or not hub:roundActive() or not hub.cfg.camera.zoom or not hub:isFocused() or not camera or camera.CameraType == Enum.CameraType.Scriptable then return false end
         if S.Input:GetFocusedTextBox() or (S.Gui and S.Gui.MenuIsOpen) then return false end
         if hub.cfg.camera.preserveAim and hub.player:GetAttribute("TofAimZoom") then return false end
         return not hub.ui.window.Visible or (hub.cursor and hub.cursor:cameraHold())
@@ -18,6 +18,7 @@ function Camera.mount(hub)
     end)
     scope:connect(S.Input.WindowFocusReleased,function() self.wheel = 0 end)
     function self:mountModule()
+        if not hub:roundActive() then return end
         local scripts = hub.player:FindFirstChild("PlayerScripts")
         local module = scripts and hub:module("PlayerModule.CameraModule.CameraInput",scripts)
         if not module or type(module.getZoomDelta) ~= "function" or type(module.getRotationActivated) ~= "function"

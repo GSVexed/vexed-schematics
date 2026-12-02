@@ -30,7 +30,7 @@ function Assist.mount(hub)
         flashPart = nil, challenge = nil, lastGui = nil, lastGoal = nil, previousOffset = nil,
         attempted = false, lastPulse = -10, pressed = {}, native = {}, patches = {}, targetCache = {},
         stats = {gun = 0, flashlight = 0, skill = 0, falls = 0}}
-    local function enabled(name) return hub.active and hub.cfg.assist[name] == true end
+    local function enabled(name) return hub.active and hub:roundActive() and hub.cfg.assist[name] == true end
     local function validCharacter()
         local character = hub.player.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -110,7 +110,7 @@ function Assist.mount(hub)
         return arm, unyaw:Inverse() * neutral * CFrame.Angles(0, 0, pitch)
     end
     function self:intercept(remote, args)
-        if not hub.active then return false, false end
+        if not hub.active or not hub:roundActive() then return false, false end
         if remote == self.remotes.genResult or remote == self.remotes.healResult or remote == self.remotes.scourgeHit then
             local special = remote == self.remotes.scourgeHit
             local character = args[special and 4 or remote == self.remotes.genResult and 6 or 5]
@@ -170,49 +170,45 @@ function Assist.mount(hub)
         end
         return false, false
     end
-    local function hookNetwork()
-        local hook, method = hub:api("hookmetamethod"), hub:api("getnamecallmethod")
-        if not hook or not method then return false end
-        local function detach(record)
-            if record.owner ~= self then return end
-            record.owner = nil
-            local getmt = hub:api("getrawmetatable")
-            if getmt then
-                local readable, mt = pcall(getmt, game)
-                if readable and mt and mt.__namecall == record.wrapper then
-                    local restored = pcall(hook, game, "__namecall", record.original)
-                    if restored then record.installed = false end
+    function self:mountNetwork()
+        if self.networkInstalled or not hub:roundActive() then return self.networkInstalled end
+        local hook=hub:api("hookfunction")
+        if not hook then self.capabilities.network=false return false end
+        local remote=self.remotes.gunFire or self.remotes.fall or self.remotes.look or self.remotes.genResult
+        if not remote or type(remote.FireServer) ~= "function" then return false end
+        -- Use the typed method, not the global __namecall dispatcher. Nested game
+        -- method calls cannot change which native operation the saved method invokes.
+        local target=remote.FireServer
+        local records=hub.env.VEXED_VD_FIRE_HOOKS
+        if type(records) ~= "table" then records={} hub.env.VEXED_VD_FIRE_HOOKS=records end
+        local record=records[target]
+        if not record then
+            record={target=target}
+            local old
+            local wrap=hub:api("newcclosure") or function(fn) return fn end
+            local wrapper=wrap(function(object,...)
+                local owner=record.owner
+                if owner and owner.scope.alive then
+                    local args=table.pack(...)
+                    local ok,block,changed=pcall(owner.intercept,owner,object,args)
+                    if ok and block then return end
+                    if ok and changed then return old(object,table.unpack(args,1,args.n)) end
                 end
-            end
+                return old(object,...)
+            end)
+            local ok,original=pcall(hook,target,wrapper)
+            if not ok or type(original) ~= "function" then self.capabilities.network=false return false end
+            old,record.original,record.wrapper=original,original,wrapper
+            records[target]=record
         end
-        local record = hub.env.VEXED_VD_NETWORK_HOOK
-        if type(record) == "table" and record.installed then
-            record.owner = self
-            scope:add(function() detach(record) end)
-            return true
-        end
-        record = {owner = self, installed = true}
-        local wrap = hub:api("newcclosure") or function(fn) return fn end
-        local old
-        local wrapped = wrap(function(remote, ...)
-            local current = record.owner
-            if current and current.scope.alive and method() == "FireServer" then
-                local args = table.pack(...)
-                local ok, block, changed = pcall(current.intercept, current, remote, args)
-                if ok and block then return end
-                if ok and changed then return old(remote, table.unpack(args, 1, args.n)) end
-            end
-            return old(remote, ...)
-        end)
-        local ok, original = pcall(hook, game, "__namecall", wrapped)
-        if not ok or type(original) ~= "function" then return false end
-        old, record.original, record.wrapper = original, original, wrapped
-        hub.env.VEXED_VD_NETWORK_HOOK = record
-        -- Never replace a later hook belonging to another script.
-        scope:add(function() detach(record) end)
+        record.owner=self self.networkInstalled=true self.capabilities.network=true
+        -- Reuse one inert forwarding hook after unload; restoring a shared method
+        -- blindly could remove a hook installed later by another script.
+        scope:add(function() if record.owner==self then record.owner=nil end end)
+        hub:record("network.typed-method-attached",{},true)
         return true
     end
-    self.capabilities.network = hookNetwork()
+    self.capabilities.network=hub:api("hookfunction") ~= nil
     local paths = {gunFire = "Items.Twist of Fate.Fire", flashActivate = "Items.Flashlight.Activate",
         look = "Game.UpdateCharacterLook", fall = "Mechanics.Fall", generator = "Generator.SkillCheckEvent",
         healing = "Healing.SkillCheckEvent", scourge = "KillerPerks.kingscourge.KingScourgeStart",
@@ -260,7 +256,8 @@ function Assist.mount(hub)
         return ok
     end
     function self:mountModules()
-        if self.modulesReady or not scope.alive then return end
+        if self.modulesReady or not scope.alive or not hub:roundActive() then return end
+        self:mountNetwork()
         local animations = hub:module("Survivors.SurvivorAnimationsController")
         local vault = hub:module("Survivors.SurvivorVault")
         local fov = hub:module("FOVController")
@@ -269,7 +266,7 @@ function Assist.mount(hub)
             self.native.override, self.native.tween = fov.IsOverrideActive, fov.IsTweening
             patch(fov, "IsOverrideActive", function(original)
                 return function(...)
-                    if hub.active and hub.cfg.camera.fov then return true end
+                    if hub.active and hub:roundActive() and hub.cfg.camera.fov then return true end
                     return original(...)
                 end
             end)

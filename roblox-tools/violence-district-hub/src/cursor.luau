@@ -5,16 +5,8 @@ function Cursor.mount(hub)
     local self = {open = false, held = false, nativeEmote = false, nextScan = 0, nativeModal = false}
     local input = S.Input
     local function gameplay()
-        local character = hub.player.Character
-        if not character or not character.Parent or hub.player:GetAttribute("IsDead") or hub.player:GetAttribute("HasEscaped")
-            or hub.player:GetAttribute("spectate") then return false end
-        local camera = S.Workspace.CurrentCamera
-        if camera and camera.CameraType == Enum.CameraType.Scriptable then return false end
-        local smooth = character:FindFirstChild("SmoothCamera")
-        local interact = character:FindFirstChild("CheckInterractable")
-        return character:GetAttribute("RoundScriptsActive") == true or character:HasTag("PlayingRound")
-            or (smooth ~= nil and smooth.Enabled ~= false)
-            or (Rules.role(hub.player) ~= nil and interact ~= nil and interact.Enabled ~= false)
+        local camera=S.Workspace.CurrentCamera
+        return hub:roundActive() and (not camera or camera.CameraType ~= Enum.CameraType.Scriptable)
     end
     self.gameplay = gameplay
     local function nativeMenu(ignoreHubText)

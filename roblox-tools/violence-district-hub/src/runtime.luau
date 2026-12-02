@@ -11,7 +11,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.2", active = true, S = S, player = player, env = env, scope = Scope.new(),
+local hub = {version = "2.0.0-rc.3", active = true, S = S, player = player, env = env, scope = Scope.new(),
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
@@ -76,6 +76,14 @@ function hub:isFocused()
     end
     return self.focused
 end
+function hub:roundActive()
+    local character=self.player.Character
+    if not character or not character.Parent or self.player:GetAttribute("spectate") or self.player:GetAttribute("IsDead")
+        or self.player:GetAttribute("HasEscaped") or self.player:GetAttribute("RankedFinishOrder") then return false end
+    if not Rules.role(self.player) then return false end
+    if S.Replicated:GetAttribute("RoundInProgress") == false then return false end
+    return character:GetAttribute("RoundScriptsActive") == true or character:HasTag("PlayingRound")
+end
 function hub:module(names,root)
     local object = root or S.Replicated:FindFirstChild("Modules")
     for name in names:gmatch("[^.]+") do object = object and object:FindFirstChild(name) end
@@ -94,11 +102,14 @@ function hub:canEnable(keys, wanted)
         return cap.network == true, "This executor does not expose the required aim / fall hook."
     end
     if name == "flashlight" then
+        if not self:roundActive() then return cap.network == true,"The executor aim hook is unavailable." end
         return cap.network == true and cap.flashFacing == true, "Flashlight support is unavailable or still preparing."
     end
     if name == "haste" or name == "fastVault" then
+        if not self:roundActive() then return true end
         return cap[name] == true, "Movement support is unavailable or still preparing."
     end
+    if name == "pallet" and not self:roundActive() then return true end
     if name == "pallet" then return self.pallet and self.pallet.capable == true, "Pallet support is unavailable or still preparing." end
     if name == "skillCheck" then
         local supported = S.VirtualInput ~= nil or (self:api("keypress") and self:api("keyrelease"))
@@ -127,7 +138,11 @@ function hub:cameraStep()
     if not camera then return end
     if self.lastOwnedCamera and self.lastOwnedCamera ~= camera then self:restoreOwned(self.lastOwnedCamera, "FieldOfView") end
     self.lastOwnedCamera = camera
-    if camera.CameraType == Enum.CameraType.Scriptable then return end
+    if not self:roundActive() or camera.CameraType == Enum.CameraType.Scriptable then
+        self:restoreOwned(player,"CameraMaxZoomDistance")
+        self:restoreOwned(camera,"FieldOfView")
+        return
+    end
     if self.cfg.camera.zoom then self:writeOwned(player, "CameraMaxZoomDistance", math.max(player.CameraMinZoomDistance, self.cfg.camera.zoomDistance))
     else self:restoreOwned(player, "CameraMaxZoomDistance") end
     local native, modules = self.assist and self.assist.native, self.assist and self.assist.modules
@@ -165,7 +180,7 @@ function hub:GetReport()
     return {version = self.version, running = self.active, settings_source = self.configSource,
         capabilities = self.assist and self.assist.capabilities, actions = self.assist and self.assist.stats,
         highlights = self.visuals and self.visuals.highlightCount, errors = self.errors, errorMessages = self.errorMessages,
-        pallet = self.pallet and self.pallet.stats, palletSupported = self.pallet and self.pallet.capable == true, cameraInputSupported = self.camera and self.camera.ready == true, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped,failures = self.recorder.failures,
+        pallet = self.pallet and self.pallet.stats, palletSupported = self.pallet and self.pallet.capable == true, cameraInputSupported = self.camera and self.camera.ready == true, roundActive = self:roundActive(), uiHost = self.ui and self.ui.host.ClassName, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped,failures = self.recorder.failures,
             backoff = self.recorder.backoff,events = self.recorder.events,queue = #self.recorder.queue,
             stepSeconds = self.recorder.cpu,recordSeconds = self.recorder.recordCpu,flushSeconds = self.recorder.flushSeconds,
             maxStepSeconds = self.recorder.maxCpu,maxFlushSeconds = self.recorder.maxFlushSeconds}}
@@ -220,6 +235,7 @@ local ok, failure = xpcall(function()
     end, false, 4500, Enum.UserInputType.Keyboard)
     local renderName = "VexedVD_Render"
     local function prepareModules()
+        if not hub:roundActive() then return end
         if hub.assist.moduleTask or (hub.assist.modulesReady and hub.pallet.capable and hub.camera.ready) then return end
         hub.assist.moduleTask = true
         task.spawn(function()
@@ -259,6 +275,7 @@ local ok, failure = xpcall(function()
         if now >= hub.nextMaintenance then
             hub.nextMaintenance = now + 1
             hub.assist:refreshRemotes()
+            hub.assist:mountNetwork()
             hub.pallet:refreshRemotes()
             prepareModules()
             local camera = S.Workspace.CurrentCamera

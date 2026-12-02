@@ -49,10 +49,15 @@ function Ui.mount(hub)
             BackgroundColor3 = C.off, BorderSizePixel = 0, Font = Enum.Font.GothamMedium, TextSize = 10,
             TextColor3 = C.text, AutoButtonColor = true, Modal = false},parent),6)
     end
-    local pg = hub.player:FindFirstChildOfClass("PlayerGui") or hub.player:WaitForChild("PlayerGui",10)
-    assert(pg,"PlayerGui unavailable")
+    -- Keep the overlay outside the game's PlayerGui initialization namespace.
+    local host
+    local getUI=hub:api("gethui")
+    if getUI then local ok,value=pcall(getUI) if ok and typeof(value)=="Instance" then host=value end end
+    if not host then local ok,value=pcall(game.GetService,game,"CoreGui") if ok then host=value end end
+    assert(host and not host:IsA("PlayerGui"),"Protected UI host unavailable")
+    self.host=host
     local gui = make("ScreenGui", {Name = "VexedVD_Hub",ResetOnSpawn = false,IgnoreGuiInset = true,DisplayOrder = 475,
-        ZIndexBehavior = Enum.ZIndexBehavior.Sibling},pg)
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling},host)
     self.gui = gui
     scope:add(function() gui:Destroy() end)
     local shadow=round(make("Frame",{Name="Shadow",AnchorPoint=Vector2.new(.5,.5),BackgroundColor3=Color3.fromRGB(0,0,0),

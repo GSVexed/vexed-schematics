@@ -1,9 +1,9 @@
-# Violence District Hub 2.0.0-rc.2
+# Violence District Hub 2.0.0-rc.3
 
 Release candidate for the agreed overhaul. Local fixtures validate code paths, not Roblox rendering or server acceptance. Live validation is recorded separately below.
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.2.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.3.lua"))()
 ```
 
 Right Shift opens/closes the charcoal/brass menu. Drag the header to move it; drag an edge or corner to resize it. Size, position, visibility and feature choices save automatically. While the menu is open, hold right mouse to look around and release it to return to editing. Scrolling and the scrollbar switch off whenever the current page fits. Appearance contains colours, aura strength, tag size and independent player/object ranges. Every visual row has an explicit OFF option. Players use hollow through-wall outlines and actual usernames; object tags stay above their targets. Transparent window openings use non-physical adornments without changing map parts.
@@ -35,3 +35,9 @@ Versioned 1.x files remain available for rollback, but 1.1.1 has the reported cu
 Generate the pinned bootstrap only after verifying the hub at an immutable commit:
 
 `python roblox-tools/violence-district-hub/build.py --bootstrap-ref d23f4c81f526bd54538823e68c6f7351cac37fc2`
+
+## Ranked lobby compatibility repair
+
+The Ranked entry place exposed a separate native menu bootstrap failure before its controllers initialized. rc.3 moves the overlay into the executor's protected UI host/CoreGui, defers gameplay module loading and input hooks until a real round, and yields camera/FOV control in lobbies. Settings remain editable and saved before the round. Remote interception now uses the typed FireServer method and never installs a global namecall dispatcher hook. An inert forwarding method hook can be reused after unload so cleanup does not erase later third-party hooks.
+
+Fixtures reproduce a cold lobby, check that no native gameplay modules or network/camera changes occur, preserve native first-ScreenGui discovery, and then verify delayed attachment when a round starts. These changes remove avoidable interference; the precise cause of the original native startup exception was not conclusively isolated by the later method probes.
