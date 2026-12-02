@@ -2512,7 +2512,11 @@ function ShieldSteer.mount(hub)
         -- Detect whether the game's controller supplied a fresh speed. If
         -- this is our own previously written vector, retain the original
         -- baseline instead of compounding a percentage boost every frame.
-        if not self.lastApplied or (native-self.lastApplied).Magnitude>=.1 then
+        -- A direction or Y change alone does not imply a fresh native
+        -- speed. Compare horizontal magnitudes so a changed heading cannot
+        -- accidentally compound the previously requested boost.
+        local previousRequested=self.lastApplied and flat(self.lastApplied).Magnitude
+        if not previousRequested or math.abs(observedSpeed-previousRequested)>=.09 then
             self.nativeSpeed=observedSpeed
             self.charge=observedSpeed>=19
         end
