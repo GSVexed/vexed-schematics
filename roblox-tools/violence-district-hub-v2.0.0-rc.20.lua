@@ -2963,6 +2963,7 @@ function Ui.mount(hub)
         if self.slider then hub:save() end self.slider = nil self:closePalette()
         if self.pageScope then self.pageScope:destroy() end self.pageScope = scope:child()
         table.clear(self.rows) table.clear(self.layouts)
+        self.shieldStatusLabel,self.shieldEvidenceLabel=nil,nil
         for _,child in ipairs(body:GetChildren()) do child:Destroy() end
         body.CanvasPosition = Vector2.new()
         for page,tab in pairs(tabs) do
@@ -3011,7 +3012,11 @@ function Ui.mount(hub)
             number(499,"Shield stun-ready target",{"assist","shieldChargeSeconds"},1,3,.1,false," s")
             label(body,"During shield rush, press H after target time to request an early Charge.",3,555,510,18,10,C.dim)
             label(body,"Native bar is a CLIENT display, not proof of a shorter server stun gate.",3,580,510,18,10,C.dim)
-            body.CanvasSize = UDim2.fromOffset(0,614)
+            local shieldStatus=label(body,"Shield: awaiting native controller / server result",3,608,510,22,11,C.accent)
+            local shieldEvidence=label(body,"Verified early stun: NO (requires server feedback)",3,634,510,19,10,C.dim)
+            layout(function(w) shieldStatus.Size=UDim2.fromOffset(w-15,22) shieldEvidence.Size=UDim2.fromOffset(w-15,19) end)
+            self.shieldStatusLabel,self.shieldEvidenceLabel=shieldStatus,shieldEvidence
+            body.CanvasSize = UDim2.fromOffset(0,674)
         else
             toggle(0,"Zoom unlocker",nil,{"camera","zoom"})
             number(54,"Maximum zoom",{"camera","zoomDistance"},8,1000000,1,true," studs")
@@ -3439,7 +3444,16 @@ local ok, failure = xpcall(function()
         if not mouseOk then hub:report("menu-cursor", mouseErr) end
         local cameraOk, err = pcall(hub.cameraStep, hub)
         if not cameraOk then hub:report("camera", err) end
-        if hub.shieldCharge then hub:guard("shield-charge-gui",hub.shieldCharge.draw,hub.shieldCharge,os.clock()) end
+        if hub.shieldCharge then
+            hub:guard("shield-charge-gui",hub.shieldCharge.draw,hub.shieldCharge,os.clock())
+            if hub.ui and hub.ui.shieldStatusLabel then
+                local report=hub.shieldCharge:status()
+                hub.ui.shieldStatusLabel.Text="Shield: "..tostring(report.lastOutcome or report.stage):sub(1,85)
+                hub.ui.shieldEvidenceLabel.Text=report.earlyServerFeedback
+                    and "SERVER: early killerstun feedback seen; verify survivor release"
+                    or ("SERVER: early stun not verified  |  native module patched: "..(report.clientModulePatched and "YES" or "NO"))
+            end
+        end
         local skillOk, skillErr = pcall(hub.assist.skill, hub.assist, delta, os.clock())
         if not skillOk then hub:report("skill", skillErr) end
         local flashOk, flashErr = pcall(hub.assist.flashlightStep, hub.assist)
