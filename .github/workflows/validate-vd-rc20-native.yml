@@ -1,0 +1,55 @@
+name: VD rc20 native shield charge candidate validation
+on:
+  push:
+    branches: [vd-rc20-shield-charge-slider-20261202]
+    paths:
+      - 'roblox-tools/violence-district-hub-v2.0.0-rc.20.lua'
+      - 'roblox-tools/violence-district-shield-charge-rc20-module.lua'
+      - '.github/workflows/validate-vd-rc20-native.yml'
+permissions:
+  contents: read
+jobs:
+  syntax-and-preservation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile with official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/luau-lang/luau.git "$RUNNER_TEMP/luau"
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau-compile >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-hub-v2.0.0-rc.20.lua >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-shield-charge-rc20-module.lua >/dev/null
+          echo VD_RC20_COMPILE=PASS
+      - name: Confirm seamless input and preserved baseline
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          a=Path("roblox-tools/violence-district-hub-v2.0.0-rc.18.lua").read_text()
+          b=Path("roblox-tools/violence-district-hub-v2.0.0-rc.20.lua").read_text()
+          m=Path("roblox-tools/violence-district-shield-charge-rc20-module.lua").read_text()
+          checks={
+              "built_on_rc18":a.startswith("-- Violence District Hub 2.0.0-rc.18"),
+              "correct_rc20":b.startswith("-- Violence District Hub 2.0.0-rc.20"),
+              "original_aim":'aim.gun-hit-receipt' in b,
+              "original_parry":'parry.server-result' in b,
+              "original_pallet":'palletDecision=context' in b,
+              "original_zombie":'zombieAwake(entry,now)' in b,
+              "preserved_manual_steering":'charged and 18 or 14' in b,
+              "slider_1point5":'shieldChargeSeconds = 1.5' in b,
+              "no_H_activation":'KeyCode.H' not in m and 'press H' not in b,
+              "no_synthetic_charge":'FireServer(' not in m and 'InvokeServer(' not in m,
+              "scoped_native_upvalues":'shield.native-upvalue-patched' in m,
+              "no_unverified_server_claim":'serverEarlyFeedback=self.serverEarlyReceipt' in m,
+              "real_readiness_gui":'UIGradient' in m and 'Offset=Vector2.new' in m,
+              "cleanup":'function o:restore()' in m,
+          }
+          for name,passed in checks.items():
+              print(("PASS " if passed else "FAIL ") + name)
+          assert all(checks.values())
+          print("VD_RC20_PRESERVATION_CHECKS=PASS")
+          PY
