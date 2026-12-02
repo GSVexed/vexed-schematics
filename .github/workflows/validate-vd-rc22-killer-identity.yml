@@ -1,0 +1,87 @@
+name: VD rc22 killer morph name tag regression
+on:
+  push:
+    branches: [vd-rc22-killer-character-tag-20261202]
+    paths:
+      - 'roblox-tools/violence-district-hub-v2.0.0-rc.22.lua'
+      - '.github/workflows/validate-vd-rc22-killer-identity.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  killer-label-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile hub and test module with official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/luau-lang/luau.git "$RUNNER_TEMP/luau"
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-hub-v2.0.0-rc.22.lua >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-shield-motion-rc21-module.lua >/dev/null
+          echo VD_RC22_COMPILE=PASS
+      - name: Full rc21 preservation and mock killer name-tag tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          original=Path('roblox-tools/violence-district-hub-v2.0.0-rc.21.lua').read_text()
+          new=Path('roblox-tools/violence-district-hub-v2.0.0-rc.22.lua').read_text()
+          checks={
+            'rc22_version':'hub = {version = "2.0.0-rc.22"' in new,
+            'read_replicated_morph':'object:GetAttribute("MorphedKiller")' in new,
+            'killers_only':'if category == "killer" and typeof(object) == "Instance" then' in new,
+            'inline_original_text':'return player.Name .. " [" .. chosen .. "]"' in new,
+            'regular_name_fallback':'return player.Name' in new,
+            'killer_tag_width':'entry.category == "killer" and 360 or 240' in new,
+            'hollow_outline_preserved':'entry.highlight.FillTransparency = hollow and 1' in new,
+            'awake_zombies_preserved':'zombieAwake(entry,now)' in new,
+            'shield_motion_preserved':'shieldMotion = true' in new,
+            'native_shield_source_preserved':'violence-district-shield-motion-rc21-module.lua' in new,
+            'pallet_preserved':'palletDecision=context' in new,
+            'gun_preserved':'aim.gun-hit-receipt' in new,
+            'parry_preserved':'parry.server-result' in new,
+            'game_guard':'game.GameId ~= 6739698191' in new,
+            'no_autoexec_side_effect':'%LOCALAPPDATA%' not in new,
+          }
+          for name,value in checks.items():
+              print(('PASS ' if value else 'FAIL ')+name)
+          assert all(checks.values()),'Regression'
+          a=new.index('function Rules.text(category, object, player)')
+          b=new.index('return Rules\n',a)
+          rule=new[a:b]
+          test='''local Rules={}
+          local typeof=function(x)
+              if type(x)=="table" and type(x.GetAttribute)=="function" then return "Instance" end
+              return type(x)
+          end
+          '''+rule+'''
+          local model={attrs={MorphedKiller="Abysswalker"}}
+          function model:GetAttribute(name) return self.attrs[name] end
+          local killer={Name="KillerUsername"}
+          assert(Rules.text("killer",model,killer)=="KillerUsername [Abysswalker]")
+          model.attrs.MorphedKiller="The Butcher"
+          assert(Rules.text("killer",model,killer)=="KillerUsername [The Butcher]")
+          assert(Rules.text("survivors",model,killer)=="KillerUsername")
+          model.attrs.MorphedKiller=""
+          assert(Rules.text("killer",model,killer)=="KillerUsername")
+          model.attrs.MorphedKiller="None"
+          assert(Rules.text("killer",model,killer)=="KillerUsername")
+          model.attrs.MorphedKiller=nil
+          assert(Rules.text("killer",model,killer)=="KillerUsername")
+          model.attrs.MorphedKiller=123
+          assert(Rules.text("killer",model,killer)=="KillerUsername")
+          model.attrs.MorphedKiller="Abysswalker"
+          assert(Rules.text("killer",{},killer)=="KillerUsername")
+          print("VD_RC22_KILLER_TAG_CASES=PASS_8")
+          '''
+          Path('/tmp/vd_rc22_killer_tag_test.luau').write_text(test)
+          PY
+          "$RUNNER_TEMP/luau/luau-compile" /tmp/vd_rc22_killer_tag_test.luau >/dev/null
+          "$RUNNER_TEMP/luau/luau" /tmp/vd_rc22_killer_tag_test.luau
