@@ -1,48 +1,35 @@
-# VD Riot Shield early-charge test — rc.20 (2026-12-02)
+# Violence District — seamless shield readiness candidate rc.20
 
-This is an **experimental test**, not a confirmed way to reduce the server's stun requirement. Built on the complete rc.18 hub without replacing your existing startup/autoexec.
+**Build:** vd-rc20-shield-charge-slider-20261202 | **Default selected target:** 1.5 seconds | **Control method:** original shield controls ONLY. No H key, no automatic Charge request and no extra on-screen test bar.
 
-## Load for a single test
+## Try the candidate
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/vd-rc20-shield-charge-slider-20261202/roblox-tools/violence-district-hub-v2.0.0-rc.20.lua"))()
 ```
 
-This loader intentionally targets a dedicated branch. It replaces the currently executing hub in the current VD client, but does not modify Potassium's installed autoexec file or the repository's main branch.
+1. Enter VD, equip Riot Shield, open **Right Shift -> Assist**.
+2. **Faster Riot Shield readiness** is enabled by default; adjust **Shield stun-ready target** using the 1.0–3.0 s slider (default **1.5s**).
+3. Close the menu. Use and steer Riot Shield exactly as you usually would, including normal contact with the killer. **No extra keyboard input is required.**
+4. The hub changes the replicated client `RiotShieldHitbox.STUN_READY_TIME` value and attempts to find the already active `RiotShieldClient`'s *specific live stun eligibility closures*. The game's own shield-readiness billboard gradient is accelerated from 0.95 to 0.05 on the selected timer, not the item-recharge bar.
+5. The Assistance menu displays whether a live client gate patch was found, and whether an early server `RushStop("killerstun", character, sequence)` was observed. Only the server-authoritative response and an observed carry release can establish a real shortened save.
 
-## Test instructions
+### Current limitations
 
-1. Enter Violence District and equip Riot Shield.
-2. Press Right Shift, choose Assist, and set **Shield stun-ready target** to **1.5 s** (enabled by default).
-3. Start a normal manual shield rush.
-4. Wait until the shield's native progress indicator reaches your selected value; press **H while still rushing**, aiming/contacting the killer normally. H submits **one** ordinary `Charge(character, sequence)` event, not a stun request. Ordinary secondary action inputs may still be subject to the game's 3-second captured local gate.
-5. Watch **Shield** and **SERVER** status immediately below the slider. The first says when the experimental request was sent; the second requires actual server `RushStop("killerstun")` correlation before claiming early feedback.
-6. If the killer gets stunned before three seconds, verify the carried survivor was released (and that the stun came from the shield, not a teammate). If the bar fills but nothing happens, that's **not** proof of an earlier stun.
+The **3-second value is present in the native client**. The shorter client setting, and even a live-closure readback, **do not prove the server permits earlier stuns**. A normal shield contact may still follow a 3-second server rule. No live early-stun test has been performed.
 
-## Why an H test input?
+The module patches **only** RiotShieldClient-scoped functions whose constants match a conservative time/remote guard signature (or a UI cue signature) and have one unambiguous numeric 3-second upvalue. A game update or different Potassium introspection implementation may prevent this. The status will display `NOT CONFIRMED` rather than misleadingly reporting a guaranteed shortened stun. Any set of ambiguous upvalues is left unchanged.
 
-The native client closure snapshots the game's 3-second `STUN_READY_TIME` during controller startup. Patching the exported RiotShieldHitbox table alone may not change an already-running controller. A distinct **H** key during an active rush lets us send the normal shield Charge remote *early* under user control, once per rush. The server may reject or ignore it. It does not force server stun and is **not** a replacement for the default shield stun-contact mechanism.
+- Original shield movement and control bindings preserved.
+- No synthetic outgoing `Charge`, `Rush`, or stun request is issued by the shield slider.
+- One selected timer per native attempt; existing rushes are not supposed to update mid-way.
+- Client module and upvalue patches are restored on unload when still owned by this hub.
+- Hub's current rc18-based features preserved; Potassium autoexec and the main branch **not changed**.
 
-The module also patches the client module table for future controller initialization and updates the **actual HumanoidRootPart BillboardGui Frame.element.UIGradient.Offset**, not the unrelated ItemFrame.Gui.Bar cooldown bar. The UI can be accelerated locally without any change to the server. It is intentionally labelled experimental in the hub.
+### Revert
 
-## Evidence categories
+Rejoin to allow your existing Potassium configuration to load, or re-execute your previous rc18 loader. No persistent startup modification was made.
 
-- `shield.early-rush-request`: outgoing native Rush seen (typed/namecall-hook caveat).
-- `shield.early-rush-accepted`: server says Rush accepted.
-- `shield.early-manual-charge`: H pressed at or after configured time, local Charge call attempted.
-- `shield.early-native-charge`: outbound native Charge seen when hook captures it.
-- `shield.early-stop`: incoming server stop reason, same sequence, timing and early feedback candidate.
-- `hub:GetReport().shieldCharge`: current status, settings, attempts and verified incoming early signals.
+### Distinguishing signal vs actual stun
 
-`RushStop("killerstun")` before 2.9 seconds after outgoing Rush with matching sequence is an early server-feedback candidate, **not** automatic proof of an interrupted rescue; confirm player pickup release separately. A callback received after three seconds could still reflect an earlier action because of latency.
-
-## Reverting
-
-Exit/rejoin to restore Potassium's existing configuration, or manually execute your previous rc.18 loader. No autoexec path or main-branch file was edited.
-
-## Known limits
-
-- Neither the local table patch nor H call demonstrates that the authoritative server's stun gate is adjustable.
-- The native UIGradient can be concurrently tweened by game scripts; the patch writes it in render frames after the native UI is found.
-- A selected 1.5 seconds is a desired *client request time*, not a guaranteed stun at 1.5 seconds.
-- No live Roblox gameplay test or server acceptance proof has yet been performed.
+An early incoming `RushStop` reason `killerstun` with the correct sequence before 2.9 seconds after outgoing `Rush` is strong **early feedback**. To count as a pickup save, the appropriate killer must be stunned and the relevant carried survivor must actually be released. A filled UI bar by itself proves nothing about server eligibility.
