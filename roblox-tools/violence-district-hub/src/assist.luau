@@ -68,7 +68,12 @@ function Assist.mount(hub)
     function self:target(kind, fresh)
         local camera, own = S.Workspace.CurrentCamera, validCharacter()
         local ownRoot = own and own:FindFirstChild("HumanoidRootPart")
-        if not camera or not ownRoot then return nil end
+        self.targetAudit = {reason = "no-eligible-killer",seen = 0,screen = 0,radius = 0,range = 0,
+            blocked = 0,clear = 0,examined = 0,blocker = nil}
+        if not camera or not ownRoot then
+            self.targetAudit.reason = "missing-camera-or-character"
+            return nil
+        end
         local cached = self.targetCache[kind]
         if not fresh and kind == "flashlight" and cached and os.clock() - cached.at < .025 and cached.own == own
             and cached.radius == hub.cfg.assist.radius and cached.part.Parent and cached.player.Character == cached.character
@@ -77,43 +82,65 @@ function Assist.mount(hub)
             local origin = self.flashPart and self.flashPart.Parent and self.flashPart.Position
             if origin then
                 local delta = cached.part.Position - origin
-                if delta.Magnitude > .01 then return {part = cached.part, character = cached.character, direction = delta.Unit} end
+                if delta.Magnitude > .01 then return {part = cached.part,character = cached.character,direction = delta.Unit} end
             end
         end
-        local best, bestScore
+        local audit, best, bestScore = self.targetAudit, nil, nil
         for _, player in ipairs(S.Players:GetPlayers()) do
             if player ~= hub.player and Rules.role(player) == "killer" and not player:GetAttribute("IsDead") then
                 local character = player.Character
                 local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-                local aim = character and (kind == "flashlight" and character:FindFirstChild("Head")
-                    or character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso") or character:FindFirstChild("HumanoidRootPart"))
-                if aim and humanoid and humanoid.Health > 0 and character:IsDescendantOf(S.Workspace) then
-                    local point, onScreen = camera:WorldToViewportPoint(aim.Position)
-                    local centre = camera.ViewportSize * .5
-                    local score = (Vector2.new(point.X, point.Y) - centre).Magnitude
-                    local origin = kind == "flashlight" and self.flashPart and self.flashPart.Position
-                        or (ownRoot.CFrame * CFrame.new(.7, 1.373, -2.5)).Position
-                    local delta = aim.Position - origin
-                    local range = kind == "flashlight" and 80 or 1000
-                    if onScreen and point.Z > 0 and score <= hub.cfg.assist.radius and delta.Magnitude > .01 and delta.Magnitude <= range then
-                        local params = RaycastParams.new()
-                        params.FilterType, params.IgnoreWater = Enum.RaycastFilterType.Exclude, true
-                        -- The gun projectile can collide with allied survivors.
-                        -- Ignoring them here can create an apparent clear shot the
-                        -- server treats as hitting another character.
-                        local ignore = {own}
-                        if kind ~= "gun" then
-                            for _, other in ipairs(S.Players:GetPlayers()) do
-                                if other ~= player and other.Character then ignore[#ignore + 1] = other.Character end
-                            end
-                        end
-                        params.FilterDescendantsInstances = ignore
-                        local hit = S.Workspace:Raycast(origin, delta, params)
-                        if not hit or hit.Instance:IsDescendantOf(character) then
-                            if not bestScore or score < bestScore then
-                                best, bestScore = {part = aim, character = character, player = player,
-                                    humanoid = humanoid, direction = delta.Unit, origin = origin,
-                                    distance = delta.Magnitude}, score
+                if character and humanoid and humanoid.Health > 0 and character:IsDescendantOf(S.Workspace) then
+                    audit.seen += 1
+                    -- Prefer the large central hurtbox. If it is covered by map
+                    -- geometry, try other real body parts instead of silently
+                    -- giving up or shooting through the obstacle.
+                    local candidates = kind == "gun" and {"UpperTorso","Torso","HumanoidRootPart","Head"}
+                        or {"Head","UpperTorso","Torso","HumanoidRootPart"}
+                    for priority, partName in ipairs(candidates) do
+                        local aim = character:FindFirstChild(partName)
+                        if aim and aim:IsA("BasePart") then
+                            audit.examined += 1
+                            local point, onScreen = camera:WorldToViewportPoint(aim.Position)
+                            local centre = camera.ViewportSize * .5
+                            local score = (Vector2.new(point.X, point.Y) - centre).Magnitude
+                            local origin = kind == "flashlight" and self.flashPart and self.flashPart.Position
+                                or (ownRoot.CFrame * CFrame.new(.7, 1.373, -2.5)).Position
+                            local delta = aim.Position - origin
+                            local range = kind == "flashlight" and 80 or 1000
+                            if not onScreen or point.Z <= 0 then audit.screen += 1
+                            elseif score > hub.cfg.assist.radius then audit.radius += 1
+                            elseif delta.Magnitude <= .01 or delta.Magnitude > range then audit.range += 1
+                            else
+                                local params = RaycastParams.new()
+                                params.FilterType, params.IgnoreWater = Enum.RaycastFilterType.Exclude, true
+                                local ignore = {own}
+                                if kind ~= "gun" then
+                                    for _, other in ipairs(S.Players:GetPlayers()) do
+                                        if other ~= player and other.Character then ignore[#ignore + 1] = other.Character end
+                                    end
+                                end
+                                params.FilterDescendantsInstances = ignore
+                                local hit = S.Workspace:Raycast(origin, delta, params)
+                                if hit and not hit.Instance:IsDescendantOf(character) then
+                                    audit.blocked += 1
+                                    audit.blocker = hit.Instance.ClassName
+                                    for _, other in ipairs(S.Players:GetPlayers()) do
+                                        if other ~= player and other.Character and hit.Instance:IsDescendantOf(other.Character) then
+                                            audit.blocker = "another-player"
+                                            break
+                                        end
+                                    end
+                                else
+                                    audit.clear += 1
+                                    local weightedScore = score + (kind == "gun" and (priority-1)*12 or 0)
+                                    if not bestScore or weightedScore < bestScore then
+                                        best, bestScore = {part = aim,character = character,player = player,
+                                            humanoid = humanoid,direction = delta.Unit,origin = origin,
+                                            distance = delta.Magnitude,chosenPart = partName,
+                                            selectedScore = score,usedFallback = kind == "gun" and priority > 2},weightedScore
+                                    end
+                                end
                             end
                         end
                     end
@@ -121,9 +148,18 @@ function Assist.mount(hub)
             end
         end
         if best then
-            best.at, best.own, best.radius = os.clock(), own, hub.cfg.assist.radius
+            best.at, best.own, best.radius = os.clock(),own,hub.cfg.assist.radius
             self.targetCache[kind] = best
-        else self.targetCache[kind] = nil end
+            audit.reason = "selected"
+        else
+            self.targetCache[kind] = nil
+            if audit.seen == 0 then audit.reason = "no-eligible-killer"
+            elseif audit.blocked > 0 then audit.reason = "blocked-line-of-sight"
+            elseif audit.radius > 0 then audit.reason = "outside-aim-radius"
+            elseif audit.screen > 0 then audit.reason = "offscreen"
+            elseif audit.range > 0 then audit.reason = "outside-weapon-range"
+            else audit.reason = "missing-target-body-parts" end
+        end
         return best
     end
     function self:flashlightPose(direction)
@@ -186,17 +222,37 @@ function Assist.mount(hub)
                         if ok and typeof(result) == "Vector3" and result.Magnitude > .001
                             and result.Magnitude < math.huge then direction = result.Unit end
                     end
+                    -- Recheck the exact native direction, not only the
+                    -- preliminary origin-to-part line. Native compensation can
+                    -- change the real flight path enough to strike nearby cover.
+                    local params = RaycastParams.new()
+                    params.FilterType, params.IgnoreWater = Enum.RaycastFilterType.Exclude, true
+                    params.FilterDescendantsInstances = {character}
+                    local actualHit = S.Workspace:Raycast(target.origin, direction * (target.distance + 3), params)
+                    if actualHit and not actualHit.Instance:IsDescendantOf(target.character) then
+                        hub:record("aim.shot-unassisted",{reason = "native-direction-blocked",
+                            blocker = actualHit.Instance.ClassName,part = target.part.Name,
+                            distance = target.distance,charge = args[3]},true)
+                        return false,false
+                    end
                     args[2] = direction self.stats.gun = self.stats.gun + 1
                     self.observedTarget = {object = target.character,untilAt = os.clock()+5,nextAt = 0,kind = "gun"}
                     local details = {target = target.character,part = target.part.Name,charge = args[3],
                         direction = direction,origin = target.origin,distance = target.distance,
                         targetPosition = target.part.Position,targetVelocity = target.part.AssemblyLinearVelocity,
-                        carrying = target.character:GetAttribute("IsCarrying"),route = "single-native-aim"}
+                        carrying = target.character:GetAttribute("IsCarrying"),
+                        targetSize = target.part.Size,usedFallback = target.usedFallback == true,
+                        estimatedOrigin = target.origin,selectedScore = target.selectedScore,
+                        route = "visible-bodypart-and-native-direction-verified"}
                     self.lastGunShot = {at = os.clock(), details = details}
                     hub:record("aim.shot-submission",details,true)
                     return false, true
                 end
-                hub:record("aim.shot-unassisted",{reason = "no-visible-unblocked-killer",charge = args[3]},true)
+                local audit = self.targetAudit or {}
+                hub:record("aim.shot-unassisted",{reason = audit.reason or "no-visible-unblocked-killer",
+                    charge = args[3],seen = audit.seen,examined = audit.examined,offscreen = audit.screen,
+                    outsideRadius = audit.radius,outsideRange = audit.range,blocked = audit.blocked,
+                    blocker = audit.blocker},true)
             else
                 hub:record("aim.shot-unassisted",{reason = "invalid-weapon-or-character"},true)
             end

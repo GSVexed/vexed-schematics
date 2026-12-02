@@ -230,7 +230,15 @@ local function fixture(options)
         CameraSubject = F.character:FindFirstChildOfClass("Humanoid"), Focus = cf(), CameraType = enum.CameraType.Custom, ViewportSize = vec(1000, 800, 0, "Vector2")})
     function F.camera:WorldToViewportPoint(position) return vec(500 + position.X * 10, 400 - position.Y, 40), true end
     S.Workspace.CurrentCamera = F.camera
-    function S.Workspace:Raycast(origin, direction, params) F.lastRayFilter = params and params.FilterDescendantsInstances return F.wall and {Instance = F.wall} or nil end
+    function S.Workspace:Raycast(origin, direction, params)
+        F.lastRayFilter = params and params.FilterDescendantsInstances
+        if F.blockNativeDirection and F.nativeAimJustUsed then return {Instance = F.finalWall} end
+        if F.wall then
+            if F.headOnlyClear and direction.Y > 1 then return nil end
+            return {Instance = F.wall}
+        end
+        return nil
+    end
     local tags = S.CollectionService
     tags.added, tags.removed, tags.lists = {}, {}, {}
     function tags:GetTagged(name) return self.lists[name] or {} end
@@ -270,7 +278,7 @@ local function fixture(options)
         vault = {evaluate = function(_, snapshot) return false, snapshot.blocked and "locked" or "distance", 0 end},
         fov = {IsOverrideActive = function() return F.nativeOverride == true end, IsTweening = function() return F.nativeTween == true end},
         facing = {request = function(_, direction) F.facingDirection = direction end},
-        effects = {aimDirection = function(_, cameraFrame) F.nativeAimUsed = true F.nativeAimCalls = (F.nativeAimCalls or 0) + 1 F.lastNativeAimFrame=cameraFrame return vec(.02, .04, -1).Unit end},
+        effects = {aimDirection = function(_, cameraFrame) F.nativeAimUsed = true F.nativeAimJustUsed = true F.nativeAimCalls = (F.nativeAimCalls or 0) + 1 F.lastNativeAimFrame=cameraFrame return vec(.02, .04, -1).Unit end},
     }
     F.native.proximity = {new = function(ctx)
         local proximity = {state = {},ctx = ctx}
@@ -582,6 +590,9 @@ check(hub.assist.lastGunShot and hub.assist.lastGunShot.details.part == "UpperTo
     "Gun shot diagnostics missing selected native hit part")
 F.gunRemote.OnClientEvent:Fire("Shoot")
 check(hub.assist.stats.gun == 1, "Gun aim not applied")
+check(hub.assist.lastGunShot.details.route == "visible-bodypart-and-native-direction-verified",
+    "Gun submission skipped final native trajectory check")
+check(hub.assist.targetAudit.reason == "selected", "Target selection lacked a successful audit")
 F.wall = F.create("Part", "Wall", F.services.Workspace, {Size = vec(2, 2, 2)})
 F:fire(F.gunRemote, F.gun, originalDirection, 2)
 check(F.calls[#F.calls].args[2] == originalDirection and hub.assist.stats.gun == 1, "Aim selected through a wall")
@@ -589,7 +600,26 @@ F.wall = F.ally:FindFirstChild("Head")
 F:fire(F.gunRemote, F.gun, originalDirection, 2)
 check(F.calls[#F.calls].args[2] == originalDirection and hub.assist.stats.gun == 1,
     "A survivor body blocking the path still allowed redirected gun aim")
-F.wall = nil
+F.wall = F.create("Part", "Cover", F.services.Workspace)
+F.headOnlyClear = true
+F.nativeAimJustUsed = false
+F:fire(F.gunRemote, F.gun, originalDirection, 3)
+check(hub.assist.stats.gun == 2 and hub.assist.lastGunShot
+    and hub.assist.lastGunShot.details.part == "Head"
+    and hub.assist.lastGunShot.details.usedFallback == true,
+    "Exposed head not selected when central torso was obstructed")
+F.headOnlyClear = false F.wall = nil
+F.blockNativeDirection = true F.finalWall = F.create("Part","NativeShotCover",F.services.Workspace)
+F.nativeAimJustUsed = false
+F:fire(F.gunRemote, F.gun, originalDirection, 3)
+check(hub.assist.stats.gun == 2 and F.calls[#F.calls].args[2] == originalDirection,
+    "Native direction fired through a second obstruction")
+F.blockNativeDirection = false F.nativeAimJustUsed = false
+F.killer.Team = {Name="Spectators"}
+F:fire(F.gunRemote, F.gun, originalDirection, 3)
+check(hub.assist.targetAudit.reason == "no-eligible-killer",
+    "Unassisted shot did not explain missing eligible killer")
+F.killer.Team = {Name="Killer"}
 hub.cfg.assist.gun = false F:fire(F.gunRemote, F.gun, originalDirection, 1)
 check(F.calls[#F.calls].args[2] == originalDirection, "Disabled aim still active")
 hub.cfg.assist.flashlight = true
