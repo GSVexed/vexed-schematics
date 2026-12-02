@@ -161,3 +161,12 @@ Fix the protected-menu read on the pallet action path. Add direct native gun dir
 For unexplained running stops, record intent, velocity, action/slow/lock state and native controller targets. Native recovery may request the controller's own desired speed only after its lock validator says movement is allowed; never force through an anchor, action, slow or movement restriction.
 
 Expand the menu-free recorder with per-feature coverage, native feedback, bounded error stacks, isolated sample groups, short contextual bursts and match-tail summaries. Keep primitive menu caches out of native callbacks, deduplicate the pre-event ring, report sample errors separately from queue drops, and retain validated checkpoints. The rc.5 per-session cap is 16 MiB with four recent sessions where deletion APIs exist; reserved important events and explicit omissions remain required. Update and self-test private retrieval bounds before installation. No in-game decompilation or unrestricted key/chat/remote logging.
+
+
+## rc.6 follow-up requested after the rc.5 match
+
+The user changed haste from 3% to 2%. Preserve the existing boolean preference and compose the native multiplier by 1.02. The user also requests an actual slow vault without holding sprint: force eligibility only when the native snapshot is sprinting; preserve the native walking action flag.
+
+The recorded pallet approach exposed a fixed entry horizon shorter than the estimated drop delay at higher latency. Use a bounded horizon matched to delay, with stricter confidence/history for longer projections and the same reversal safeguards. Permit an earlier defensive fallback for a recognized imminent swing on the approach lane. Record damage before the request separately from damage afterward. A drop/stun alone must not be described as protection from an earlier hit.
+
+Exclude normal hooked/anchored restrictions from unexpected-stop detection and record bounded frame gaps. The user used Twist of Fate; other item outcomes remain untested for this match.

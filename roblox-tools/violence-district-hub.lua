@@ -1,4 +1,4 @@
--- Violence District Hub 2.0.0-rc.5
+-- Violence District Hub 2.0.0-rc.6
 -- Generated from violence-district-hub/src.
 
 local Config = (function()
@@ -210,9 +210,9 @@ env.VEXED_VD_BOOT = state
 for attempt=1,3 do
     if state.unloaded then break end
     local ok,body = pcall(function()
-        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.5.lua")
+        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.6.lua")
     end)
-    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.5",1,true) then
+    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.6",1,true) then
         local chunk,err = loadstring(body)
         if chunk then
             local ran,result = pcall(chunk)
@@ -447,6 +447,10 @@ function Recorder.mount(hub)
     function self:step(now,delta)
         local began = os.clock() self.frameDelta = delta
         if self.closed then return end
+        if delta and delta>.1 and now>=(self.nextGap or 0) then
+            self.nextGap=now+3
+            self:record("performance.frame-gap",{seconds=delta,movement=hub.evidence and hub.evidence.snapshot},true)
+        end
         if now >= self.nextSample then self.nextSample = now+.2*self.backoff self:sample(now) end
         if now >= self.nextFlush or #self.queue >= 300 then self:flush() end
         local elapsed = os.clock()-began self.cpu += elapsed self.maxCpu = math.max(self.maxCpu,elapsed)
@@ -470,7 +474,7 @@ function Recorder.mount(hub)
         end
     end)
     scope:connect(hub.player.CharacterAdded,function(character) self:record("character.added",{character = character},true) end)
-    self:record("session.start",{settings = hub.cfg,source = hub.configSource},true)
+    self:record("session.start",{version=hub.version,build=hub.build,settings = hub.cfg,source = hub.configSource},true)
     self:flush()
     return self
 end
@@ -1329,7 +1333,7 @@ function Assist.mount(hub)
             return function(controller, ...)
                 local amount = original(controller, ...)
                 self:observeController(controller)
-                if enabled("haste") and controller.character == validCharacter() then return amount * 1.03 end
+                if enabled("haste") and controller.character == validCharacter() then return amount * 1.02 end
                 return amount
             end
         end)
@@ -1348,7 +1352,7 @@ function Assist.mount(hub)
         end)
         local validator = patch(vault, "evaluate", function(original)
             return function(samples, snapshot, ...)
-                if enabled("fastVault") and validCharacter() and type(snapshot) == "table" and not snapshot.blocked then
+                if enabled("fastVault") and validCharacter() and type(snapshot) == "table" and snapshot.sprinting==true and not snapshot.blocked then
                     return true, "ready", 4
                 end
                 return original(samples, snapshot, ...)
@@ -1356,7 +1360,6 @@ function Assist.mount(hub)
         end)
         local action = patch(animations, "_onVaultAnimation", function(original)
             return function(controller, point, sprinting, ...)
-                if enabled("fastVault") and controller.character == validCharacter() then sprinting = true end
                 hub:record("vault.native-action",{point=point,sprinting=sprinting},true)
                 hub:cover("fastVault","native-action-observed",{sprinting=sprinting})
                 return original(controller, point, sprinting, ...)
@@ -1518,7 +1521,7 @@ function Pallet.decide(s)
     if not s.available or s.height > s.maxHeight then return false,"unavailable-or-height" end
     if not finite(s.delay) or s.delay > .8 or not finite(s.x) or not finite(s.z) then return false,"invalid-timing" end
     local inside = math.abs(s.x) <= s.hx and math.abs(s.z) <= s.hz
-    local enter,leave = 0,.32
+    local enter,leave = 0,math.clamp(s.delay+.15,.32,.7)
     for _,axis in ipairs({{s.x,s.vx,s.hx},{s.z,s.vz,s.hz}}) do
         local p,v,h = axis[1],axis[2],axis[3]
         if math.abs(v) < .15 then if math.abs(p) > h then enter = math.huge break end
@@ -1530,12 +1533,20 @@ function Pallet.decide(s)
     end
     local stable = s.confidence >= .72 and not s.reversed
     local deep = math.abs(s.x) < s.hx-.35 and math.abs(s.z) < s.hz-.35
-    local credible = (inside and (deep or s.insideFor >= .05)) or (stable and s.history >= .09 and enter > 0 and enter < .16)
+    -- A fixed 160 ms entry horizon was shorter than the measured drop delay
+    -- at higher ping, making the useful early contact window unreachable.
+    local horizon=math.clamp(s.delay+.06,.16,.45)
+    local predictive=stable and s.history>=.09 and enter>0 and enter<horizon
+    if enter>.16 then predictive=predictive and s.history>=.18 and s.confidence>=.85 end
+    local credible = (inside and (deep or s.insideFor >= .05)) or predictive
     local window = credible and s.delay >= enter+.015 and s.delay <= leave-.025
     if inside and s.speed < .4 and deep then window = s.delay < .6 end
     local beforeHit = not s.attacking or s.hitTime == nil or s.delay+.025 < s.hitTime
     if window and beforeHit then return true,"stun-before-hit-window",{enter = enter,leave = leave,delay = s.delay,confidence = s.confidence} end
-    if s.attacking and s.facing and s.distance <= 7 and s.hitTime and s.hitTime <= s.delay+.10 and s.height <= 3 then
+    local defensiveReach=math.min(12,7+s.speed*math.min(s.delay,.2))
+    local inApproachLane=finite(enter) and enter>=0 and enter<=s.delay+.05 and leave>.06
+    if s.attacking and s.facing and s.distance<=defensiveReach and (s.distance<=7 or inApproachLane)
+        and s.hitTime and s.hitTime<=s.delay+.10 and s.height<=3 then
         return true,"defensive-imminent-attack",{enter = enter,leave = leave,delay = s.delay,hitTime = s.hitTime}
     end
     return false,s.reversed and "feint-reversal" or (not credible and "outside-confident-window" or "waiting-for-contact-window")
@@ -1722,9 +1733,10 @@ function Pallet.mount(hub)
         local a = self.pending if not a then return end self.pending = nil
         if hub.actionOwner and hub.actionOwner.kind=="pallet" then hub.actionOwner=nil end
         if not a.dropped then self.rejectedUntilRelease = a.model end
-        local outcome = a.dropped and (a.stun and (a.damage and "stun-with-damage" or "stun-no-damage-observed") or "drop-stun-unconfirmed") or "drop-unconfirmed"
+        local outcome = a.dropped and (a.stun and (a.damage and "stun-with-damage" or a.recentDamage and "stun-after-recent-damage" or "stun-no-damage-observed") or "drop-stun-unconfirmed") or "drop-unconfirmed"
         if a.stun and a.dropped then self.stats.stuns += 1 if a.damage then self.stats.trades += 1 end end
-        record("outcome",{id = a.id,reason = reason,outcome = outcome,acceptedAnimation = a.animationAck,dropped = a.dropped,stun = a.stun,damage = a.damage},true)
+        record("outcome",{id = a.id,reason = reason,outcome = outcome,acceptedAnimation = a.animationAck,dropped = a.dropped,stun = a.stun,
+            damage = a.damage,healthAtRequest=a.healthAtRequest,recentDamage=a.recentDamage},true)
     end
     function self:refreshRemotes()
         local root = S.Replicated:FindFirstChild("Remotes") local folder = root and root:FindFirstChild("Pallet")
@@ -1777,6 +1789,11 @@ function Pallet.mount(hub)
         if fresh ~= point or not self:armed() or not self:available(ctx) or not upright(decision.model) then self.candidate = nil return end
         self.cooldown[decision.model] = now+2
         local a = {at = now,character = character,model = decision.model,enemy = enemy,humanoid = ctx.humanoid,health = ctx.humanoid.Health,delay = decision.state.delay,extraReach = ctx.extraReach}
+        a.healthAtRequest=a.health
+        local damage=hub.evidence and hub.evidence.lastDamage
+        if damage and damage.character==character and now-damage.at<.6 then
+            a.recentDamage={secondsBeforeRequest=now-damage.at,amount=damage.amount}
+        end
         self.pending = a
         hub.actionOwner={kind="pallet",untilAt=now+2}
         record("action-start",{point=point,reason=decision.reason},true)
@@ -1787,7 +1804,8 @@ function Pallet.mount(hub)
             if not a.id then ctx.script:SetAttribute("isDroppingPallet",false) end
             hub.actionOwner=nil self:finishAttempt("native-action-did-not-start") return
         end
-        self.stats.requests += 1 record("request",{id = a.id,point = point,reason = decision.reason,delay = a.delay,ping = self.ping,extraReach = a.extraReach,distanceToPoint = (point.Position-ctx.humanoidRootPart.Position).Magnitude},true)
+        self.stats.requests += 1 record("request",{id = a.id,point = point,reason = decision.reason,delay = a.delay,ping = self.ping,extraReach = a.extraReach,
+            healthAtRequest=a.healthAtRequest,recentDamage=a.recentDamage,distanceToPoint = (point.Position-ctx.humanoidRootPart.Position).Magnitude},true)
     end
     scope:connect(hub.player.CharacterRemoving,function() self:finishAttempt("character-removing") self.ctx,self.candidate,self.held = nil,nil,false table.clear(self.history) end)
     scope:add(function() self:finishAttempt("unload") end)
@@ -1825,13 +1843,26 @@ function Evidence.mount(hub)
     end
     function self:attach(character)
         if self.charScope then self.charScope:destroy() end
-        self.charScope=scope:child() self.character=character self.flashCandidates={} self.previous=nil self.stall=nil
+        self.charScope=scope:child() self.character=character self.flashCandidates={} self.previous=nil self.stall=nil self.lastDamage=nil
         if not character then return end
         local function inspect(object)
             if flashlightPart(object) then self.flashCandidates[object]=true end
         end
         for _,object in ipairs(character:GetDescendants()) do inspect(object) end
         self.charScope:connect(character.DescendantAdded,inspect)
+        local humanoid=character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            local health=humanoid.Health
+            self.charScope:connect(humanoid:GetPropertyChangedSignal("Health"),function()
+                local current=humanoid.Health
+                if current<health then
+                    self.lastDamage={at=os.clock(),amount=health-current,character=character}
+                    hub:record("movement.damage-observed",{previous=health,health=current,amount=health-current,
+                        pendingPallet=hub.pallet and hub.pallet.pending~=nil,pendingParry=hub.parry and hub.parry.pending~=nil},true)
+                end
+                health=current
+            end)
+        end
         self.charScope:connect(character.AttributeChanged,function(name)
             if table.find(lockNames,name) or name=="speedboost" or name=="ParryLands" then
                 hub:record("movement.flag",{name=name,value=character:GetAttribute(name)},true)
@@ -1898,7 +1929,8 @@ function Evidence.mount(hub)
             vaulting=controller.isVaulting,hitAnimation=controller.isHitAnimating} end
         local moving=hum.MoveDirection.Magnitude>.1
         local speed=Vector3.new(state.velocity.X,0,state.velocity.Z).Magnitude
-        local stopped=moving and speed<.3 and not busy and hum.Health>50 and not hub.cfg.menuVisible
+        local restricted=state.anchored or flags.IsHooked or flags.IsCarried or flags.Rooted or flags.Ragdolled or flags.MovementLocked or flags.IsBeingHealed
+        local stopped=moving and speed<.3 and not busy and not restricted and hum.Health>50 and not hub.cfg.menuVisible
         if stopped then
             self.stall=self.stall or {at=now,logged=false}
             if not self.stall.logged and now-self.stall.at>=.15 then
@@ -2371,9 +2403,9 @@ function Ui.mount(hub)
             toggle(146,"Auto parry","Parrying Dagger only. Dormant with other items.",{"assist","parry"},true)
             toggle(206,"Auto skill check","Generators, healing and supported special checks.",{"assist","skillCheck"})
             label(body,"MOVEMENT",3,266,260,17,10,C.dim)
-            card(290,"Always fast vault",nil,{"assist","fastVault"},1,3,74)
+            card(290,"Fast sprint vault",nil,{"assist","fastVault"},1,3,74)
             card(290,"No fall slowdown",nil,{"assist","noFall"},2,3,74)
-            card(290,"3% haste",nil,{"assist","haste"},3,3,74)
+            card(290,"2% haste",nil,{"assist","haste"},3,3,74)
             number(370,"Aim selection radius",{"assist","radius"},30,2000,1,false," px")
             body.CanvasSize = UDim2.fromOffset(0,424)
         else
@@ -2511,7 +2543,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.5", build="20261202b", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.6", build="20261202c", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT

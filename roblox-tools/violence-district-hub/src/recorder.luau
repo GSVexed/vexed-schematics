@@ -215,6 +215,10 @@ function Recorder.mount(hub)
     function self:step(now,delta)
         local began = os.clock() self.frameDelta = delta
         if self.closed then return end
+        if delta and delta>.1 and now>=(self.nextGap or 0) then
+            self.nextGap=now+3
+            self:record("performance.frame-gap",{seconds=delta,movement=hub.evidence and hub.evidence.snapshot},true)
+        end
         if now >= self.nextSample then self.nextSample = now+.2*self.backoff self:sample(now) end
         if now >= self.nextFlush or #self.queue >= 300 then self:flush() end
         local elapsed = os.clock()-began self.cpu += elapsed self.maxCpu = math.max(self.maxCpu,elapsed)
@@ -238,7 +242,7 @@ function Recorder.mount(hub)
         end
     end)
     scope:connect(hub.player.CharacterAdded,function(character) self:record("character.added",{character = character},true) end)
-    self:record("session.start",{settings = hub.cfg,source = hub.configSource},true)
+    self:record("session.start",{version=hub.version,build=hub.build,settings = hub.cfg,source = hub.configSource},true)
     self:flush()
     return self
 end

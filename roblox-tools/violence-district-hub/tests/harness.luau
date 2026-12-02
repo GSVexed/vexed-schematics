@@ -40,6 +40,16 @@ planning.height=0 planning.x=4 planning.vx=1 planning.attacking=true planning.hi
 local drop,reason = Pallet.decide(planning)
 check(drop and reason == "defensive-imminent-attack","Imminent observed attack fallback missing")
 planning.attacking=false check(not Pallet.decide(planning),"Unthreatening outside killer triggered drop")
+-- Higher-latency approach replay: entry about 266 ms away, 287 ms drop delay.
+local early={available=true,height=1,maxHeight=3.5,x=7,z=-2.1,hx=2.3200359,hz=3.2644856,vx=-17.62695,vz=2.76831,
+    delay=.287,confidence=.868,history=.5,reversed=false,speed=17.843,insideFor=0,attacking=false,facing=true,distance=12}
+check(Pallet.decide(early),"Latency-matched early contact window was still excluded by the old fixed horizon")
+early.reversed=true check(not Pallet.decide(early),"Longer prediction horizon dropped on reversal bait")
+early.reversed=false early.confidence=.5 check(not Pallet.decide(early),"Longer prediction accepted an uncertain trajectory")
+local incoming={available=true,height=1,maxHeight=3.5,x=3.813,z=-1.162,hx=2.32,hz=3.264,vx=-27.546,vz=7.713,
+    delay=.287,confidence=.934,history=.5,reversed=false,speed=28.605,insideFor=0,attacking=true,facing=true,distance=9.483,hitTime=.1394}
+local defensive,why=Pallet.decide(incoming)
+check(defensive and why=="defensive-imminent-attack","Observed fast swing waited until the killer crossed the old seven-stud threshold")
 local settings = Config.sanitize({schema = 1, modes = {killer = 0, generators = 2}, assist = {gun = true, flashlight = false},
     camera = {fov = false, preserveAim = false, fovValue = math.huge}, style = {strength = 0 / 0}, colours = {killer = "#12abef"}})
 check(settings.modes.killer == 0 and settings.assist.gun and not settings.assist.flashlight, "False/off settings lost")
@@ -547,12 +557,14 @@ hub.cfg.assist.noFall = false F:fire(F.fallRemote, 12)
 check(#F.calls == before + 1, "Disabled no-fall still active")
 hub.cfg.assist.haste = true
 local controller = {character = F.character}
-check(near(F.native.animations._getSpeedBoost(controller), 1.236), "Haste erased an existing modifier")
+check(near(F.native.animations._getSpeedBoost(controller), 1.224), "Haste erased an existing modifier")
 hub.assist.modulesReady = false hub.assist:mountModules()
-check(near(F.native.animations._getSpeedBoost(controller), 1.236), "Native retry stacked the haste multiplier")
+check(near(F.native.animations._getSpeedBoost(controller), 1.224), "Native retry stacked the haste multiplier")
 hub.cfg.assist.fastVault = true
-check(F.native.vault.evaluate({}, {blocked = false}) == true and F.native.vault.evaluate({}, {blocked = true}) == false, "Vault lock handling")
-local sprint = F.native.animations._onVaultAnimation(controller, nil, false, "request") check(sprint == true, "Fast vault did not preserve native request path")
+check(F.native.vault.evaluate({}, {blocked = false,sprinting=true}) == true and F.native.vault.evaluate({}, {blocked = true,sprinting=true}) == false, "Sprint vault lock handling")
+check(F.native.vault.evaluate({}, {blocked=false,sprinting=false}) == false,"Walking vault was forced fast without sprint")
+local sprint = F.native.animations._onVaultAnimation(controller, nil, false, "request") check(sprint == false, "Native walking vault was changed into a sprint vault")
+check(F.native.animations._onVaultAnimation(controller,nil,true,"request")==true,"Native sprint vault was slowed")
 hub.cfg.assist.skillCheck = true F.context.attributes.isRepairing = true
 F.genRemote.OnClientEvent:Fire(F.generator, nil, "gen-token", F.character)
 F.check.Visible = true F.line.Rotation, F.goal.Rotation = 240, 132
@@ -806,6 +818,17 @@ check(not zh.camera:canApply(),"Scriptable transition retained camera readiness"
 Z.camera.CameraType=enum.CameraType.Custom zh.camera:update()
 check(not zh.camera:canApply(),"New native camera transition skipped the stability interval")
 zh:Destroy() Z:assertClean()
+local H,hh,hm,hp=palletFixture(4.8)
+H.character:FindFirstChildOfClass("Humanoid").Health=60
+H:hold(false) H:step(.04)
+check(hh.pallet.pending and hh.pallet.pending.recentDamage,"Damage just before a drop was excluded from its context")
+hm:SetAttribute("PalletState","Dropped") H.enemy:SetAttribute("IsStunned",true) H:step(.04) H:step(2)
+local recent=false for _,e in ipairs(hh.recorder.queue) do
+    if e.kind=="pallet.outcome" and e.data.outcome=="stun-after-recent-damage" then recent=true end
+end
+check(recent,"Recent damage was incorrectly reported as a clean protective stun")
+H:unhold() hh:Destroy() H:assertClean()
+
 -- Recorder handles cycles, nonfinite values, invalid bytes, bounded queues and final drains.
 local Q=fixture() local qh=Q:load() local rec=qh.recorder
 local cyclic={number=0/0,invalid=string.char(255),wide=string.rep("é",300)} cyclic.self=cyclic
@@ -971,7 +994,7 @@ local oc={character=O.character,_movementLocked=function() return false end,_get
 oh.assist.controller=oc
 O.character:SetAttribute("Rooted",true) O:step(.3) O:step(.3)
 check(recovered==0,"Recovery forced movement through a rooted state")
-O.character:SetAttribute("Rooted",nil) O:step(.3)
+O.character:SetAttribute("Rooted",nil) O:step(.3) O:step(.3) O:step(.3)
 check(recovered==1,"Stranded native zero target did not request native speed recovery")
 oh:Destroy() O:assertClean()
 print("PASS: native colon dispatch/foreign-method preservation; direct gun/fall/light adapters; protected UI isolation;")

@@ -9,7 +9,7 @@ function Pallet.decide(s)
     if not s.available or s.height > s.maxHeight then return false,"unavailable-or-height" end
     if not finite(s.delay) or s.delay > .8 or not finite(s.x) or not finite(s.z) then return false,"invalid-timing" end
     local inside = math.abs(s.x) <= s.hx and math.abs(s.z) <= s.hz
-    local enter,leave = 0,.32
+    local enter,leave = 0,math.clamp(s.delay+.15,.32,.7)
     for _,axis in ipairs({{s.x,s.vx,s.hx},{s.z,s.vz,s.hz}}) do
         local p,v,h = axis[1],axis[2],axis[3]
         if math.abs(v) < .15 then if math.abs(p) > h then enter = math.huge break end
@@ -21,12 +21,20 @@ function Pallet.decide(s)
     end
     local stable = s.confidence >= .72 and not s.reversed
     local deep = math.abs(s.x) < s.hx-.35 and math.abs(s.z) < s.hz-.35
-    local credible = (inside and (deep or s.insideFor >= .05)) or (stable and s.history >= .09 and enter > 0 and enter < .16)
+    -- A fixed 160 ms entry horizon was shorter than the measured drop delay
+    -- at higher ping, making the useful early contact window unreachable.
+    local horizon=math.clamp(s.delay+.06,.16,.45)
+    local predictive=stable and s.history>=.09 and enter>0 and enter<horizon
+    if enter>.16 then predictive=predictive and s.history>=.18 and s.confidence>=.85 end
+    local credible = (inside and (deep or s.insideFor >= .05)) or predictive
     local window = credible and s.delay >= enter+.015 and s.delay <= leave-.025
     if inside and s.speed < .4 and deep then window = s.delay < .6 end
     local beforeHit = not s.attacking or s.hitTime == nil or s.delay+.025 < s.hitTime
     if window and beforeHit then return true,"stun-before-hit-window",{enter = enter,leave = leave,delay = s.delay,confidence = s.confidence} end
-    if s.attacking and s.facing and s.distance <= 7 and s.hitTime and s.hitTime <= s.delay+.10 and s.height <= 3 then
+    local defensiveReach=math.min(12,7+s.speed*math.min(s.delay,.2))
+    local inApproachLane=finite(enter) and enter>=0 and enter<=s.delay+.05 and leave>.06
+    if s.attacking and s.facing and s.distance<=defensiveReach and (s.distance<=7 or inApproachLane)
+        and s.hitTime and s.hitTime<=s.delay+.10 and s.height<=3 then
         return true,"defensive-imminent-attack",{enter = enter,leave = leave,delay = s.delay,hitTime = s.hitTime}
     end
     return false,s.reversed and "feint-reversal" or (not credible and "outside-confident-window" or "waiting-for-contact-window")
@@ -213,9 +221,10 @@ function Pallet.mount(hub)
         local a = self.pending if not a then return end self.pending = nil
         if hub.actionOwner and hub.actionOwner.kind=="pallet" then hub.actionOwner=nil end
         if not a.dropped then self.rejectedUntilRelease = a.model end
-        local outcome = a.dropped and (a.stun and (a.damage and "stun-with-damage" or "stun-no-damage-observed") or "drop-stun-unconfirmed") or "drop-unconfirmed"
+        local outcome = a.dropped and (a.stun and (a.damage and "stun-with-damage" or a.recentDamage and "stun-after-recent-damage" or "stun-no-damage-observed") or "drop-stun-unconfirmed") or "drop-unconfirmed"
         if a.stun and a.dropped then self.stats.stuns += 1 if a.damage then self.stats.trades += 1 end end
-        record("outcome",{id = a.id,reason = reason,outcome = outcome,acceptedAnimation = a.animationAck,dropped = a.dropped,stun = a.stun,damage = a.damage},true)
+        record("outcome",{id = a.id,reason = reason,outcome = outcome,acceptedAnimation = a.animationAck,dropped = a.dropped,stun = a.stun,
+            damage = a.damage,healthAtRequest=a.healthAtRequest,recentDamage=a.recentDamage},true)
     end
     function self:refreshRemotes()
         local root = S.Replicated:FindFirstChild("Remotes") local folder = root and root:FindFirstChild("Pallet")
@@ -268,6 +277,11 @@ function Pallet.mount(hub)
         if fresh ~= point or not self:armed() or not self:available(ctx) or not upright(decision.model) then self.candidate = nil return end
         self.cooldown[decision.model] = now+2
         local a = {at = now,character = character,model = decision.model,enemy = enemy,humanoid = ctx.humanoid,health = ctx.humanoid.Health,delay = decision.state.delay,extraReach = ctx.extraReach}
+        a.healthAtRequest=a.health
+        local damage=hub.evidence and hub.evidence.lastDamage
+        if damage and damage.character==character and now-damage.at<.6 then
+            a.recentDamage={secondsBeforeRequest=now-damage.at,amount=damage.amount}
+        end
         self.pending = a
         hub.actionOwner={kind="pallet",untilAt=now+2}
         record("action-start",{point=point,reason=decision.reason},true)
@@ -278,7 +292,8 @@ function Pallet.mount(hub)
             if not a.id then ctx.script:SetAttribute("isDroppingPallet",false) end
             hub.actionOwner=nil self:finishAttempt("native-action-did-not-start") return
         end
-        self.stats.requests += 1 record("request",{id = a.id,point = point,reason = decision.reason,delay = a.delay,ping = self.ping,extraReach = a.extraReach,distanceToPoint = (point.Position-ctx.humanoidRootPart.Position).Magnitude},true)
+        self.stats.requests += 1 record("request",{id = a.id,point = point,reason = decision.reason,delay = a.delay,ping = self.ping,extraReach = a.extraReach,
+            healthAtRequest=a.healthAtRequest,recentDamage=a.recentDamage,distanceToPoint = (point.Position-ctx.humanoidRootPart.Position).Magnitude},true)
     end
     scope:connect(hub.player.CharacterRemoving,function() self:finishAttempt("character-removing") self.ctx,self.candidate,self.held = nil,nil,false table.clear(self.history) end)
     scope:add(function() self:finishAttempt("unload") end)

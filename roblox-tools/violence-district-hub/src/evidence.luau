@@ -24,13 +24,26 @@ function Evidence.mount(hub)
     end
     function self:attach(character)
         if self.charScope then self.charScope:destroy() end
-        self.charScope=scope:child() self.character=character self.flashCandidates={} self.previous=nil self.stall=nil
+        self.charScope=scope:child() self.character=character self.flashCandidates={} self.previous=nil self.stall=nil self.lastDamage=nil
         if not character then return end
         local function inspect(object)
             if flashlightPart(object) then self.flashCandidates[object]=true end
         end
         for _,object in ipairs(character:GetDescendants()) do inspect(object) end
         self.charScope:connect(character.DescendantAdded,inspect)
+        local humanoid=character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            local health=humanoid.Health
+            self.charScope:connect(humanoid:GetPropertyChangedSignal("Health"),function()
+                local current=humanoid.Health
+                if current<health then
+                    self.lastDamage={at=os.clock(),amount=health-current,character=character}
+                    hub:record("movement.damage-observed",{previous=health,health=current,amount=health-current,
+                        pendingPallet=hub.pallet and hub.pallet.pending~=nil,pendingParry=hub.parry and hub.parry.pending~=nil},true)
+                end
+                health=current
+            end)
+        end
         self.charScope:connect(character.AttributeChanged,function(name)
             if table.find(lockNames,name) or name=="speedboost" or name=="ParryLands" then
                 hub:record("movement.flag",{name=name,value=character:GetAttribute(name)},true)
@@ -97,7 +110,8 @@ function Evidence.mount(hub)
             vaulting=controller.isVaulting,hitAnimation=controller.isHitAnimating} end
         local moving=hum.MoveDirection.Magnitude>.1
         local speed=Vector3.new(state.velocity.X,0,state.velocity.Z).Magnitude
-        local stopped=moving and speed<.3 and not busy and hum.Health>50 and not hub.cfg.menuVisible
+        local restricted=state.anchored or flags.IsHooked or flags.IsCarried or flags.Rooted or flags.Ragdolled or flags.MovementLocked or flags.IsBeingHealed
+        local stopped=moving and speed<.3 and not busy and not restricted and hum.Health>50 and not hub.cfg.menuVisible
         if stopped then
             self.stall=self.stall or {at=now,logged=false}
             if not self.stall.logged and now-self.stall.at>=.15 then

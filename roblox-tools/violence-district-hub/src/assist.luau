@@ -355,7 +355,7 @@ function Assist.mount(hub)
             return function(controller, ...)
                 local amount = original(controller, ...)
                 self:observeController(controller)
-                if enabled("haste") and controller.character == validCharacter() then return amount * 1.03 end
+                if enabled("haste") and controller.character == validCharacter() then return amount * 1.02 end
                 return amount
             end
         end)
@@ -374,7 +374,7 @@ function Assist.mount(hub)
         end)
         local validator = patch(vault, "evaluate", function(original)
             return function(samples, snapshot, ...)
-                if enabled("fastVault") and validCharacter() and type(snapshot) == "table" and not snapshot.blocked then
+                if enabled("fastVault") and validCharacter() and type(snapshot) == "table" and snapshot.sprinting==true and not snapshot.blocked then
                     return true, "ready", 4
                 end
                 return original(samples, snapshot, ...)
@@ -382,7 +382,6 @@ function Assist.mount(hub)
         end)
         local action = patch(animations, "_onVaultAnimation", function(original)
             return function(controller, point, sprinting, ...)
-                if enabled("fastVault") and controller.character == validCharacter() then sprinting = true end
                 hub:record("vault.native-action",{point=point,sprinting=sprinting},true)
                 hub:cover("fastVault","native-action-observed",{sprinting=sprinting})
                 return original(controller, point, sprinting, ...)

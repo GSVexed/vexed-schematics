@@ -1,9 +1,9 @@
-# Violence District Hub 2.0.0-rc.5
+# Violence District Hub 2.0.0-rc.6
 
-Updated after the first rc.4 Ranked match. The user reported normal camera behaviour and perfect skill checks, but a pallet execution failure, intermittent running stops, unsuccessful fall-slowdown removal and uncertain flashlight assistance. This build addresses those paths and expands runtime evidence. Local fixtures validate code paths; new native/server outcomes still require live confirmation.
+Updated after the rc.5 Ranked match. The user reported normal camera behaviour and perfect skill checks, but a pallet execution failure, intermittent running stops, unsuccessful fall-slowdown removal and uncertain flashlight assistance. This build addresses those paths and expands runtime evidence. Local fixtures validate code paths; new native/server outcomes still require live confirmation.
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.5.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.6.lua"))()
 ```
 
 ## What changed
@@ -14,9 +14,17 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schemat
 - Flashlight assistance also discovers the current character's real flashlight and observes its SpotLight state. It can aim native facing/arm pose without depending on an intercepted activation. Replicated look assistance uses the scoped dispatch bridge when available. Manual activation, fuel and server blind rules remain native.
 - The scoped remote bridge covers explicit known RemoteEvent identities in a real round. Unknown native methods immediately use their original dispatcher; matched FireServer requests use the saved typed method so nested operations cannot change which native method runs. No such hook is installed in a lobby. An installed adapter and an observed request are recorded separately.
 - No fall slowdown has a scoped native-controller fall-report proxy plus a fall-only local state adapter. Unrelated action and killer slow sources are preserved.
-- Haste continues to compose the native multiplier by 1.03. The first rc.4 match measured 10.3 walking, 17.51 sprinting and corresponding local movement. This is evidence of local movement, not proof of permanent server authority.
+- Haste now composes the native multiplier by 1.02, as requested after the rc.5 match. Base walk/run become 10.2/17.34 before other modifiers. The first rc.4 match measured 10.3 walking, 17.51 sprinting and corresponding local movement. This is evidence of local movement, not proof of permanent server authority.
 - Running-stop monitoring captures actual move intent, velocity, action/slow/lock flags and controller targets. A stranded zero target may request the controller's own desired speed only when its native lock check permits movement. No forced movement through rooted, anchored, action or slow states.
 - The camera repair and working perfect-check timing are retained.
+
+## Follow-up changes after rc.5
+
+- Haste is now 2%, preserving its saved ON/OFF state and other native modifiers.
+- Fast sprint vault assists only a native sprinting snapshot. Walking vaults remain slow and native action flags/request identities are preserved.
+- Pallet prediction now considers a bounded delay-matched contact horizon. Longer predictions still require stronger trajectory confidence/history and reject reversals. An observed incoming swing can trigger the defensive fallback earlier in the approach lane instead of waiting for the old seven-stud threshold. This improves the captured timing case, not a guarantee against every server hit.
+- Health changes are timestamped immediately. Pallet outcomes distinguish damage shortly before the request from damage after it, avoiding a misleading clean-stun label when a hit has already registered.
+- Hooked/anchored and other known movement restrictions are excluded from unexpected-stop detection. Frame gaps over 100 ms receive bounded contextual traces.
 
 ## Auto parry
 
