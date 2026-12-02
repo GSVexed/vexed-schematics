@@ -1,4 +1,4 @@
--- Violence District Hub 2.0.0-rc.2
+-- Violence District Hub 2.0.0-rc.3
 -- Generated from violence-district-hub/src.
 
 local Config = (function()
@@ -209,9 +209,9 @@ env.VEXED_VD_BOOT = state
 for attempt=1,3 do
     if state.unloaded then break end
     local ok,body = pcall(function()
-        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.2.lua")
+        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.3.lua")
     end)
-    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.2",1,true) then
+    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.3",1,true) then
         local chunk,err = loadstring(body)
         if chunk then
             local ran,result = pcall(chunk)
@@ -453,16 +453,8 @@ function Cursor.mount(hub)
     local self = {open = false, held = false, nativeEmote = false, nextScan = 0, nativeModal = false}
     local input = S.Input
     local function gameplay()
-        local character = hub.player.Character
-        if not character or not character.Parent or hub.player:GetAttribute("IsDead") or hub.player:GetAttribute("HasEscaped")
-            or hub.player:GetAttribute("spectate") then return false end
-        local camera = S.Workspace.CurrentCamera
-        if camera and camera.CameraType == Enum.CameraType.Scriptable then return false end
-        local smooth = character:FindFirstChild("SmoothCamera")
-        local interact = character:FindFirstChild("CheckInterractable")
-        return character:GetAttribute("RoundScriptsActive") == true or character:HasTag("PlayingRound")
-            or (smooth ~= nil and smooth.Enabled ~= false)
-            or (Rules.role(hub.player) ~= nil and interact ~= nil and interact.Enabled ~= false)
+        local camera=S.Workspace.CurrentCamera
+        return hub:roundActive() and (not camera or camera.CameraType ~= Enum.CameraType.Scriptable)
     end
     self.gameplay = gameplay
     local function nativeMenu(ignoreHubText)
@@ -585,7 +577,7 @@ function Camera.mount(hub)
     local self = {scope = scope,wheel = 0,ready = false}
     local function canZoom()
         local camera = S.Workspace.CurrentCamera
-        if not hub.active or not hub.cfg.camera.zoom or not hub:isFocused() or not camera or camera.CameraType == Enum.CameraType.Scriptable then return false end
+        if not hub.active or not hub:roundActive() or not hub.cfg.camera.zoom or not hub:isFocused() or not camera or camera.CameraType == Enum.CameraType.Scriptable then return false end
         if S.Input:GetFocusedTextBox() or (S.Gui and S.Gui.MenuIsOpen) then return false end
         if hub.cfg.camera.preserveAim and hub.player:GetAttribute("TofAimZoom") then return false end
         return not hub.ui.window.Visible or (hub.cursor and hub.cursor:cameraHold())
@@ -597,6 +589,7 @@ function Camera.mount(hub)
     end)
     scope:connect(S.Input.WindowFocusReleased,function() self.wheel = 0 end)
     function self:mountModule()
+        if not hub:roundActive() then return end
         local scripts = hub.player:FindFirstChild("PlayerScripts")
         local module = scripts and hub:module("PlayerModule.CameraModule.CameraInput",scripts)
         if not module or type(module.getZoomDelta) ~= "function" or type(module.getRotationActivated) ~= "function"
@@ -937,7 +930,7 @@ function Assist.mount(hub)
         flashPart = nil, challenge = nil, lastGui = nil, lastGoal = nil, previousOffset = nil,
         attempted = false, lastPulse = -10, pressed = {}, native = {}, patches = {}, targetCache = {},
         stats = {gun = 0, flashlight = 0, skill = 0, falls = 0}}
-    local function enabled(name) return hub.active and hub.cfg.assist[name] == true end
+    local function enabled(name) return hub.active and hub:roundActive() and hub.cfg.assist[name] == true end
     local function validCharacter()
         local character = hub.player.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -1017,7 +1010,7 @@ function Assist.mount(hub)
         return arm, unyaw:Inverse() * neutral * CFrame.Angles(0, 0, pitch)
     end
     function self:intercept(remote, args)
-        if not hub.active then return false, false end
+        if not hub.active or not hub:roundActive() then return false, false end
         if remote == self.remotes.genResult or remote == self.remotes.healResult or remote == self.remotes.scourgeHit then
             local special = remote == self.remotes.scourgeHit
             local character = args[special and 4 or remote == self.remotes.genResult and 6 or 5]
@@ -1077,49 +1070,45 @@ function Assist.mount(hub)
         end
         return false, false
     end
-    local function hookNetwork()
-        local hook, method = hub:api("hookmetamethod"), hub:api("getnamecallmethod")
-        if not hook or not method then return false end
-        local function detach(record)
-            if record.owner ~= self then return end
-            record.owner = nil
-            local getmt = hub:api("getrawmetatable")
-            if getmt then
-                local readable, mt = pcall(getmt, game)
-                if readable and mt and mt.__namecall == record.wrapper then
-                    local restored = pcall(hook, game, "__namecall", record.original)
-                    if restored then record.installed = false end
+    function self:mountNetwork()
+        if self.networkInstalled or not hub:roundActive() then return self.networkInstalled end
+        local hook=hub:api("hookfunction")
+        if not hook then self.capabilities.network=false return false end
+        local remote=self.remotes.gunFire or self.remotes.fall or self.remotes.look or self.remotes.genResult
+        if not remote or type(remote.FireServer) ~= "function" then return false end
+        -- Use the typed method, not the global __namecall dispatcher. Nested game
+        -- method calls cannot change which native operation the saved method invokes.
+        local target=remote.FireServer
+        local records=hub.env.VEXED_VD_FIRE_HOOKS
+        if type(records) ~= "table" then records={} hub.env.VEXED_VD_FIRE_HOOKS=records end
+        local record=records[target]
+        if not record then
+            record={target=target}
+            local old
+            local wrap=hub:api("newcclosure") or function(fn) return fn end
+            local wrapper=wrap(function(object,...)
+                local owner=record.owner
+                if owner and owner.scope.alive then
+                    local args=table.pack(...)
+                    local ok,block,changed=pcall(owner.intercept,owner,object,args)
+                    if ok and block then return end
+                    if ok and changed then return old(object,table.unpack(args,1,args.n)) end
                 end
-            end
+                return old(object,...)
+            end)
+            local ok,original=pcall(hook,target,wrapper)
+            if not ok or type(original) ~= "function" then self.capabilities.network=false return false end
+            old,record.original,record.wrapper=original,original,wrapper
+            records[target]=record
         end
-        local record = hub.env.VEXED_VD_NETWORK_HOOK
-        if type(record) == "table" and record.installed then
-            record.owner = self
-            scope:add(function() detach(record) end)
-            return true
-        end
-        record = {owner = self, installed = true}
-        local wrap = hub:api("newcclosure") or function(fn) return fn end
-        local old
-        local wrapped = wrap(function(remote, ...)
-            local current = record.owner
-            if current and current.scope.alive and method() == "FireServer" then
-                local args = table.pack(...)
-                local ok, block, changed = pcall(current.intercept, current, remote, args)
-                if ok and block then return end
-                if ok and changed then return old(remote, table.unpack(args, 1, args.n)) end
-            end
-            return old(remote, ...)
-        end)
-        local ok, original = pcall(hook, game, "__namecall", wrapped)
-        if not ok or type(original) ~= "function" then return false end
-        old, record.original, record.wrapper = original, original, wrapped
-        hub.env.VEXED_VD_NETWORK_HOOK = record
-        -- Never replace a later hook belonging to another script.
-        scope:add(function() detach(record) end)
+        record.owner=self self.networkInstalled=true self.capabilities.network=true
+        -- Reuse one inert forwarding hook after unload; restoring a shared method
+        -- blindly could remove a hook installed later by another script.
+        scope:add(function() if record.owner==self then record.owner=nil end end)
+        hub:record("network.typed-method-attached",{},true)
         return true
     end
-    self.capabilities.network = hookNetwork()
+    self.capabilities.network=hub:api("hookfunction") ~= nil
     local paths = {gunFire = "Items.Twist of Fate.Fire", flashActivate = "Items.Flashlight.Activate",
         look = "Game.UpdateCharacterLook", fall = "Mechanics.Fall", generator = "Generator.SkillCheckEvent",
         healing = "Healing.SkillCheckEvent", scourge = "KillerPerks.kingscourge.KingScourgeStart",
@@ -1167,7 +1156,8 @@ function Assist.mount(hub)
         return ok
     end
     function self:mountModules()
-        if self.modulesReady or not scope.alive then return end
+        if self.modulesReady or not scope.alive or not hub:roundActive() then return end
+        self:mountNetwork()
         local animations = hub:module("Survivors.SurvivorAnimationsController")
         local vault = hub:module("Survivors.SurvivorVault")
         local fov = hub:module("FOVController")
@@ -1176,7 +1166,7 @@ function Assist.mount(hub)
             self.native.override, self.native.tween = fov.IsOverrideActive, fov.IsTweening
             patch(fov, "IsOverrideActive", function(original)
                 return function(...)
-                    if hub.active and hub.cfg.camera.fov then return true end
+                    if hub.active and hub:roundActive() and hub.cfg.camera.fov then return true end
                     return original(...)
                 end
             end)
@@ -1390,6 +1380,7 @@ function Pallet.mount(hub)
         extensionRejected = setmetatable({},{__mode="k"}),ping = .06,nextPing = 0,held = false,stats = {requests = 0,accepted = 0,rejected = 0,stuns = 0,trades = 0},remoteScopes = {}}
     local function record(kind,data,important) hub:record("pallet."..kind,data,important) end
     function self:mountModules()
+        if not hub:roundActive() then return end
         self.actions = hub:module("Survivors.SurvivorActions")
         self.proximityModule = hub:module("Survivors.SurvivorProximity")
         self.config = hub:module("Survivors.SurvivorConfig")
@@ -1436,7 +1427,7 @@ function Pallet.mount(hub)
         return true
     end
     function self:armed()
-        if not hub.active or not hub.cfg.assist.pallet or not hub:isFocused() or not hub.ui or hub.ui.window.Visible or S.Input:GetFocusedTextBox() then return false end
+        if not hub.active or not hub:roundActive() or not hub.cfg.assist.pallet or not hub:isFocused() or not hub.ui or hub.ui.window.Visible or S.Input:GetFocusedTextBox() then return false end
         if hub.cursor and hub.cursor.nativeMenu() then return false end
         return self.held and S.Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
     end
@@ -1669,10 +1660,15 @@ function Ui.mount(hub)
             BackgroundColor3 = C.off, BorderSizePixel = 0, Font = Enum.Font.GothamMedium, TextSize = 10,
             TextColor3 = C.text, AutoButtonColor = true, Modal = false},parent),6)
     end
-    local pg = hub.player:FindFirstChildOfClass("PlayerGui") or hub.player:WaitForChild("PlayerGui",10)
-    assert(pg,"PlayerGui unavailable")
+    -- Keep the overlay outside the game's PlayerGui initialization namespace.
+    local host
+    local getUI=hub:api("gethui")
+    if getUI then local ok,value=pcall(getUI) if ok and typeof(value)=="Instance" then host=value end end
+    if not host then local ok,value=pcall(game.GetService,game,"CoreGui") if ok then host=value end end
+    assert(host and not host:IsA("PlayerGui"),"Protected UI host unavailable")
+    self.host=host
     local gui = make("ScreenGui", {Name = "VexedVD_Hub",ResetOnSpawn = false,IgnoreGuiInset = true,DisplayOrder = 475,
-        ZIndexBehavior = Enum.ZIndexBehavior.Sibling},pg)
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling},host)
     self.gui = gui
     scope:add(function() gui:Destroy() end)
     local shadow=round(make("Frame",{Name="Shadow",AnchorPoint=Vector2.new(.5,.5),BackgroundColor3=Color3.fromRGB(0,0,0),
@@ -2039,7 +2035,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.2", active = true, S = S, player = player, env = env, scope = Scope.new(),
+local hub = {version = "2.0.0-rc.3", active = true, S = S, player = player, env = env, scope = Scope.new(),
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
@@ -2104,6 +2100,14 @@ function hub:isFocused()
     end
     return self.focused
 end
+function hub:roundActive()
+    local character=self.player.Character
+    if not character or not character.Parent or self.player:GetAttribute("spectate") or self.player:GetAttribute("IsDead")
+        or self.player:GetAttribute("HasEscaped") or self.player:GetAttribute("RankedFinishOrder") then return false end
+    if not Rules.role(self.player) then return false end
+    if S.Replicated:GetAttribute("RoundInProgress") == false then return false end
+    return character:GetAttribute("RoundScriptsActive") == true or character:HasTag("PlayingRound")
+end
 function hub:module(names,root)
     local object = root or S.Replicated:FindFirstChild("Modules")
     for name in names:gmatch("[^.]+") do object = object and object:FindFirstChild(name) end
@@ -2122,11 +2126,14 @@ function hub:canEnable(keys, wanted)
         return cap.network == true, "This executor does not expose the required aim / fall hook."
     end
     if name == "flashlight" then
+        if not self:roundActive() then return cap.network == true,"The executor aim hook is unavailable." end
         return cap.network == true and cap.flashFacing == true, "Flashlight support is unavailable or still preparing."
     end
     if name == "haste" or name == "fastVault" then
+        if not self:roundActive() then return true end
         return cap[name] == true, "Movement support is unavailable or still preparing."
     end
+    if name == "pallet" and not self:roundActive() then return true end
     if name == "pallet" then return self.pallet and self.pallet.capable == true, "Pallet support is unavailable or still preparing." end
     if name == "skillCheck" then
         local supported = S.VirtualInput ~= nil or (self:api("keypress") and self:api("keyrelease"))
@@ -2155,7 +2162,11 @@ function hub:cameraStep()
     if not camera then return end
     if self.lastOwnedCamera and self.lastOwnedCamera ~= camera then self:restoreOwned(self.lastOwnedCamera, "FieldOfView") end
     self.lastOwnedCamera = camera
-    if camera.CameraType == Enum.CameraType.Scriptable then return end
+    if not self:roundActive() or camera.CameraType == Enum.CameraType.Scriptable then
+        self:restoreOwned(player,"CameraMaxZoomDistance")
+        self:restoreOwned(camera,"FieldOfView")
+        return
+    end
     if self.cfg.camera.zoom then self:writeOwned(player, "CameraMaxZoomDistance", math.max(player.CameraMinZoomDistance, self.cfg.camera.zoomDistance))
     else self:restoreOwned(player, "CameraMaxZoomDistance") end
     local native, modules = self.assist and self.assist.native, self.assist and self.assist.modules
@@ -2193,7 +2204,7 @@ function hub:GetReport()
     return {version = self.version, running = self.active, settings_source = self.configSource,
         capabilities = self.assist and self.assist.capabilities, actions = self.assist and self.assist.stats,
         highlights = self.visuals and self.visuals.highlightCount, errors = self.errors, errorMessages = self.errorMessages,
-        pallet = self.pallet and self.pallet.stats, palletSupported = self.pallet and self.pallet.capable == true, cameraInputSupported = self.camera and self.camera.ready == true, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped,failures = self.recorder.failures,
+        pallet = self.pallet and self.pallet.stats, palletSupported = self.pallet and self.pallet.capable == true, cameraInputSupported = self.camera and self.camera.ready == true, roundActive = self:roundActive(), uiHost = self.ui and self.ui.host.ClassName, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped,failures = self.recorder.failures,
             backoff = self.recorder.backoff,events = self.recorder.events,queue = #self.recorder.queue,
             stepSeconds = self.recorder.cpu,recordSeconds = self.recorder.recordCpu,flushSeconds = self.recorder.flushSeconds,
             maxStepSeconds = self.recorder.maxCpu,maxFlushSeconds = self.recorder.maxFlushSeconds}}
@@ -2248,6 +2259,7 @@ local ok, failure = xpcall(function()
     end, false, 4500, Enum.UserInputType.Keyboard)
     local renderName = "VexedVD_Render"
     local function prepareModules()
+        if not hub:roundActive() then return end
         if hub.assist.moduleTask or (hub.assist.modulesReady and hub.pallet.capable and hub.camera.ready) then return end
         hub.assist.moduleTask = true
         task.spawn(function()
@@ -2287,6 +2299,7 @@ local ok, failure = xpcall(function()
         if now >= hub.nextMaintenance then
             hub.nextMaintenance = now + 1
             hub.assist:refreshRemotes()
+            hub.assist:mountNetwork()
             hub.pallet:refreshRemotes()
             prepareModules()
             local camera = S.Workspace.CurrentCamera

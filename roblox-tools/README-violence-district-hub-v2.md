@@ -34,10 +34,12 @@ Versioned 1.x files remain available for rollback, but 1.1.1 has the reported cu
 
 Generate the pinned bootstrap only after verifying the hub at an immutable commit:
 
-`python roblox-tools/violence-district-hub/build.py --bootstrap-ref d23f4c81f526bd54538823e68c6f7351cac37fc2`
+`python roblox-tools/violence-district-hub/build.py --bootstrap-ref 94cfcf95cfc86bc0670ac1caf2eb953c564d5004`
 
 ## Ranked lobby compatibility repair
 
 The Ranked entry place exposed a separate native menu bootstrap failure before its controllers initialized. rc.3 moves the overlay into the executor's protected UI host/CoreGui, defers gameplay module loading and input hooks until a real round, and yields camera/FOV control in lobbies. Settings remain editable and saved before the round. Remote interception now uses the typed FireServer method and never installs a global namecall dispatcher hook. An inert forwarding method hook can be reused after unload so cleanup does not erase later third-party hooks.
 
 Fixtures reproduce a cold lobby, check that no native gameplay modules or network/camera changes occur, preserve native first-ScreenGui discovery, and then verify delayed attachment when a round starts. These changes remove avoidable interference; the precise cause of the original native startup exception was not conclusively isolated by the later method probes.
+
+The rc.1/rc.2 URLs on main are retired forwarding loaders so a previously queued teleport cannot reintroduce either incompatible startup. Their original complete sources remain in their immutable release commits. The current alias and installed bootstrap target rc.3.
