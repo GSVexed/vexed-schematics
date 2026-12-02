@@ -18,7 +18,7 @@ The quiet recorder runs alongside the hub without a menu, decompilation, bytecod
 
 The private retrieval adapter validates identities, schema, game, counts, sizes, checksums and path safety. It collects up to four recent sessions so a match-to-lobby transition does not hide the preceding match. Retrieval occurs after the user reports finishing, into a fresh branch of the already approved private helper repository. The adapter's Windows synthetic test passed on 2026-12-02, including corruption/traversal/bounds rejection and backup identity. No actual match diagnostics were retrieved during that test.
 
-The bootstrap checks universe `6739698191` before fetching or changing anything, covers all places in that universe, and uses a per-client duplicate/unload guard plus queued teleport fallback. Potassium must be running and attached. A scoped installer is prepared for the existing Potassium autoexec directory; it changes no other game's file or Windows startup task.
+The bootstrap checks universe `6739698191` before fetching or changing anything, covers all places in that universe, and uses a per-client duplicate/unload guard plus queued teleport fallback. Potassium must be running and attached. The scoped installer uses the existing Potassium autoexec directory and verifies a bootstrap pinned to the reviewed hub commit. It changes no other game's file or Windows startup task. Installation and a fresh join are distinct validation steps.
 
 ## Validation
 
@@ -28,6 +28,10 @@ The bootstrap checks universe `6739698191` before fetching or changing anything,
 
 Fixtures run the actual bundle and cover migration/false values, UI callbacks, resizing and bounds, cursor ownership and native-menu yielding, transparent window fallback, OFF cleanup, aim argument preservation/LOS, native input/result timing, repeated checks, camera ownership, movement patch cleanup, streaming, pallet conflicts/request/ack/outcome/reach/rejection, recorder serialization/limits/failure/draining, and bootstrap duplicate/other-game/unload behaviour.
 
-Live lobby startup of rc.1 succeeded without reported errors and wrote a diagnostic checkpoint. The newer rc.2 input/UI refinements still require a live check. Pending live gates: cursor and rendering in Roblox; an enabled skill check in a round; camera resets/aiming transitions; accepted movement changes; gun/flashlight outcomes; pallet timing, both sides, different killers and edge reach; measured recording overhead; fresh-join/teleport autoexec. Ranked gun carry saves remain unpromised: the captured earlier shot slowed a carrying killer but did not release the survivor.
+Live lobby startup of rc.2 succeeded on 2026-12-02 without reported errors. Native camera-input and pallet adapters attached, recording was enabled with no failures/drops, and the current resized Assist page reported no clipped text. The lobby's free pointer restored correctly; that does not prove in-round mouse-look or a held right-mouse gesture. Pending live gates: cursor and rendering in Roblox; an enabled skill check in a round; camera resets/aiming transitions; accepted movement changes; gun/flashlight outcomes; pallet timing, both sides, different killers and edge reach; measured recording overhead; fresh-join/teleport autoexec. Ranked gun carry saves remain unpromised: the captured earlier shot slowed a carrying killer but did not release the survivor.
 
 Versioned 1.x files remain available for rollback, but 1.1.1 has the reported cursor defect. This candidate should be evaluated by itself so overlapping automation does not obscure results.
+
+Generate the pinned bootstrap only after verifying the hub at an immutable commit:
+
+`python roblox-tools/violence-district-hub/build.py --bootstrap-ref d23f4c81f526bd54538823e68c6f7351cac37fc2`

@@ -1,4 +1,4 @@
--- Violence District Hub 1.1.1
+-- Violence District Hub 2.0.0-rc.2
 -- Generated from violence-district-hub/src.
 
 local Config = (function()
@@ -12,12 +12,12 @@ local function clone(value)
     return result
 end
 local defaults = {
-    schema = 1, page = "Visuals", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5},
+    schema = 2, page = "Visuals", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5}, size = {w = 560, h = 500},
     modes = {killer = 2, survivors = 2, generators = 2, pallets = 1, windows = 1, hooks = 1, exits = 2, traps = 1, zombies = 2},
-    colours = {killer = "FF687D", survivors = "70BDFF", generators = "F4CD69", pallets = "78DDB8", windows = "AFA4FF",
+    colours = {killer = "FF687D", survivors = "70BDFF", generators = "F4CD69", pallets = "E9C95E", windows = "B69B46",
         hooks = "EEA56D", exits = "83E9C1", traps = "FF9369", zombies = "B3D378", carrying = "FFBD55"},
-    style = {strength = .6, tagSize = 14, distance = 3000, states = true, carryCue = true},
-    assist = {gun = false, flashlight = false, generator = false, healing = false, special = false,
+    style = {strength = .24, tagSize = 13, distance = 800, playerDistance = 3000, states = true, carryCue = true},
+    assist = {gun = false, flashlight = false, skillCheck = false, pallet = false,
         fastVault = false, noFall = false, haste = false, radius = 240},
     camera = {zoom = false, zoomDistance = 100000, fov = false, fovValue = 80, preserveAim = true},
 }
@@ -39,6 +39,10 @@ function Config.sanitize(raw)
         result.position.x = finite(raw.position.x, .5, .05, .95)
         result.position.y = finite(raw.position.y, .5, .05, .95)
     end
+    if type(raw.size) == "table" then
+        result.size.w = finite(raw.size.w, 560, 440, 1200)
+        result.size.h = finite(raw.size.h, 500, 320, 1000)
+    end
     for group, template in pairs({style = defaults.style, assist = defaults.assist, camera = defaults.camera}) do
         local supplied = type(raw[group]) == "table" and raw[group] or {}
         for key, default in pairs(template) do
@@ -49,6 +53,10 @@ function Config.sanitize(raw)
     result.style.strength = finite(s.strength, result.style.strength, .05, 1)
     result.style.tagSize = math.floor(finite(s.tagSize, result.style.tagSize, 10, 24))
     result.style.distance = finite(s.distance, result.style.distance, 50, 1000000)
+    result.style.playerDistance = finite(s.playerDistance, finite(s.distance, result.style.playerDistance, 50, 1000000), 50, 1000000)
+    if type(a.skillCheck) ~= "boolean" then
+        result.assist.skillCheck = a.generator == true or a.healing == true or a.special == true
+    end
     result.assist.radius = finite(a.radius, result.assist.radius, 30, 2000)
     result.camera.zoomDistance = finite(c.zoomDistance, result.camera.zoomDistance, 8, 1000000)
     result.camera.fovValue = finite(c.fovValue, result.camera.fovValue, 40, 120)
@@ -61,6 +69,13 @@ function Config.sanitize(raw)
             end
         end
     end
+    if raw.schema ~= 2 then
+        -- Only migrate old stock values. Explicit OFFs and custom colours survive.
+        if result.colours.pallets == "78DDB8" then result.colours.pallets = defaults.colours.pallets end
+        if result.colours.windows == "AFA4FF" then result.colours.windows = defaults.colours.windows end
+        if s.strength == .6 then result.style.strength = defaults.style.strength end
+        if s.distance == 3000 then result.style.distance = defaults.style.distance end
+    end
     return result
 end
 function Config.load(io)
@@ -69,7 +84,7 @@ function Config.load(io)
             local ok, text = pcall(io.read, path)
             if ok and type(text) == "string" and #text <= 131072 then
                 local decoded, value = pcall(io.decode, text)
-                if decoded and type(value) == "table" and value.schema == 1 then return Config.sanitize(value), path end
+                if decoded and type(value) == "table" and (value.schema == 1 or value.schema == 2) then return Config.sanitize(value), path end
             end
         end
     end
@@ -178,6 +193,448 @@ return Rules
 
 end)()
 
+local Bootstrap = (function()
+local Bootstrap = {}
+Bootstrap.source = [==[
+-- Vexed Violence District bootstrap v2 (owned autoexec file).
+if not game:IsLoaded() then game.Loaded:Wait() end
+if game.GameId ~= 6739698191 then return end
+local env = type(getgenv) == "function" and getgenv() or _G
+local state = env.VEXED_VD_BOOT
+if type(state) == "table" and state.job == game.JobId then
+    if state.loading or state.unloaded or (state.hub and state.hub.active) then return end
+end
+state = {job = game.JobId,loading = true,unloaded = false}
+env.VEXED_VD_BOOT = state
+for attempt=1,3 do
+    if state.unloaded then break end
+    local ok,body = pcall(function()
+        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.2.lua")
+    end)
+    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.2",1,true) then
+        local chunk,err = loadstring(body)
+        if chunk then
+            local ran,result = pcall(chunk)
+            if ran and type(result) == "table" and result.active then state.hub = result break end
+            warn("[VD HUB] Startup failed; no automatic re-execution in this client.")
+            break
+        else warn("[VD HUB] Download could not compile: "..tostring(err)) break end
+    end
+    if attempt < 3 then task.wait(attempt) end
+end
+state.loading = false
+]==]
+return Bootstrap
+
+end)()
+
+local Recorder = (function()
+local Recorder = {}
+Recorder.schema = "VD_HUB_DIAG_MANIFEST_V1"
+local function finite(value) return type(value) == "number" and value == value and math.abs(value) < math.huge end
+local function boundedString(value,limit)
+    local text = value:sub(1,limit)
+    local ok,length = pcall(utf8.len,text)
+    if not ok or not length then
+        -- A truncated UTF-8 sequence (or executor error bytes) must never poison JSON.
+        text = text:gsub("[\128-\255]",function(c) return string.format("\\x%02x",string.byte(c)) end)
+    end
+    return text
+end
+function Recorder.clean(value, depth, seen)
+    depth,seen = depth or 0,seen or {}
+    local kind = typeof(value)
+    if kind == "nil" or kind == "boolean" then return value end
+    if kind == "number" then return finite(value) and value or tostring(value) end
+    if kind == "string" then return boundedString(value,512) end
+    if kind == "Vector3" then return {x = Recorder.clean(value.X),y = Recorder.clean(value.Y),z = Recorder.clean(value.Z)} end
+    if kind == "Instance" then local ok,name = pcall(value.GetFullName,value) return boundedString(ok and name or value.Name,240) end
+    if kind ~= "table" then return boundedString(tostring(value),120) end
+    if depth >= 5 or seen[value] then return "<bounded>" end
+    seen[value] = true
+    local out,count = {},0
+    -- String keys avoid Roblox JSON's ambiguous sparse/mixed numeric tables.
+    for key,v in pairs(value) do
+        count += 1 if count > 64 then out._omitted = true break end
+        if type(key) == "string" or type(key) == "number" then out[boundedString(tostring(key),64)] = Recorder.clean(v,depth+1,seen) end
+    end
+    seen[value] = nil return out
+end
+function Recorder.adler(text)
+    local a,b = 1,0
+    for i=1,#text do a = (a+string.byte(text,i))%65521 b = (b+a)%65521 end
+    return string.format("%08x",b*65536+a)
+end
+function Recorder.mount(hub)
+    local S,scope = hub.S,hub.scope:child()
+    local self = {queue = {},ring = {},parts = {},bytes = 0,events = 0,dropped = 0,coalesced = 0,failures = 0,
+        start = os.clock(),nextSample = 0,nextFlush = 0,burstUntil = 0,nextBurst = 0,backoff = 1,cpu = 0,maxCpu = 0,
+        maxQueue = 0,recordCpu = 0,flushSeconds = 0,maxFlushSeconds = 0,busy = false,closed = false,storage = true,throttled = false,seq = 0}
+    local write,read,list,delete = hub:api("writefile"),hub:api("readfile"),hub:api("listfiles"),hub:api("delfile")
+    local encode = function(value) return S.Http:JSONEncode(value) end
+    local guid = S.Http:GenerateGUID(false):gsub("[^%x]",""):sub(1,12)
+    self.prefix = "VD_HUB_DIAG_v1_"..os.date("!%Y%m%d_%H%M%S").."_"..guid
+    self.manifest = self.prefix.."_manifest.json"
+    local maxBytes,maxParts = 8*1024*1024,2048
+    self.storage = write ~= nil
+    -- Retain the four most recent completed/session checkpoints in this namespace.
+    -- Only basenames from validated owned manifests are eligible for removal.
+    if list and read and delete then
+        task.spawn(function()
+            local ok,files = pcall(list,"") if not ok or type(files) ~= "table" then return end
+            local manifests = {}
+            for _,file in ipairs(files) do
+                local name = tostring(file):match("([^/\\]+)$")
+                if name and name:match("^VD_HUB_DIAG_v1_%d%d%d%d%d%d%d%d_%d%d%d%d%d%d_%x+_manifest%.json$") then manifests[#manifests+1] = name end
+            end
+            table.sort(manifests)
+            for i=1,math.max(0,#manifests-3) do
+                local name = manifests[i]
+                pcall(function()
+                    local text = read(name) if #text > 1024*1024 then return end
+                    local m = S.Http:JSONDecode(text)
+                    local prefix = name:gsub("_manifest%.json$","")
+                    if m.schema ~= Recorder.schema or m.universe ~= 6739698191 or m.prefix ~= prefix or type(m.parts) ~= "table" or #m.parts > maxParts then return end
+                    for _,part in ipairs(m.parts) do
+                        if type(part.name) ~= "string" or not part.name:match("^"..prefix.."_%d%d%d%d%.jsonl$") then return end
+                    end
+                    for _,part in ipairs(m.parts) do pcall(delete,part.name) end
+                    pcall(delete,name..".backup") pcall(delete,name)
+                end)
+            end
+        end)
+    end
+    function self:record(kind,data,important)
+        if self.closed then return end
+        if self.bytes > maxBytes-65536 and not important then self.dropped += 1 return end
+        local now = os.clock()
+        if important and now >= self.nextBurst then
+            self.nextBurst,self.burstUntil = now+1,now+2
+            for _,sample in ipairs(self.ring) do
+                if #self.queue < 360 then self.queue[#self.queue+1] = sample end
+            end
+            table.clear(self.ring)
+        end
+        if #self.queue >= 384 then
+            if important then
+                local at
+                for i,event in ipairs(self.queue) do if not event.important then at = i break end end
+                if at then table.remove(self.queue,at) else self.dropped += 1 return end
+            else self.dropped += 1 return end
+            self.dropped += 1
+        end
+        self.seq += 1
+        self.queue[#self.queue+1] = {seq = self.seq,t = now-self.start,kind = kind,data = Recorder.clean(data),important = important == true}
+        self.maxQueue = math.max(self.maxQueue,#self.queue)
+        self.recordCpu += os.clock()-now
+    end
+    local function metadata(state)
+        return {schema = Recorder.schema,recordSchema = "VD_HUB_DIAG_EVENT_V1",prefix = self.prefix,universe = game.GameId,
+            place = game.PlaceId,placeVersion = game.PlaceVersion,version = hub.version,job = game.JobId,
+            parts = self.parts,bytes = self.bytes,events = self.events,state = state or "checkpoint",duration = os.clock()-self.start,
+            dropped = self.dropped,coalesced = self.coalesced,failures = self.failures,backoff = self.backoff,
+            cpuSeconds = self.cpu,recordCpuSeconds = self.recordCpu,flushSeconds = self.flushSeconds,maxFlushSeconds = self.maxFlushSeconds,maxStepSeconds = self.maxCpu,maxQueue = self.maxQueue,limits = {bytes = maxBytes,parts = maxParts,queue = 384,sessions = 4},
+            retentionAvailable = list ~= nil and delete ~= nil,noDecompile = true}
+    end
+    function self:flush(state)
+        if state then self.pendingState = state end
+        if self.busy or not self.storage then return end
+        self.busy = true
+        task.spawn(function()
+            local started = os.clock()
+            local batch,lines,size,count = {},{},0,0
+            -- Encode and detach before any executor file API can yield. Newly
+            -- arriving records then belong solely to the live bounded queue.
+            for _,event in ipairs(self.queue) do
+                local good,line = pcall(encode,event)
+                if good and #line <= 16384 then
+                    if size+#line+1 > 65536 then break end
+                    batch[#batch+1],lines[#lines+1] = event,line
+                    size += #line+1
+                else self.dropped += 1 end
+                count += 1
+            end
+            local remaining = {}
+            for i=count+1,#self.queue do remaining[#remaining+1] = self.queue[i] end
+            self.queue = remaining
+            local partCommitted = false
+            local ok,err = pcall(function()
+                if #lines > 0 and self.bytes+size <= maxBytes and #self.parts < maxParts then
+                    local body = table.concat(lines,"\n").."\n"
+                    local index = #self.parts+1
+                    local name = self.prefix.."_"..string.format("%04d",index)..".jsonl"
+                    write(name,body)
+                    local hash = Recorder.adler(body)
+                    if read then local check = read(name) assert(#check == #body and Recorder.adler(check) == hash,"Checkpoint readback mismatch") end
+                    self.parts[index] = {name = name,bytes = #body,adler32 = hash,events = #lines}
+                    self.bytes,self.events = self.bytes+#body,self.events+#lines
+                    partCommitted = true
+                elseif #lines > 0 then
+                    self.dropped += #batch self.throttled = true partCommitted = true
+                end
+                local stateNow = self.pendingState
+                local body = encode(metadata(#self.queue == 0 and stateNow or "draining"))
+                write(self.manifest..".backup",body) write(self.manifest,body)
+                if #self.queue == 0 then self.pendingState = nil end
+                self.failures = 0
+            end)
+            if not ok then
+                if not partCommitted then
+                    -- Requeue failed records within the same fixed capacity. Existing
+                    -- live important events are retained; omissions are counted.
+                    for _,event in ipairs(batch) do
+                        if #self.queue < 384 then self.queue[#self.queue+1] = event
+                        else self.dropped += 1 end
+                    end
+                end
+                self.failures += 1
+                if self.failures <= 2 then hub:report("diagnostic-storage",tostring(err)) end
+                self.backoff = math.min(8,math.max(self.backoff,self.failures))
+                if self.failures >= 4 then self.storage = false end
+            end
+            local elapsed = os.clock()-started
+            self.flushSeconds += elapsed self.maxFlushSeconds = math.max(self.maxFlushSeconds,elapsed)
+            self.busy = false self.nextFlush = os.clock()+8*self.backoff
+            if (self.pendingState or (self.closed and #self.queue > 0)) and self.storage then
+                -- Yield between continuation batches, including bounded failure retries.
+                task.delay(ok and 0 or math.min(8,self.failures),function() self:flush() end)
+            end
+        end)
+    end
+    function self:sample(now)
+        local character = hub.player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local camera = S.Workspace.CurrentCamera
+        local sample = {t = now-self.start,kind = "sample",data = Recorder.clean({position = root and root.Position,
+            velocity = root and root.AssemblyLinearVelocity,health = humanoid and humanoid.Health,walkSpeed = humanoid and humanoid.WalkSpeed,
+            speedBoost = character and character:GetAttribute("speedboost"),menu = hub.ui and hub.ui.window.Visible,
+            mouse = tostring(S.Input.MouseBehavior),icon = S.Input.MouseIconEnabled,zoomMin = hub.player.CameraMinZoomDistance,
+            zoomMax = hub.player.CameraMaxZoomDistance,fov = camera and camera.FieldOfView,frame = self.frameDelta,
+            highlights = hub.visuals and hub.visuals.highlightCount,aiming = hub.player:GetAttribute("TofAimZoom")})}
+        self.ring[#self.ring+1] = sample if #self.ring > 24 then table.remove(self.ring,1) end
+        if now < self.burstUntil or now >= (self.nextIdle or 0) then
+            self:record("sample",sample.data,false) self.nextIdle = now+3*self.backoff
+        end
+    end
+    function self:step(now,delta)
+        local began = os.clock() self.frameDelta = delta
+        if self.closed then return end
+        if now >= self.nextSample then self.nextSample = now+.2*self.backoff self:sample(now) end
+        if now >= self.nextFlush or #self.queue >= 300 then self:flush() end
+        local elapsed = os.clock()-began self.cpu += elapsed self.maxCpu = math.max(self.maxCpu,elapsed)
+        if elapsed > .003 or (delta and delta > .08) then self.backoff = math.min(8,self.backoff+1)
+        elseif now >= (self.nextRecovery or 0) then self.nextRecovery = now+15 self.backoff = math.max(1,self.backoff-1) end
+    end
+    function self:finish(reason)
+        if self.closed then return end
+        self:record("session.end",{reason = reason},true) self.closed = true self:flush(reason)
+    end
+    scope:connect(hub.player.AttributeChanged,function(name)
+        if name == "HasEscaped" or name == "IsDead" or name == "RankedFinishOrder" then
+            self:record("round.flag",{name = name,value = hub.player:GetAttribute(name)},true)
+            self:flush("checkpoint") -- Cleanup death flags alone never stop recording.
+        end
+    end)
+    scope:connect(hub.player.CharacterAdded,function(character) self:record("character.added",{character = character},true) end)
+    self:record("session.start",{settings = hub.cfg,source = hub.configSource},true)
+    self:flush()
+    return self
+end
+return Recorder
+
+end)()
+
+local Cursor = (function()
+-- Mouse ownership is independent of GuiButton.Modal (which changes native mouse behaviour).
+local Cursor = {}
+function Cursor.mount(hub)
+    local S, scope = hub.S, hub.scope:child()
+    local self = {open = false, held = false, nativeEmote = false, nextScan = 0, nativeModal = false}
+    local input = S.Input
+    local function gameplay()
+        local character = hub.player.Character
+        if not character or not character.Parent or hub.player:GetAttribute("IsDead") or hub.player:GetAttribute("HasEscaped")
+            or hub.player:GetAttribute("spectate") then return false end
+        local camera = S.Workspace.CurrentCamera
+        if camera and camera.CameraType == Enum.CameraType.Scriptable then return false end
+        local smooth = character:FindFirstChild("SmoothCamera")
+        local interact = character:FindFirstChild("CheckInterractable")
+        return character:GetAttribute("RoundScriptsActive") == true or character:HasTag("PlayingRound")
+            or (smooth ~= nil and smooth.Enabled ~= false)
+            or (Rules.role(hub.player) ~= nil and interact ~= nil and interact.Enabled ~= false)
+    end
+    self.gameplay = gameplay
+    local function nativeMenu(ignoreHubText)
+        if S.Gui and S.Gui.MenuIsOpen then return true end
+        local focused = input:GetFocusedTextBox()
+        if focused and not (ignoreHubText and hub.ui and focused:IsDescendantOf(hub.ui.gui)) then return true end
+        if self.nativeEmote then return true end
+        -- Only the small set of actual native modal controls is retained.
+        for button in pairs(self.modals) do
+            if not button.Parent then self.modals[button] = nil
+            elseif button.Modal then
+                local node, visible = button, true
+                while node and node ~= hub.player do
+                    if node:IsA("GuiObject") and not node.Visible then visible = false break end
+                    if node:IsA("LayerCollector") and not node.Enabled then visible = false break end
+                    node = node.Parent
+                end
+                if visible then return true end
+            end
+        end
+        return false
+    end
+    self.nativeMenu = nativeMenu
+    self.modals = setmetatable({}, {__mode = "k"})
+    local pg = hub.player:FindFirstChildOfClass("PlayerGui")
+    local function inspect(object)
+        if object:IsA("GuiButton") and object.Modal and not (hub.ui and object:IsDescendantOf(hub.ui.gui)) then self.modals[object] = true end
+    end
+    if pg then
+        for _, object in ipairs(pg:GetDescendants()) do inspect(object) end
+        scope:connect(pg.DescendantAdded, inspect)
+    end
+    -- Refresh GUI modal membership infrequently; no world scan or per-frame descendants walk.
+    local function refreshModals(now)
+        if now < self.nextScan then return end
+        self.nextScan = now + 2
+        if pg then for _, object in ipairs(pg:GetDescendants()) do inspect(object) end end
+    end
+    local function write(behavior, icon)
+        if input.MouseBehavior ~= behavior then input.MouseBehavior = behavior end
+        if input.MouseIconEnabled ~= icon then input.MouseIconEnabled = icon end
+        self.lastBehavior, self.lastIcon = behavior, icon
+    end
+    function self:release()
+        if not self.held then return end
+        self.held = false
+        if nativeMenu() then
+            -- Native UI owns the pointer now. Never restore a game lock over it.
+            if input.MouseBehavior == self.lastBehavior then input.MouseBehavior = Enum.MouseBehavior.Default end
+            if input.MouseIconEnabled == self.lastIcon then input.MouseIconEnabled = true end
+        elseif gameplay() then
+            write(Enum.MouseBehavior.LockCenter, false)
+        else
+            if input.MouseBehavior == self.lastBehavior then input.MouseBehavior = self.originalBehavior end
+            if input.MouseIconEnabled == self.lastIcon then input.MouseIconEnabled = self.originalIcon end
+        end
+    end
+    function self:cameraHold()
+        local camera = S.Workspace.CurrentCamera
+        return hub.active and hub.ui and hub.ui.window.Visible and hub:isFocused()
+            and camera and camera.CameraType ~= Enum.CameraType.Scriptable and not nativeMenu(true)
+            and input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+    end
+    function self:step()
+        refreshModals(os.clock())
+        local open = hub.active and hub.ui and hub.ui.window.Visible
+        if open then
+            if not self.held then
+                self.originalBehavior, self.originalIcon = input.MouseBehavior, input.MouseIconEnabled
+                self.held = true
+            end
+            local looking = self:cameraHold() == true
+            if hub.ui.setCameraLooking then hub.ui:setCameraLooking(looking) end
+            if looking then write(gameplay() and Enum.MouseBehavior.LockCenter or Enum.MouseBehavior.LockCurrentPosition,false)
+            else write(Enum.MouseBehavior.Default,true) end
+        else
+            if hub.ui and hub.ui.setCameraLooking then hub.ui:setCameraLooking(false) end
+            self:release()
+            -- The game's camera utility can cache a temporary unlocked state. Reassert
+            -- its documented round lock while playing, but yield to native UI/focus.
+            if hub.active and hub:isFocused() and not nativeMenu() and gameplay() then
+                write(Enum.MouseBehavior.LockCenter, false)
+            end
+        end
+        if open ~= self.open then
+            self.open = open
+            hub:record("cursor.transition", {open = open, gameplay = gameplay(), nativeMenu = nativeMenu(),
+                behavior = tostring(input.MouseBehavior), icon = input.MouseIconEnabled}, true)
+        end
+    end
+    local function emote(inputObject, down)
+        local keys = hub.assist and hub.assist.modules.keybinds
+        if keys and type(keys.matches) == "function" then
+            local ok, matched = pcall(keys.matches, "emote", inputObject)
+            if ok and matched then self.nativeEmote = down end
+        end
+    end
+    scope:connect(input.InputBegan, function(object, processed)
+        if not processed then emote(object,true) end
+        if object.UserInputType == Enum.UserInputType.MouseButton2 then self:step() end
+    end)
+    scope:connect(input.InputEnded, function(object)
+        emote(object,false)
+        if object.UserInputType == Enum.UserInputType.MouseButton2 then self:step() end
+    end)
+    scope:connect(input.WindowFocusReleased, function() self.nativeEmote = false end)
+    scope:add(function() self:release() end)
+    return self
+end
+return Cursor
+
+end)()
+
+local Camera = (function()
+-- Extend the observed native input module; keep its movement, sensitivity,
+-- occlusion and character camera rather than assigning camera transforms.
+local Camera = {}
+function Camera.mount(hub)
+    local S,scope = hub.S,hub.scope:child()
+    local self = {scope = scope,wheel = 0,ready = false}
+    local function canZoom()
+        local camera = S.Workspace.CurrentCamera
+        if not hub.active or not hub.cfg.camera.zoom or not hub:isFocused() or not camera or camera.CameraType == Enum.CameraType.Scriptable then return false end
+        if S.Input:GetFocusedTextBox() or (S.Gui and S.Gui.MenuIsOpen) then return false end
+        if hub.cfg.camera.preserveAim and hub.player:GetAttribute("TofAimZoom") then return false end
+        return not hub.ui.window.Visible or (hub.cursor and hub.cursor:cameraHold())
+    end
+    scope:connect(S.Input.InputChanged,function(input,processed)
+        if input.UserInputType ~= Enum.UserInputType.MouseWheel or processed or not canZoom() then return end
+        local z = input.Position.Z
+        if type(z) == "number" and z == z and math.abs(z) < 100 then self.wheel = math.clamp(self.wheel-z,-12,12) end
+    end)
+    scope:connect(S.Input.WindowFocusReleased,function() self.wheel = 0 end)
+    function self:mountModule()
+        local scripts = hub.player:FindFirstChild("PlayerScripts")
+        local module = scripts and hub:module("PlayerModule.CameraModule.CameraInput",scripts)
+        if not module or type(module.getZoomDelta) ~= "function" or type(module.getRotationActivated) ~= "function"
+            or type(module.resetInputForFrameEnd) ~= "function" then return end
+        if self.module == module then return end
+        if self.patchScope then self.patchScope:destroy() end
+        local own = scope:child() self.patchScope,self.module = own,module
+        local zoom,rotation,reset,panning = module.getZoomDelta,module.getRotationActivated,module.resetInputForFrameEnd,module.getPanning
+        own:patch(module,"getZoomDelta",function(...)
+            local amount = zoom(...)
+            -- The captured survivor branch deliberately returns zero. Supply only
+            -- this frame's genuine wheel input when the setting permits it.
+            if canZoom() and Rules.role(hub.player) == "survivors" and amount == 0 then return self.wheel end
+            return amount
+        end)
+        own:patch(module,"getRotationActivated",function(...)
+            if hub.cursor and hub.cursor:cameraHold() then return true end
+            return rotation(...)
+        end)
+        if type(panning) == "function" then
+            own:patch(module,"getPanning",function(...)
+                if hub.cursor and hub.cursor:cameraHold() then return true end
+                return panning(...)
+            end)
+        end
+        own:patch(module,"resetInputForFrameEnd",function(...)
+            self.wheel = 0
+            return reset(...)
+        end)
+        self.ready = true
+        hub:record("camera.native-input-attached",{zoom = true,rightMouse = true},true)
+    end
+    return self
+end
+return Camera
+
+end)()
+
 local Visuals = (function()
 local Visuals = {}
 local tags = {Generator = "generators", GeneratorPoint = "generators", pallet = "pallets", PalletPoint = "pallets",
@@ -216,7 +673,7 @@ local function logical(services, object, category)
         end
         node = node.Parent
     end
-    return closest or object
+    return closest and closest.Name ~= "Map" and closest.Name ~= "Workspace" and closest or object
 end
 function Visuals.mount(hub)
     local S, scope = hub.S, hub.scope:child()
@@ -227,6 +684,7 @@ function Visuals.mount(hub)
     scope:add(function() folder:Destroy() end)
     local function destroyView(entry)
         if entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
+        if entry.aura then entry.aura:Destroy() entry.aura = nil end
         if entry.billboard then entry.billboard:Destroy() entry.billboard, entry.label = nil, nil end
     end
     local function remove(object)
@@ -243,6 +701,7 @@ function Visuals.mount(hub)
         local old = self.entries[object]
         if old then old.category, old.player = category, player or old.player return end
         local entry = {object = object, category = category, player = player, scope = scope:child()}
+        hub:record("visual.discovered", {target = object, category = category}, false)
         self.entries[object] = entry
         entry.scope:connect(object.AncestryChanged, function()
             if not object:IsDescendantOf(S.Workspace) then remove(object) end
@@ -305,6 +764,7 @@ function Visuals.mount(hub)
     local function colour(entry)
         local cfg, object = hub.cfg, entry.object
         local hex = cfg.colours[entry.category]
+        local bottom = entry.category == "windows" and object:FindFirstChild("Bottom",true)
         if entry.category == "killer" and cfg.style.carryCue and object:GetAttribute("IsCarrying") then hex = cfg.colours.carrying end
         if cfg.style.states then
             if entry.category == "generators" then
@@ -317,9 +777,9 @@ function Visuals.mount(hub)
                 if object:GetAttribute("Occupied") or object:GetAttribute("IsHooked") or (hook and hook:HasTag("UnhookPoint")) then
                     return Color3.fromRGB(255, 113, 133)
                 end
-            elseif entry.category == "windows" and (object:GetAttribute("Blocked") or object:GetAttribute("IsBlocked")) then
+            elseif entry.category == "windows" and (object:HasTag("Blocked") or object:GetAttribute("Blocked") or object:GetAttribute("IsBlocked") or (bottom and bottom:HasTag("Blocked"))) then
                 return Color3.fromRGB(255, 113, 133)
-            elseif entry.category == "pallets" and (object:GetAttribute("Dropped") or object:GetAttribute("IsDropped")) then
+            elseif entry.category == "pallets" and (object:GetAttribute("PalletState") == "Dropped" or object:GetAttribute("PalletState") == "Recovering") then
                 return Color3.fromRGB(238, 165, 109)
             end
         end
@@ -328,6 +788,7 @@ function Visuals.mount(hub)
     local function placeTag(entry)
         local anchor, object = entry.anchor, entry.object
         local offset = anchor.Size.Y * .5 + 1
+        if entry.category == "windows" then entry.billboard.StudsOffsetWorldSpace = Vector3.new(0,5,0) return end
         if object:IsA("Model") then
             local ok, cf, size = pcall(object.GetBoundingBox, object)
             if ok and size.Y == size.Y and size.Y < 500 and math.abs(cf.Position.Y) < math.huge then
@@ -347,15 +808,17 @@ function Visuals.mount(hub)
             if not object:IsDescendantOf(S.Workspace) then remove(object)
             else
                 if entry.player then entry.category = Rules.role(entry.player) end
-                local anchor = part(object)
+                local anchor = entry.category == "windows" and object:FindFirstChild("Bottom", true) or part(object)
                 local mode = hub.cfg.modes[entry.category] or 0
                 local humanoid = object:FindFirstChildOfClass("Humanoid")
                 local dead = entry.player and (entry.player:GetAttribute("IsDead") == true or entry.player:GetAttribute("HasEscaped") == true)
                 if humanoid and humanoid.Health <= 0 then dead = true end
+                if entry.category == "pallets" and object:GetAttribute("PalletState") == "Broken" then dead = true end
                 local held = entry.category == "traps" and owner(S, object)
                 if mode > 0 and not dead and not held and anchor and anchor:IsA("BasePart") then
                     local distance = (anchor.Position - camera.CFrame.Position).Magnitude
-                    if distance <= hub.cfg.style.distance then
+                    entry.maxDistance = entry.player and hub.cfg.style.playerDistance or hub.cfg.style.distance
+                    if distance <= entry.maxDistance then
                         entry.anchor, entry.distance, entry.mode = anchor, distance, mode
                         candidates[#candidates + 1] = entry
                     else destroyView(entry) end
@@ -363,14 +826,34 @@ function Visuals.mount(hub)
             end
         end
         table.sort(candidates, function(a, b)
-            if priority[a.category] ~= priority[b.category] then return priority[a.category] < priority[b.category] end
-            return a.distance < b.distance
+            local ap,bp = a.player ~= nil,b.player ~= nil
+            if ap ~= bp then return ap end
+            return a.distance + priority[a.category] * 2 < b.distance + priority[b.category] * 2
         end)
         local active = 0
         for _, entry in ipairs(candidates) do
             local col = colour(entry)
             -- Destroy disabled highlights: even disabled instances use engine slots.
             if active < 96 then
+                if entry.category == "windows" then
+                    -- Transparent vault markers cannot reliably render with Highlight.
+                    -- An adornment paints the opening without touching map parts.
+                    if entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
+                    if not entry.aura then
+                        local aura = Instance.new("BoxHandleAdornment")
+                        aura.Name, aura.AlwaysOnTop, aura.ZIndex = "VD_WindowAura", true, 1
+                        aura.Parent = folder entry.aura = aura
+                        hub:record("visual.window", {target = entry.object, anchor = entry.anchor, transparency = entry.anchor.Transparency,
+                            localTransparency = entry.anchor.LocalTransparencyModifier, size = entry.anchor.Size, renderer = "opening-adornment"}, false)
+                    end
+                    local size = entry.anchor.Size
+                    local wideX = size.X >= size.Z
+                    entry.aura.Adornee = entry.anchor
+                    entry.aura.Size = Vector3.new(wideX and math.clamp(size.X,2,9) or .25,4.2,wideX and .25 or math.clamp(size.Z,2,9))
+                    entry.aura.CFrame = CFrame.new(0,2.1,0)
+                    entry.aura.Color3, entry.aura.Transparency = col, 1-hub.cfg.style.strength
+                    active = active + 1
+                else
                 if not entry.highlight then
                     entry.highlight = Instance.new("Highlight")
                     entry.highlight.Name, entry.highlight.Adornee = "VD_" .. entry.category, entry.object
@@ -382,7 +865,12 @@ function Visuals.mount(hub)
                 entry.highlight.FillTransparency = human and 1 or (1 - hub.cfg.style.strength)
                 entry.highlight.OutlineTransparency = human and (1 - hub.cfg.style.strength) * .35 or 1
                 entry.highlight.FillColor, entry.highlight.OutlineColor = col, col
-            elseif entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
+                end
+            else
+                if entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
+                if entry.aura then entry.aura:Destroy() entry.aura = nil end
+                if not entry.budgetLogged then hub:record("visual.budget",{target = entry.object,category = entry.category},false) entry.budgetLogged = true end
+            end
             if entry.mode == 2 then
                 if not entry.billboard then
                     local gui = Instance.new("BillboardGui")
@@ -396,7 +884,7 @@ function Visuals.mount(hub)
                     label.Parent = gui
                     entry.billboard, entry.label = gui, label
                 end
-                entry.billboard.Adornee, entry.billboard.MaxDistance = entry.anchor, hub.cfg.style.distance
+                entry.billboard.Adornee, entry.billboard.MaxDistance = entry.anchor, entry.maxDistance
                 entry.label.Text = Rules.text(entry.category, entry.object, entry.player)
                 entry.label.TextSize, entry.label.TextColor3 = hub.cfg.style.tagSize, col
                 placeTag(entry)
@@ -530,8 +1018,19 @@ function Assist.mount(hub)
     end
     function self:intercept(remote, args)
         if not hub.active then return false, false end
+        if remote == self.remotes.genResult or remote == self.remotes.healResult or remote == self.remotes.scourgeHit then
+            local special = remote == self.remotes.scourgeHit
+            local character = args[special and 4 or remote == self.remotes.genResult and 6 or 5]
+            if character == hub.player.Character then
+                local result = args[special and 2 or 1]
+                hub:record("skill.native-submission",{result = result,kind = special and "special" or remote == self.remotes.genResult and "generator" or "healing",
+                    token = args[special and 3 or remote == self.remotes.genResult and 5 or 4],assisted = self.pendingSkill ~= nil and os.clock()-self.pendingSkill.at < .2},true)
+                self.pendingSkill = nil
+            end
+        end
         if remote == self.remotes.fall and enabled("noFall") and validCharacter() then
             self.stats.falls = self.stats.falls + 1
+            hub:record("fall.report-filtered",{character = hub.player.Character},true)
             return true, false
         end
         if remote == self.remotes.flashActivate then
@@ -539,7 +1038,7 @@ function Assist.mount(hub)
             if typeof(args[1]) == "Instance" and character and args[1]:IsDescendantOf(character) then
                 self.flashPart = args[2] == true and args[1] or nil
             end
-        elseif remote == self.remotes.gunFire and enabled("gun") then
+        elseif remote == self.remotes.gunFire and enabled("gun") and not hub.ui.window.Visible then
             local character = validCharacter()
             if character and typeof(args[1]) == "Instance" and args[1]:IsDescendantOf(character) and typeof(args[2]) == "Vector3" then
                 local target = self:target("gun")
@@ -552,7 +1051,10 @@ function Assist.mount(hub)
                         if good and typeof(nativeDirection) == "Vector3" and nativeDirection.Magnitude > .001
                             and nativeDirection.Magnitude < math.huge then direction = nativeDirection.Unit end
                     end
-                    args[2] = direction self.stats.gun = self.stats.gun + 1 return false, true
+                    args[2] = direction self.stats.gun = self.stats.gun + 1
+                    self.observedTarget = {object = target.character,untilAt = os.clock()+5,nextAt = 0,kind = "gun"}
+                    hub:record("aim.shot-submission",{target = target.character,charge = args[3],direction = direction,carrying = target.character:GetAttribute("IsCarrying")},true)
+                    return false, true
                 end
             end
         elseif remote == self.remotes.look and enabled("flashlight") and self.flashPart and self.flashPart.Parent then
@@ -560,9 +1062,15 @@ function Assist.mount(hub)
                 local target = self:target("flashlight", true)
                 if target then
                     args[6] = target.direction
+                    self.observedTarget = self.observedTarget or {object = target.character,untilAt = os.clock()+5,nextAt = 0,kind = "flashlight"}
+                    self.observedTarget.untilAt = os.clock()+2
                     local _, pose = self:flashlightPose(target.direction)
                     if pose and typeof(args[5]) == "CFrame" then args[5] = pose end
                     self.stats.flashlight = self.stats.flashlight + 1
+                    if os.clock() >= (self.nextFlashLog or 0) then
+                        self.nextFlashLog = os.clock()+.5
+                        hub:record("aim.beam-submission",{target = target.character,direction = target.direction},false)
+                    end
                     return false, true
                 end
             end
@@ -615,11 +1123,13 @@ function Assist.mount(hub)
     local paths = {gunFire = "Items.Twist of Fate.Fire", flashActivate = "Items.Flashlight.Activate",
         look = "Game.UpdateCharacterLook", fall = "Mechanics.Fall", generator = "Generator.SkillCheckEvent",
         healing = "Healing.SkillCheckEvent", scourge = "KillerPerks.kingscourge.KingScourgeStart",
-        scourgeEnd = "KillerPerks.kingscourge.KingScourgeEnd"}
+        scourgeEnd = "KillerPerks.kingscourge.KingScourgeEnd", genResult = "Generator.SkillCheckResultEvent",
+        healResult = "Healing.SkillCheckResultEvent", scourgeHit = "KillerPerks.kingscourge.KingScourgeHit"}
     local function challenge(kind, token, character)
         if character ~= hub.player.Character then return end
         if self.challenge and self.challenge.kind == kind and self.challenge.token == token then return end
         self.challenge = {kind = kind, token = token, character = character, at = os.clock()}
+        hub:record("skill.start",{kind = kind, token = token},true)
         self.attempted, self.previousOffset = false, nil
     end
     function self:refreshRemotes()
@@ -672,6 +1182,7 @@ function Assist.mount(hub)
             end)
         end
         self.modules.fov = fov
+        self.modules.keybinds = hub:module("Survivors.KeybindsConfig")
         self.modules.effects = hub:module("Items.TwistOfFate.TwistoffateEffects")
         self.capabilities.haste = patch(animations, "_getSpeedBoost", function(original)
             return function(controller, ...)
@@ -708,6 +1219,18 @@ function Assist.mount(hub)
             end
         end)
         self.modulesReady = animations ~= nil and vault ~= nil and fov ~= nil and facing ~= nil
+    end
+    function self:observeOutcome(now)
+        local target = self.observedTarget
+        if not target then return end
+        if not target.object.Parent or now > target.untilAt then self.observedTarget = nil return end
+        if now < target.nextAt then return end target.nextAt = now+.1
+        local object = target.object
+        local carrying,blind,stun,speed = object:GetAttribute("IsCarrying"),object:GetAttribute("Blindness"),object:GetAttribute("IsStunned"),object:GetAttribute("speedboost")
+        if not target.sampled or carrying ~= target.carrying or blind ~= target.blind or stun ~= target.stun or speed ~= target.speed then
+            target.sampled,target.carrying,target.blind,target.stun,target.speed = true,carrying,blind,stun,speed
+            hub:record("aim.observed-state",{kind = target.kind,target = object,carrying = carrying,blindness = blind,stunned = stun,speedboost = speed},true)
+        end
     end
     function self:flashlightStep()
         local target = enabled("flashlight") and self.flashPart and self.flashPart.Parent
@@ -771,7 +1294,8 @@ function Assist.mount(hub)
         return true
     end
     function self:skill(delta, now)
-        if not enabled("generator") and not enabled("healing") and not enabled("special") then return end
+        if not enabled("skillCheck") then self:release() return end
+        if hub.ui.window.Visible or (hub.cursor and hub.cursor.nativeMenu()) then return end
         if not hub:isFocused() then self:release() return end
         local character = validCharacter()
         if not character or S.Input:GetFocusedTextBox() then return end
@@ -791,7 +1315,7 @@ function Assist.mount(hub)
         if current then current.started = true end
         local kind = healing and "healing" or (repairing and current and current.kind == "special" and "special")
             or (repairing and "generator")
-        if not kind or not enabled(kind) then return end
+        if not kind then return end
         if self.lastGui ~= check or (kind == "special" and self.lastGoal ~= goal.Rotation) then
             self.attempted, self.previousOffset = false, nil
         end
@@ -803,10 +1327,13 @@ function Assist.mount(hub)
             local previous = line.Rotation
             line.Rotation = goal.Rotation + 109
             local key = hub.player:GetAttribute("kb_skillcheck") or "Space"
+            self.pendingSkill = {at = now,kind = kind}
             if self:pulse(key) then
                 self.attempted, self.lastPulse = true, now
                 self.stats.skill = self.stats.skill + 1
+                hub:record("skill.input-attempt",{kind = kind,key = key,offset = offset,goal = goal.Rotation},true)
             else
+                self.pendingSkill = nil
                 line.Rotation = previous
                 if now - self.lastPulse > 3 then hub:report("skill-input", "Skill-check input is unavailable or its key is already held") self.lastPulse = now end
             end
@@ -820,354 +1347,710 @@ return Assist
 
 end)()
 
+local Pallet = (function()
+local Pallet = {}
+local function flat(v) return Vector3.new(v.X,0,v.Z) end
+local function finite(n) return type(n) == "number" and n == n and math.abs(n) < math.huge end
+local function vector(v) return typeof(v) == "Vector3" and finite(v.X) and finite(v.Y) and finite(v.Z) end
+-- A conservative client estimate, not the unobserved server stun volume.
+-- Intersect a short motion segment with the inner footprint, then require the
+-- estimated contact time to lie inside it. Reversals remove speculative entries.
+function Pallet.decide(s)
+    if not s.available or s.height > s.maxHeight then return false,"unavailable-or-height" end
+    if not finite(s.delay) or s.delay > .8 or not finite(s.x) or not finite(s.z) then return false,"invalid-timing" end
+    local inside = math.abs(s.x) <= s.hx and math.abs(s.z) <= s.hz
+    local enter,leave = 0,.32
+    for _,axis in ipairs({{s.x,s.vx,s.hx},{s.z,s.vz,s.hz}}) do
+        local p,v,h = axis[1],axis[2],axis[3]
+        if math.abs(v) < .15 then if math.abs(p) > h then enter = math.huge break end
+        else
+            local a,b = (-h-p)/v,(h-p)/v
+            if a > b then a,b = b,a end
+            enter,leave = math.max(enter,a),math.min(leave,b)
+        end
+    end
+    local stable = s.confidence >= .72 and not s.reversed
+    local deep = math.abs(s.x) < s.hx-.35 and math.abs(s.z) < s.hz-.35
+    local credible = (inside and (deep or s.insideFor >= .05)) or (stable and s.history >= .09 and enter > 0 and enter < .16)
+    local window = credible and s.delay >= enter+.015 and s.delay <= leave-.025
+    if inside and s.speed < .4 and deep then window = s.delay < .6 end
+    local beforeHit = not s.attacking or s.hitTime == nil or s.delay+.025 < s.hitTime
+    if window and beforeHit then return true,"stun-before-hit-window",{enter = enter,leave = leave,delay = s.delay,confidence = s.confidence} end
+    if s.attacking and s.facing and s.distance <= 7 and s.hitTime and s.hitTime <= s.delay+.10 and s.height <= 3 then
+        return true,"defensive-imminent-attack",{enter = enter,leave = leave,delay = s.delay,hitTime = s.hitTime}
+    end
+    return false,s.reversed and "feint-reversal" or (not credible and "outside-confident-window" or "waiting-for-contact-window")
+end
+local attackIds = { ["101636125032002"] = true,["77081789642514"] = true,["100014992013740"] = true,["136820376940910"] = true }
+local holdIds = { ["125430111937587"] = true }
+local stunIds = { ["97354662952727"] = true }
+function Pallet.mount(hub)
+    local S,scope = hub.S,hub.scope:child()
+    local self = {scope = scope,next = 0,nextCandidate = 0,history = {},cooldown = setmetatable({},{__mode="k"}),
+        extensionRejected = setmetatable({},{__mode="k"}),ping = .06,nextPing = 0,held = false,stats = {requests = 0,accepted = 0,rejected = 0,stuns = 0,trades = 0},remoteScopes = {}}
+    local function record(kind,data,important) hub:record("pallet."..kind,data,important) end
+    function self:mountModules()
+        self.actions = hub:module("Survivors.SurvivorActions")
+        self.proximityModule = hub:module("Survivors.SurvivorProximity")
+        self.config = hub:module("Survivors.SurvivorConfig")
+        self.capable = self.actions and type(self.actions.startPalletDrop) == "function" and self.proximityModule and type(self.proximityModule.new) == "function"
+    end
+    function self:context(character)
+        if self.ctx and self.ctx.character == character and self.ctx.script.Parent == character
+            and self.ctx.humanoidRootPart.Parent == character and self.ctx.script.Enabled ~= false then return self.ctx end
+        local root,humanoid,script = character:FindFirstChild("HumanoidRootPart"),character:FindFirstChildOfClass("Humanoid"),character:FindFirstChild("CheckInterractable")
+        if not root or not humanoid or not script or script.Enabled == false or not self.capable then return nil end
+        local ctx = {player = hub.player,character = character,humanoidRootPart = root,humanoid = humanoid,script = script,checkPartDoingAction = true,prompts = {},state = {}}
+        local pg = hub.player:FindFirstChildOfClass("PlayerGui") local prompts = pg and pg:FindFirstChild("pcprompts")
+        ctx.prompts.palletDrop = prompts and prompts:FindFirstChild("PalletDropPromptGui",true)
+        ctx.proximity = self.proximityModule.new(ctx)
+        local nativeFind = ctx.proximity.findBestPalletDropPoint
+        -- One-stud edge allowance only after the ordinary native search fails.
+        -- Pass the real position/motion to the native request; server acceptance
+        -- is observed separately. No global reach patch or survivor relocation.
+        ctx.proximity.findBestPalletDropPoint = function(proximity,radius,preferred)
+            ctx.extraReach = false
+            local ordinary = nativeFind(proximity,radius,preferred)
+            if ordinary then return ordinary end
+            local base = self.config and self.config.TRAVERSAL_DETECTION_RADIUS or 5
+            local expanded = nativeFind(proximity,base+1,preferred)
+            if not expanded or (expanded.Position-root.Position).Magnitude > base+1 then return nil end
+            local model = expanded.Parent
+            if model and model.Name == "Intact" then model = model.Parent end
+            if not model or self.extensionRejected[model] then return nil end
+            ctx.extraReach = true return expanded
+        end
+        self.ctx = ctx return ctx
+    end
+    local blocked = {"Trapped","Rooted","Immobile","IsStunned","IsCarried","IsHooked","Dying","lock_palletdrop","Aiming"}
+    local busy = {"isVaulting","isSliding","isDroppingPallet","isRepairing","isHealing","isUnhooking","isExiting","vaultYield","interactYield"}
+    function self:available(ctx)
+        if not ctx or hub.player.Character ~= ctx.character or ctx.humanoid.Health <= 50 or ctx.humanoidRootPart.Anchored or ctx.humanoidRootPart:HasTag("doing action") then return false end
+        for _,name in ipairs(blocked) do if ctx.character:GetAttribute(name) then return false end end
+        for _,name in ipairs(busy) do if ctx.script:GetAttribute(name) then return false end end
+        if (ctx.character:GetAttribute("HookCount") or 0) >= 3 then return false end
+        local ragdoll = ctx.character:FindFirstChild("RagdollTrigger") if ragdoll and ragdoll.Value then return false end
+        if hub.player:GetAttribute("TofAimZoom") or (hub.assist and hub.assist.flashPart) then return false end
+        -- Item scripts explicitly yield interactions while aiming/using items.
+        if ctx.character:GetAttribute("overridelookscript") or S.Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return false end
+        return true
+    end
+    function self:armed()
+        if not hub.active or not hub.cfg.assist.pallet or not hub:isFocused() or not hub.ui or hub.ui.window.Visible or S.Input:GetFocusedTextBox() then return false end
+        if hub.cursor and hub.cursor.nativeMenu() then return false end
+        return self.held and S.Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+    end
+    scope:connect(S.Input.InputBegan,function(input,processed)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then self.held = not processed and not hub.ui.window.Visible end
+    end)
+    scope:connect(S.Input.InputEnded,function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 then self.held = false self.rejectedUntilRelease = nil end end)
+    scope:connect(S.Input.WindowFocusReleased,function() self.held = false end)
+    local function modelFor(point)
+        local node = point and point.Parent
+        if node and node.Name == "Intact" then node = node.Parent end
+        return node and node:IsA("Model") and node or nil
+    end
+    local function upright(model)
+        local state = model:GetAttribute("PalletState")
+        return (state == nil or state == "Upright") and not model:GetAttribute("BreakthroughSmashed") and not model:GetAttribute("PursuitSmashed") and not model:HasTag("Blocked")
+    end
+    local function cues(character)
+        local humanoid = character:FindFirstChildOfClass("Humanoid") local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+        local attack,hold,stun,id = false,false,character:GetAttribute("IsStunned") == true,nil
+        if animator then
+            local ok,tracks = pcall(animator.GetPlayingAnimationTracks,animator)
+            if ok then for _,track in ipairs(tracks) do
+                local animation = track.Animation local key = animation and animation.AnimationId:match("(%d+)$")
+                if key then
+                    if attackIds[key] then attack,id = true,key end
+                    if holdIds[key] then hold,id = true,key end
+                    if stunIds[key] then stun = true end
+                end
+            end end
+        end
+        return attack,hold,stun,id
+    end
+    function self:nearest(ctx,now)
+        local best,bestDistance
+        for _,player in ipairs(S.Players:GetPlayers()) do
+            if player ~= hub.player and Rules.role(player) == "killer" and not player:GetAttribute("IsDead") then
+                local character = player.Character local root = character and character:FindFirstChild("HumanoidRootPart")
+                local hum = character and character:FindFirstChildOfClass("Humanoid")
+                if root and hum and hum.Health > 0 then
+                    local distance = (root.Position-ctx.humanoidRootPart.Position).Magnitude
+                    if distance <= 24 and (not bestDistance or distance < bestDistance) then best,bestDistance = {character = character,root = root,humanoid = hum},distance end
+                end
+            end
+        end
+        if not best then return nil end
+        local old = self.history[best.character]
+        local velocity = vector(best.root.AssemblyLinearVelocity) and flat(best.root.AssemblyLinearVelocity) or Vector3.new()
+        local reversed,confidence,history = false,.4,0
+        if old and now-old.at <= .2 and now > old.at then
+            local measured = flat(best.root.Position-old.position)/(now-old.at)
+            if measured.Magnitude <= 65 then
+                velocity = velocity.Magnitude < .1 and measured or velocity:Lerp(measured,.4)
+                reversed = velocity.Magnitude > 1 and old.velocity.Magnitude > 1 and velocity.Unit:Dot(old.velocity.Unit) < .25
+                if reversed then self.reversalUntil = now+.22 end
+                local variance = (velocity-old.velocity).Magnitude
+                confidence = math.clamp(1-variance/18,.1,1)
+                history = math.min(.5,old.history+now-old.at)
+            end
+        end
+        best.velocity,best.reversed,best.confidence,best.history,best.distance = velocity,reversed or now<(self.reversalUntil or 0),confidence,history,bestDistance
+        self.history = {[best.character] = {at = now,position = best.root.Position,velocity = velocity,history = history}}
+        best.attacking,best.holding,best.stunned,best.cue = cues(best.character)
+        return best
+    end
+    function self:estimate(ctx,point,enemy,now)
+        local model = modelFor(point)
+        if not model or model == self.rejectedUntilRelease or not upright(model) or (self.cooldown[model] or 0) > now then return nil end
+        local box = model:FindFirstChild("hitbox")
+        if not box or not box:IsA("BasePart") or box.Size.X > 24 or box.Size.Z > 24 or box.Size.Y > 18 then return nil end
+        local localPosition = box.CFrame:PointToObjectSpace(enemy.root.Position)
+        local localVelocity = box.CFrame:VectorToObjectSpace(enemy.velocity)
+        local hx,hz = math.max(.5,box.Size.X*.5-.25),math.max(.5,box.Size.Z*.5-.25)
+        local inside = math.abs(localPosition.X)<=hx and math.abs(localPosition.Z)<=hz
+        if self.insideModel ~= model or self.insideEnemy ~= enemy.character or not inside then self.insideAt = now end
+        self.insideModel,self.insideEnemy = model,enemy.character
+        local target = (point.CFrame*CFrame.new(.05,1.4,.4)).Position
+        local approach = flat(ctx.humanoidRootPart.Position-target).Magnitude
+        local speed = math.clamp(ctx.humanoid.WalkSpeed,1,40)
+        local config = self.config or {}
+        local delay = math.max(approach/speed-math.max(config.PALLET_DROP_LEAD or .15,(config.PALLET_DROP_START_RADIUS or 2)/speed),0)
+            +(config.PALLET_STUN_ARM or .1)+self.ping+.035
+        local toOwn = flat(ctx.humanoidRootPart.Position-enemy.root.Position)
+        local facing = toOwn.Magnitude > .01 and flat(enemy.root.CFrame.LookVector):Dot(toOwn.Unit) > .25
+        local closing = toOwn.Magnitude > .01 and enemy.velocity:Dot(toOwn.Unit) or 0
+        -- Attack contact timing is explicitly an estimate; no invented per-killer
+        -- windup constants or assumption of access to the killer's private input.
+        local hitTime = enemy.attacking and facing and math.max(0,(enemy.distance-5.5)/math.max(closing,1)) or nil
+        local state = {available = true,x = localPosition.X,z = localPosition.Z,vx = localVelocity.X,vz = localVelocity.Z,hx = hx,hz = hz,
+            height = math.abs(enemy.root.Position.Y-ctx.humanoidRootPart.Position.Y),maxHeight = 3.5,delay = delay,
+            confidence = enemy.confidence,reversed = enemy.reversed,history = enemy.history,speed = enemy.velocity.Magnitude,
+            insideFor = now-(self.insideAt or now),attacking = enemy.attacking,facing = facing,distance = enemy.distance,hitTime = hitTime}
+        local drop,reason,window = Pallet.decide(state)
+        return {drop = drop,reason = reason,window = window,state = state,model = model,point = point,enemy = enemy,geometry = "client-hitbox-estimate",cue = enemy.cue}
+    end
+    function self:observe(now)
+        local attempt = self.pending if not attempt then return end
+        if hub.player.Character ~= attempt.character then self:finishAttempt("character-changed") return end
+        if not attempt.model.Parent then self:finishAttempt("target-removed") return end
+        local health = attempt.humanoid.Health
+        if health < attempt.health then attempt.damage = true record("damage",{id = attempt.id,health = health,delta = health-attempt.health},true) attempt.health = health end
+        local state = attempt.model:GetAttribute("PalletState")
+        if state == "Dropped" and not attempt.dropped then
+            attempt.dropped = true self.stats.accepted += 1
+            record("confirmed-drop",{id = attempt.id,elapsed = now-attempt.at,state = state},true)
+        end
+        local _,_,stunned = cues(attempt.enemy.character)
+        if stunned and not attempt.stun then attempt.stun = true record("observed-stun",{id = attempt.id,elapsed = now-attempt.at},true) end
+        if now-attempt.at > 1.5+attempt.delay or state == "Broken" then self:finishAttempt("observation-complete") end
+    end
+    function self:finishAttempt(reason)
+        local a = self.pending if not a then return end self.pending = nil
+        if not a.dropped then self.rejectedUntilRelease = a.model end
+        local outcome = a.dropped and (a.stun and (a.damage and "stun-with-damage" or "stun-no-damage-observed") or "drop-stun-unconfirmed") or "drop-unconfirmed"
+        if a.stun and a.dropped then self.stats.stuns += 1 if a.damage then self.stats.trades += 1 end end
+        record("outcome",{id = a.id,reason = reason,outcome = outcome,acceptedAnimation = a.animationAck,dropped = a.dropped,stun = a.stun,damage = a.damage},true)
+    end
+    function self:refreshRemotes()
+        local root = S.Replicated:FindFirstChild("Remotes") local folder = root and root:FindFirstChild("Pallet")
+        for _,name in ipairs({"PalletDropEvent","PalletDropAnim"}) do
+            local remote = folder and folder:FindFirstChild(name) local old = self.remoteScopes[name]
+            if old and old.remote ~= remote then old.scope:destroy() self.remoteScopes[name] = nil end
+            if remote and remote:IsA("RemoteEvent") and not self.remoteScopes[name] then
+                local observer = scope:child() self.remoteScopes[name] = {remote = remote,scope = observer}
+                observer:connect(remote.OnClientEvent,function(...)
+                    local args = table.pack(...) local a = self.pending if not a then return end
+                    if name == "PalletDropEvent" then
+                        if args[1] == a.id and (args[2] == nil or args[2] == a.character) then
+                            if a.extraReach then self.extensionRejected[a.model] = true end
+                            self.stats.rejected += 1 record("rejected",{id = a.id},true) self.cooldown[a.model] = os.clock()+1 self:finishAttempt("rejected")
+                        end
+                    elseif args[3] == a.id and (args[4] == nil or args[4] == a.character) then a.animationAck = true record("animation-ack",{id = a.id},true) end
+                end)
+            end
+        end
+    end
+    function self:step(now)
+        if now < self.next then return end self.next = now+1/30
+        self:observe(now)
+        if not self:armed() or self.pending then return end
+        local character = hub.assist and hub.assist.validCharacter()
+        local ctx = character and self:context(character) if not self:available(ctx) then return end
+        if now >= self.nextPing then
+            self.nextPing = now+1
+            local ok,ping = pcall(hub.player.GetNetworkPing,hub.player)
+            if ok and finite(ping) then self.ping = math.clamp(ping,.015,.25) end
+        end
+        local enemy = self:nearest(ctx,now) if not enemy or enemy.stunned then return end
+        if now >= self.nextCandidate or not self.candidate or not self.candidate.Parent then
+            self.nextCandidate = now+.08 self.candidate = ctx.proximity:findBestPalletDropPoint()
+        end
+        local point = self.candidate if not point or not point:IsDescendantOf(S.Workspace) then return end
+        local decision = self:estimate(ctx,point,enemy,now) if not decision then return end
+        if decision.reason ~= self.lastReason or now >= (self.nextDecisionLog or 0) then
+            self.lastReason,self.nextDecisionLog = decision.reason,now+.5
+            record("decision",{reason = decision.reason,state = decision.state,pallet = decision.model,point = point,cue = decision.cue,geometry = decision.geometry},decision.drop)
+        end
+        if not decision.drop then return end
+        -- Re-evaluate native availability and side immediately before the one request.
+        local fresh = ctx.proximity:findBestPalletDropPoint(nil,point)
+        if fresh ~= point or not self:armed() or not self:available(ctx) or not upright(decision.model) then self.candidate = nil return end
+        self.cooldown[decision.model] = now+2
+        local a = {at = now,character = character,model = decision.model,enemy = enemy,humanoid = ctx.humanoid,health = ctx.humanoid.Health,delay = decision.state.delay,extraReach = ctx.extraReach}
+        self.pending = a
+        local ok,err = pcall(self.actions.startPalletDrop,ctx,point)
+        a.id = ctx.script:GetAttribute("PalletDropRequestId")
+        if not ok or not a.id or not ctx.script:GetAttribute("isDroppingPallet") then
+            record("request-error",{error = tostring(err),id = a.id},true) self:finishAttempt("native-action-did-not-start") return
+        end
+        self.stats.requests += 1 record("request",{id = a.id,point = point,reason = decision.reason,delay = a.delay,ping = self.ping,extraReach = a.extraReach,distanceToPoint = (point.Position-ctx.humanoidRootPart.Position).Magnitude},true)
+    end
+    scope:connect(hub.player.CharacterRemoving,function() self:finishAttempt("character-removing") self.ctx,self.candidate,self.held = nil,nil,false table.clear(self.history) end)
+    scope:add(function() self:finishAttempt("unload") end)
+    self:refreshRemotes()
+    return self
+end
+return Pallet
+
+end)()
+
 local Ui = (function()
 local Ui = {}
 function Ui.mount(hub)
     local S, scope = hub.S, hub.scope:child()
-    local self = {scope = scope, rows = {}, dragging = nil, slider = nil, pageScope = nil, style = false, capturing = false}
-    local C = {bg = Color3.fromRGB(15, 18, 25), side = Color3.fromRGB(19, 24, 33), panel = Color3.fromRGB(25, 31, 42),
-        line = Color3.fromRGB(44, 54, 70), text = Color3.fromRGB(237, 242, 249), dim = Color3.fromRGB(155, 170, 190),
-        accent = Color3.fromRGB(107, 223, 190), selected = Color3.fromRGB(37, 80, 74), off = Color3.fromRGB(37, 44, 57)}
-    local function make(class, properties, parent)
+    local self = {scope = scope, rows = {}, layouts = {}, style = false}
+    local C = {bg = Color3.fromRGB(19,21,27),head = Color3.fromRGB(25,28,36),panel = Color3.fromRGB(28,31,40),line = Color3.fromRGB(42,46,57),
+        accent = Color3.fromRGB(221,191,121),text = Color3.fromRGB(237,236,231),dim = Color3.fromRGB(154,157,167),
+        selected = Color3.fromRGB(57,51,37),off = Color3.fromRGB(34,38,48)}
+    local function make(class, props, parent)
         local object = Instance.new(class)
-        for key, value in pairs(properties or {}) do object[key] = value end
+        for key,value in pairs(props or {}) do object[key] = value end
         object.Parent = parent
         return object
     end
     local function round(object, radius)
-        make("UICorner", {CornerRadius = UDim.new(0, radius or 8)}, object)
-        return object
+        make("UICorner", {CornerRadius = UDim.new(0,radius or 8)}, object) return object
     end
-    local function label(parent, text, x, y, w, h, size, colour)
-        return make("TextLabel", {Text = text, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+    local function label(parent, text, x,y,w,h,size,colour)
+        return make("TextLabel", {Text = text, Position = UDim2.fromOffset(x,y), Size = UDim2.fromOffset(w,h),
             BackgroundTransparency = 1, BorderSizePixel = 0, Font = Enum.Font.Gotham, TextSize = size or 12,
-            TextColor3 = colour or C.text, TextXAlignment = Enum.TextXAlignment.Left,
-            TextTruncate = Enum.TextTruncate.AtEnd}, parent)
+            TextColor3 = colour or C.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd},parent)
     end
-    local function button(parent, text, x, y, w, h)
-        return round(make("TextButton", {Text = text, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
-            BackgroundColor3 = C.off, BorderSizePixel = 0, Font = Enum.Font.GothamMedium, TextSize = 11,
-            TextColor3 = C.text, AutoButtonColor = true}, parent), 7)
+    local function stroke(object,colour,transparency)
+        return make("UIStroke",{Name = "Border",Color = colour or C.line,Thickness = 1,Transparency = transparency or 0,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border},object)
     end
-    local pg = hub.player:FindFirstChildOfClass("PlayerGui") or hub.player:WaitForChild("PlayerGui", 10)
-    assert(pg, "PlayerGui unavailable")
-    local gui = make("ScreenGui", {Name = "VexedVD_Hub", ResetOnSpawn = false, IgnoreGuiInset = true,
-        DisplayOrder = 475, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, pg)
-    scope:add(function() gui:Destroy() end)
+    local function line(parent,x,y,w,h,colour,rotation)
+        return make("Frame",{Position = UDim2.fromOffset(x,y),Size = UDim2.fromOffset(w,h),BackgroundColor3 = colour or C.dim,
+            BorderSizePixel = 0,Rotation = rotation or 0,Active = false},parent)
+    end
+    local function icon(parent,kind,x,y,colour)
+        local frame = make("Frame",{Name = "Icon_"..kind,Position = UDim2.fromOffset(x,y),Size = UDim2.fromOffset(16,16),BackgroundTransparency = 1,Active = false},parent)
+        local col = colour or C.dim
+        local function ring(xp,yp,w,h)
+            local r = round(make("Frame",{Position=UDim2.fromOffset(xp,yp),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,BorderSizePixel=0},frame),math.min(w,h)/2)
+            stroke(r,col,.1) return r
+        end
+        if kind == "eye" then ring(1,4,14,8) ring(6,6,4,4)
+        elseif kind == "crosshair" then
+            ring(3,3,10,10) line(frame,7,0,2,4,col) line(frame,7,12,2,4,col) line(frame,0,7,4,2,col) line(frame,12,7,4,2,col)
+        elseif kind == "camera" then ring(1,4,14,10) ring(5,6,6,6) line(frame,4,2,5,2,col)
+        elseif kind == "sliders" then
+            for i,px in ipairs({4,10,6}) do local yy=3+(i-1)*5 line(frame,1,yy,14,1,col) ring(px,yy-2,3,4) end
+        elseif kind == "close" then line(frame,2,7,13,1,col,45) line(frame,2,7,13,1,col,-45)
+        end
+        return frame
+    end
+    local function button(parent,text,x,y,w,h)
+        return round(make("TextButton", {Text = text, Position = UDim2.fromOffset(x,y), Size = UDim2.fromOffset(w,h),
+            BackgroundColor3 = C.off, BorderSizePixel = 0, Font = Enum.Font.GothamMedium, TextSize = 10,
+            TextColor3 = C.text, AutoButtonColor = true, Modal = false},parent),6)
+    end
+    local pg = hub.player:FindFirstChildOfClass("PlayerGui") or hub.player:WaitForChild("PlayerGui",10)
+    assert(pg,"PlayerGui unavailable")
+    local gui = make("ScreenGui", {Name = "VexedVD_Hub",ResetOnSpawn = false,IgnoreGuiInset = true,DisplayOrder = 475,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling},pg)
     self.gui = gui
-    local window = round(make("Frame", {Name = "Window", Size = UDim2.fromOffset(720, 592),
-        AnchorPoint = Vector2.new(.5, .5), BackgroundColor3 = C.bg, BorderSizePixel = 0, Active = true}, gui), 14)
+    scope:add(function() gui:Destroy() end)
+    local shadow=round(make("Frame",{Name="Shadow",AnchorPoint=Vector2.new(.5,.5),BackgroundColor3=Color3.fromRGB(0,0,0),
+        BackgroundTransparency=.65,BorderSizePixel=0,Active=false,Visible=hub.cfg.menuVisible},gui),16)
+    local window = round(make("Frame", {Name = "Window",AnchorPoint = Vector2.new(.5,.5), BackgroundColor3 = C.bg,
+        BorderSizePixel = 0, Active = true, ClipsDescendants = true, Visible = hub.cfg.menuVisible},gui),12)
     self.window = window
-    local scale = make("UIScale", {}, window)
-    local side = round(make("Frame", {Size = UDim2.fromOffset(136, 592), BackgroundColor3 = C.side, BorderSizePixel = 0}, window), 14)
-    label(side, "V I O L E N C E", 15, 23, 116, 20, 12, C.accent)
-    label(side, "DISTRICT", 15, 44, 116, 28, 21)
-    label(side, "HUB  /  " .. hub.version, 15, 76, 116, 18, 10, C.dim)
-    local title = label(window, "Visuals", 157, 20, 470, 28, 22)
-    local subtitle = label(window, "Your view, your settings.", 157, 52, 485, 20, 11, C.dim)
-    local close = button(window, "HIDE", 646, 24, 56, 28)
-    local body = make("ScrollingFrame", {Position = UDim2.fromOffset(157, 89), Size = UDim2.fromOffset(546, 476),
-        BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = C.line,
-        CanvasSize = UDim2.fromOffset(0, 0), ScrollingDirection = Enum.ScrollingDirection.Y}, window)
+    stroke(window,C.line,0)
+    local scale = make("UIScale",{},window)
+    local chrome = round(make("Frame",{Name="Chrome",Size=UDim2.new(1,0,0,104),BackgroundColor3=C.head,BorderSizePixel=0},window),12)
+    local chromeBottom=line(chrome,0,91,560,13,C.head) chromeBottom.Size=UDim2.new(1,0,0,13)
+    local topAccent=line(window,0,0,0,1,C.accent) topAccent.BackgroundTransparency=.25
+    line(window,20,21,2,29,C.accent)
+    local mark=label(window,'V<font color="#DDBF79">/</font>D',31,21,43,29,19)
+    mark.RichText,mark.Font=true,Enum.Font.GothamMedium
+    local heading = label(window,"VIOLENCE DISTRICT",86,18,270,16,11,C.accent)
+    heading.Font=Enum.Font.GothamMedium
+    local subtitle = label(window,"Make your next move.",85,36,290,24,17,C.text)
+    subtitle.Font=Enum.Font.GothamMedium
+    local appearance = button(window,"",0,24,32,32) appearance.Name="Appearance"
+    stroke(appearance) icon(appearance,"sliders",8,8,C.dim)
+    local close = button(window,"",0,24,32,32) close.Name="HideMenu"
+    stroke(close) icon(close,"close",8,8,C.dim)
+    local tabs,tabRules = {},{}
+    local draw
+    for _,page in ipairs({"Visuals","Assistance","Camera"}) do
+        local b=button(window,page == "Assistance" and "Assist" or page,0,70,150,33)
+        b.Name,b.TextSize,b.BackgroundTransparency="Tab_"..page,12,1
+        local glyph=icon(b,page == "Visuals" and "eye" or page == "Assistance" and "crosshair" or "camera",0,9,C.dim)
+        local rule=make("Frame",{Position=UDim2.new(0,0,1,-2),Size=UDim2.new(1,0,0,2),BackgroundColor3=C.accent,BorderSizePixel=0,Visible=false},b)
+        tabs[page],tabRules[page]={button=b,glyph=glyph},rule
+        scope:connect(b.Activated,function()
+            if self.cameraLooking then return end
+            self.style=false hub:set({"page"},page) draw()
+        end)
+    end
+    local headerRule=line(window,0,103,560,1,C.line)
+    local body = make("ScrollingFrame",{Name = "Content",Position = UDim2.fromOffset(20,116),BackgroundTransparency = 1,
+        BorderSizePixel = 0,ScrollBarThickness = 2,ScrollBarImageColor3 = C.line,CanvasSize = UDim2.fromOffset(0,0),
+        ScrollingDirection = Enum.ScrollingDirection.Y},window)
     self.body = body
-    local toast = label(window, "", 157, 567, 545, 17, 10, C.accent)
+    local footer=make("Frame",{Name="Footer",AnchorPoint=Vector2.new(0,1),Position=UDim2.fromScale(0,1),Size=UDim2.new(1,0,0,38),BackgroundColor3=C.head,BorderSizePixel=0},window)
+    local footerRule=line(footer,0,0,560,1,C.line)
+    local key = button(footer,"RIGHT SHIFT",20,7,88,24)
+    local keyBorder=stroke(key)
+    local keyHint=label(footer,"show / hide",116,10,86,18,10,C.dim)
+    key.TextSize, key.BackgroundTransparency = 10,0
+    local save = button(footer,"Settings remembered",0,7,138,24)
+    save.TextSize,save.BackgroundTransparency,save.TextColor3 = 10,1,C.dim
+    local unload = button(footer,"Unload",0,7,48,24)
+    unload.TextSize,unload.BackgroundTransparency,unload.TextColor3 = 10,1,C.dim
+    local toast = label(window,"",20,0,500,21,11,C.accent)
+    toast.BackgroundColor3,toast.ZIndex = C.bg,30
     self.toast = function(message)
         toast.Text = tostring(message)
-        local value = toast.Text
-        task.delay(4, function() if scope.alive and toast.Text == value then toast.Text = "" end end)
+        local text = toast.Text
+        task.delay(4,function() if scope.alive and toast.Text == text then toast.Text = "" end end)
     end
-    local tabs = {}
-    local draw
-    for i, page in ipairs({"Visuals", "Assistance", "Camera"}) do
-        local b = button(side, page, 10, 124 + (i - 1) * 48, 116, 37)
-        b.TextSize = 12
-        tabs[page] = b
-        scope:connect(b.Activated, function() self.style = false hub:set({"page"}, page) draw() end)
+    function self:setSaveState(text, failed) self.saveFailed,save.Text = failed,text == "Saved" and "Settings remembered" or text save.TextColor3 = failed and Color3.fromRGB(239,153,112) or C.dim end
+    scope:connect(save.Activated,function() if self.saveFailed then hub:save() end end)
+    scope:connect(appearance.Activated,function() if self.cameraLooking then return end self.style = not self.style draw() end)
+    scope:connect(close.Activated,function() if not self.cameraLooking then self:setVisible(false) end end)
+    scope:connect(unload.Activated,function() if not self.cameraLooking then hub:Destroy() end end)
+    scope:connect(key.Activated,function() if not self.cameraLooking then self.capturing = true self:refresh() end end)
+    local function selected(b,on)
+        b.BackgroundColor3,b.TextColor3 = on and C.selected or C.off,on and C.accent or C.dim
+        local border=b:FindFirstChild("Border") if border then border.Color = on and C.accent or C.line border.Transparency=on and .45 or 0 end
     end
-    local styleButton = button(side, "COLOURS & STYLE", 10, 286, 116, 33)
-    scope:connect(styleButton.Activated, function() self.style = true draw() end)
-    local key = button(side, "RIGHT SHIFT", 10, 461, 116, 31)
-    label(side, "Menu key", 14, 441, 105, 17, 10, C.dim)
-    scope:connect(key.Activated, function() self.capturing = true key.Text = "PRESS A KEY" end)
-    local unload = button(side, "UNLOAD", 10, 511, 116, 31)
-    local save = button(side, "Auto-save on", 10, 554, 116, 26)
-    save.TextSize, save.BackgroundTransparency, save.TextColor3 = 9, 1, C.dim
-    self.saveFailed = false
-    function self:setSaveState(text, failed)
-        self.saveFailed, save.Text = failed, text
-        save.TextColor3 = failed and Color3.fromRGB(255, 170, 130) or C.dim
-    end
-    scope:connect(save.Activated, function() if self.saveFailed then hub:save() end end)
-    scope:connect(unload.Activated, function() hub:Destroy() end)
-    scope:connect(close.Activated, function() self:setVisible(false) end)
-    local function stateButton(b, on)
-        b.BackgroundColor3 = on and C.selected or C.off
-        b.TextColor3 = on and C.accent or C.dim
-    end
-    local function row(y, heading, description)
-        local row = round(make("Frame", {Position = UDim2.fromOffset(0, y), Size = UDim2.fromOffset(540, 48),
-            BackgroundColor3 = C.panel, BorderSizePixel = 0}, body), 8)
-        label(row, heading, 12, 6, 398, 19, 12)
-        label(row, description, 12, 27, 408, 14, 10, C.dim)
-        return row
-    end
-    local function toggle(y, heading, description, setting)
-        local r = row(y, heading, description)
-        local b = button(r, "OFF", 432, 9, 96, 30)
-        local refresh = function()
-            local on = hub:get(setting) == true
-            b.Text = on and "ON" or "OFF"
-            stateButton(b, on)
-        end
-        self.rows[#self.rows + 1] = refresh
-        self.pageScope:connect(b.Activated, function()
-            local wanted = not hub:get(setting)
-            local ok, reason = hub:canEnable(setting, wanted)
+    local function layout(fn) self.layouts[#self.layouts+1] = fn fn(self.width or 528) end
+    local function toggle(y, heading, description, setting, prominent)
+        local frame = round(make("Frame",{Position = UDim2.fromOffset(0,y),Size = UDim2.new(1,-5,0,description and 52 or 40),
+            BackgroundColor3 = prominent and C.panel or C.bg,BorderSizePixel = 0},body),8)
+        local title = label(frame,heading,12,description and 7 or 10,300,20,13,prominent and C.accent or C.text)
+        local detail = description and label(frame,description,12,29,300,15,10,C.dim)
+        if prominent then line(frame,0,8,2,36,C.accent) else line(frame,0,description and 51 or 39,1,1,C.line).Size=UDim2.new(1,-5,0,1) end
+        local b = button(frame,"OFF",0,description and 12 or 7,49,27) stroke(b)
+        b.Name = "Toggle_"..setting[#setting]
+        layout(function(w) title.Size = UDim2.fromOffset(w-88,20) if detail then detail.Size = UDim2.fromOffset(w-88,15) end b.Position = UDim2.fromOffset(w-70,description and 12 or 7) end)
+        self.rows[#self.rows+1] = function() local on = hub:get(setting) == true b.Text = on and "ON" or "OFF" selected(b,on) end
+        self.pageScope:connect(b.Activated,function()
+            if self.cameraLooking then return end
+            local value = not hub:get(setting)
+            local ok,reason = hub:canEnable(setting,value)
             if not ok then self.toast(reason) return end
-            hub:set(setting, wanted)
+            hub:set(setting,value)
         end)
-        refresh()
     end
-    local function number(y, heading, setting, low, high, step, logarithmic, suffix)
-        label(body, heading, 3, y, 370, 20, 12)
-        local box = round(make("TextBox", {Position = UDim2.fromOffset(424, y - 2), Size = UDim2.fromOffset(112, 26),
-            Text = "", BackgroundColor3 = C.off, BorderSizePixel = 0, Font = Enum.Font.GothamMedium,
-            TextSize = 11, TextColor3 = C.text, ClearTextOnFocus = false}, body), 6)
-        local hit = make("Frame", {Name = "SliderHitArea", Position = UDim2.fromOffset(0, y + 22), Size = UDim2.fromOffset(536, 28),
-            BackgroundTransparency = 1, BorderSizePixel = 0, Active = true}, body)
-        local track = round(make("Frame", {Position = UDim2.fromOffset(5, 10), Size = UDim2.fromOffset(526, 6),
-            BackgroundColor3 = C.line, BorderSizePixel = 0}, hit), 3)
-        local fill = round(make("Frame", {Size = UDim2.fromScale(.5, 1), BackgroundColor3 = C.accent, BorderSizePixel = 0}, track), 3)
-        local knob = round(make("Frame", {Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(.5, .5),
-            Position = UDim2.fromScale(.5, .5), BackgroundColor3 = C.text, BorderSizePixel = 0}, track), 7)
-        local function alpha(value)
-            return logarithmic and math.log(value / low) / math.log(high / low) or (value - low) / (high - low)
-        end
+    local function card(y,heading,description,setting,index,count,height)
+        local frame = round(make("Frame",{BackgroundColor3 = C.panel,BorderSizePixel = 0},body),8)
+        stroke(frame,C.line,.2)
+        local title = label(frame,heading,11,8,140,description and 20 or 32,12)
+        title.TextWrapped,title.TextTruncate = true,Enum.TextTruncate.None
+        local detail = description and label(frame,description,11,29,140,17,10,C.dim)
+        local b = button(frame,"OFF",0,height-32,45,24)
+        b.BackgroundTransparency = 1
+        b.Name = "Toggle_"..setting[#setting]
+        layout(function(w)
+            local width = (w-5-(count-1)*8)/count
+            frame.Position,frame.Size = UDim2.fromOffset((index-1)*(width+8),y),UDim2.fromOffset(width,height)
+            title.Size = UDim2.fromOffset(width-22,description and 20 or 32)
+            if detail then detail.Size = UDim2.fromOffset(width-22,17) end
+            b.Position = UDim2.fromOffset(width-56,height-32)
+        end)
+        self.rows[#self.rows+1] = function() local on = hub:get(setting) == true b.Text = on and "ON" or "OFF" selected(b,on) end
+        self.pageScope:connect(b.Activated,function()
+            if self.cameraLooking then return end
+            local value = not hub:get(setting) local ok,reason = hub:canEnable(setting,value)
+            if not ok then self.toast(reason) return end hub:set(setting,value)
+        end)
+    end
+    local function number(y,heading,setting,low,high,step,logarithmic,suffix)
+        local title = label(body,heading,3,y,300,20,12)
+        local box = round(make("TextBox",{Text = "",BackgroundColor3 = C.off,BorderSizePixel = 0,ClearTextOnFocus = false,
+            Font = Enum.Font.GothamMedium,TextSize = 10,TextColor3 = C.text,Size = UDim2.fromOffset(108,24)},body),5)
+        box.Name = "Number_"..setting[#setting]
+        local hit = make("Frame",{Name = "SliderHitArea",Position = UDim2.fromOffset(0,y+23),Size = UDim2.new(1,-5,0,28),
+            BackgroundTransparency = 1,BorderSizePixel = 0,Active = true},body)
+        local track = round(make("Frame",{Position = UDim2.fromOffset(5,11),Size = UDim2.new(1,-10,0,4),BackgroundColor3 = C.line,BorderSizePixel = 0},hit),2)
+        local fill = round(make("Frame",{Size = UDim2.fromScale(.5,1),BackgroundColor3 = C.accent,BorderSizePixel = 0},track),2)
+        local knob = round(make("Frame",{Size = UDim2.fromOffset(12,12),AnchorPoint = Vector2.new(.5,.5),Position = UDim2.fromScale(.5,.5),BackgroundColor3 = C.text,BorderSizePixel = 0},track),6)
+        layout(function(w) title.Size = UDim2.fromOffset(w-121,20) box.Position = UDim2.fromOffset(w-113,y-1) end)
         local function refresh()
             local value = hub:get(setting)
-            local ratio = math.clamp(alpha(value), 0, 1)
-            fill.Size, knob.Position = UDim2.fromScale(ratio, 1), UDim2.fromScale(ratio, .5)
-            if not box:IsFocused() then box.Text = string.format(step < 1 and "%.2f" or "%.0f", value) .. (suffix or "") end
+            local ratio = math.clamp(logarithmic and math.log(value/low)/math.log(high/low) or (value-low)/(high-low),0,1)
+            fill.Size,knob.Position = UDim2.fromScale(ratio,1),UDim2.fromScale(ratio,.5)
+            if not box:IsFocused() then box.Text = string.format(step < 1 and "%.2f" or "%.0f",value)..(suffix or "") end
         end
-        self.rows[#self.rows + 1] = refresh
+        self.rows[#self.rows+1] = refresh
         local function change(x)
-            local ratio = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
-            local value = logarithmic and low * (high / low) ^ ratio or low + (high - low) * ratio
-            value = math.clamp(math.floor(value / step + .5) * step, low, high)
-            hub:set(setting, value, true)
+            local ratio = math.clamp((x-track.AbsolutePosition.X)/math.max(track.AbsoluteSize.X,1),0,1)
+            local value = logarithmic and low*(high/low)^ratio or low+(high-low)*ratio
+            hub:set(setting,math.clamp(math.floor(value/step+.5)*step,low,high),true)
         end
-        self.pageScope:connect(hit.InputBegan, function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                self.slider = change change(input.Position.X)
-            end
+        self.pageScope:connect(hit.InputBegan,function(input)
+            if not self.cameraLooking and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then self.slider = change change(input.Position.X) end
         end)
-        self.pageScope:connect(box.FocusLost, function()
-            local cleaned = box.Text:gsub("[^%d%.%-]", "")
-            local value = tonumber(box.Text) or tonumber(cleaned)
-            if value and value == value then hub:set(setting, math.clamp(value, low, high)) else refresh() end
+        self.pageScope:connect(box.FocusLost,function()
+            local value = tonumber(box.Text) or tonumber((box.Text:gsub("[^%d%.%-]","")))
+            if value and value == value then hub:set(setting,math.clamp(value,low,high)) else refresh() end
         end)
-        refresh()
     end
-    local names = {killer = "Killer", survivors = "Survivors", generators = "Generators", pallets = "Pallets", windows = "Windows",
-        hooks = "Hooks", exits = "Exit gates", traps = "Traps", zombies = "Zombies", carrying = "Killer carrying"}
-    function self:closePalette()
-        if self.paletteScope then self.paletteScope:destroy() self.paletteScope = nil end
-    end
+    local names = {killer="Killer",survivors="Survivors",generators="Generators",pallets="Pallets",windows="Windows",hooks="Hooks",exits="Exit gates",traps="Traps",zombies="Zombies",carrying="Carrying cue"}
+    function self:closePalette() if self.paletteScope then self.paletteScope:destroy() self.paletteScope = nil end end
     local function style()
-        title.Text, subtitle.Text = "Visual style", "Click a colour for presets, or enter your own hex colour."
-        local back = button(body, "BACK", 0, 0, 72, 27)
-        self.pageScope:connect(back.Activated, function() self.style = false draw() end)
-        for i, category in ipairs({"killer", "survivors", "generators", "pallets", "windows", "hooks", "exits", "traps", "zombies", "carrying"}) do
-            local x, y = ((i - 1) % 2) * 274, 38 + math.floor((i - 1) / 2) * 35
-            label(body, names[category], x + 3, y + 3, 104, 18, 11)
-            local swatch = button(body, "", x + 112, y + 3, 20, 20)
-            swatch.Name, swatch.BackgroundColor3 = "Colour_" .. category, Color3.fromHex(hub.cfg.colours[category])
-            local box = round(make("TextBox", {Position = UDim2.fromOffset(x + 140, y), Size = UDim2.fromOffset(124, 26),
-                BackgroundColor3 = C.off, BorderSizePixel = 0, ClearTextOnFocus = false, Text = "#" .. hub.cfg.colours[category],
-                TextSize = 11, TextColor3 = C.text, Font = Enum.Font.GothamMedium}, body), 5)
-            self.pageScope:connect(swatch.Activated, function()
-                self:closePalette()
-                local paletteScope = self.pageScope:child()
-                self.paletteScope = paletteScope
-                local palette = round(make("Frame", {Name = "ColourPresets", Position = UDim2.fromOffset(157 + math.min(x + 100, 288), 89 + y + 29),
-                    Size = UDim2.fromOffset(250, 40), BackgroundColor3 = C.line, BorderSizePixel = 0, ZIndex = 10}, window), 7)
-                paletteScope:add(function() palette:Destroy() end)
-                for index, hex in ipairs({"FF687D", "70BDFF", "F4CD69", "78DDB8", "AFA4FF", "EEA56D", "F2F5FA", "B3D378"}) do
-                    local preset = button(palette, "", 8 + (index - 1) * 26, 8, 20, 24)
-                    preset.Name, preset.BackgroundColor3, preset.ZIndex = "Preset_" .. hex, Color3.fromHex(hex), 11
-                    paletteScope:connect(preset.Activated, function()
-                        hub:set({"colours", category}, hex)
-                        box.Text, swatch.BackgroundColor3 = "#" .. hex, Color3.fromHex(hex)
-                        self:closePalette()
-                    end)
-                end
-                local dismiss = button(palette, "×", 220, 8, 23, 24)
-                dismiss.ZIndex = 11
-                paletteScope:connect(dismiss.Activated, function() self:closePalette() end)
+        local hint = label(body,"Choose a swatch or enter a hex colour.",3,0,400,18,10,C.dim)
+        layout(function(w) hint.Size = UDim2.fromOffset(w-10,18) end)
+        for i,category in ipairs({"killer","survivors","generators","pallets","windows","hooks","exits","traps","zombies","carrying"}) do
+            local col, y = (i-1)%2,26+math.floor((i-1)/2)*34
+            local title = label(body,names[category],0,y+4,90,20,10)
+            local swatch = button(body,"",0,y+3,20,22)
+            swatch.Name,swatch.BackgroundColor3 = "Colour_"..category,Color3.fromHex(hub.cfg.colours[category])
+            local box = round(make("TextBox",{Size = UDim2.fromOffset(76,26),BackgroundColor3 = C.off,BorderSizePixel = 0,
+                ClearTextOnFocus = false,Text = "#"..hub.cfg.colours[category],TextSize = 10,TextColor3 = C.text,Font = Enum.Font.GothamMedium},body),5)
+            layout(function(w)
+                local half = (w-14)/2 local x = col*(half+9)
+                title.Position,title.Size = UDim2.fromOffset(x+3,y+3),UDim2.fromOffset(half-109,22)
+                swatch.Position,box.Position = UDim2.fromOffset(x+half-104,y+3),UDim2.fromOffset(x+half-77,y+1)
             end)
-            self.pageScope:connect(box.FocusLost, function()
-                local value = box.Text:gsub("^#", ""):upper()
-                if #value == 6 and value:match("^%x+$") then hub:set({"colours", category}, value) end
-                box.Text = "#" .. hub.cfg.colours[category]
-                swatch.BackgroundColor3 = Color3.fromHex(hub.cfg.colours[category])
+            self.pageScope:connect(box.FocusLost,function()
+                local value = box.Text:gsub("^#",""):upper()
+                if #value == 6 and value:match("^%x+$") then hub:set({"colours",category},value) end
+                box.Text,swatch.BackgroundColor3 = "#"..hub.cfg.colours[category],Color3.fromHex(hub.cfg.colours[category])
+            end)
+            self.pageScope:connect(swatch.Activated,function()
+                if self.cameraLooking then return end
+                self:closePalette()
+                local ps = self.pageScope:child() self.paletteScope = ps
+                local palette = round(make("Frame",{Name = "ColourPresets",AnchorPoint = Vector2.new(.5,.5),Position = UDim2.fromScale(.5,.5),Size = UDim2.fromOffset(290,48),BackgroundColor3 = C.line,ZIndex = 10,BorderSizePixel = 0},window),8)
+                ps:add(function() palette:Destroy() end)
+                for n,hex in ipairs({"FF687D","70BDFF","E9C95E","B69B46","78DDB8","AFA4FF","F2F5FA","B3D378"}) do
+                    local b = button(palette,"",10+(n-1)*30,12,24,24) b.Name,b.BackgroundColor3,b.ZIndex = "Preset_"..hex,Color3.fromHex(hex),11
+                    ps:connect(b.Activated,function() hub:set({"colours",category},hex) box.Text,swatch.BackgroundColor3 = "#"..hex,Color3.fromHex(hex) self:closePalette() end)
+                end
+                local b = button(palette,"×",254,12,26,24) b.ZIndex = 11 ps:connect(b.Activated,function() self:closePalette() end)
             end)
         end
-        number(232, "Aura / outline strength", {"style", "strength"}, .05, 1, .01)
-        number(294, "Tag size", {"style", "tagSize"}, 10, 24, 1)
-        number(356, "Maximum visual distance", {"style", "distance"}, 50, 1000000, 1, true, " studs")
-        body.CanvasSize = UDim2.fromOffset(0, 420)
+        toggle(205,"Objective state colours",nil,{"style","states"})
+        toggle(251,"Killer carrying cue",nil,{"style","carryCue"})
+        number(306,"Aura strength",{"style","strength"},.05,1,.01)
+        number(365,"Tag size",{"style","tagSize"},10,24,1)
+        number(424,"Object distance",{"style","distance"},50,1000000,1,true," studs")
+        number(483,"Player distance",{"style","playerDistance"},50,1000000,1,true," studs")
+        body.CanvasSize = UDim2.fromOffset(0,540)
     end
     draw = function()
-        if self.slider then hub:save() end
-        self.slider = nil
-        self:closePalette()
-        if self.pageScope then self.pageScope:destroy() end
-        self.pageScope = scope:child()
-        table.clear(self.rows)
-        for _, child in ipairs(body:GetChildren()) do child:Destroy() end
+        if self.slider then hub:save() end self.slider = nil self:closePalette()
+        if self.pageScope then self.pageScope:destroy() end self.pageScope = scope:child()
+        table.clear(self.rows) table.clear(self.layouts)
+        for _,child in ipairs(body:GetChildren()) do child:Destroy() end
         body.CanvasPosition = Vector2.new()
-        body.CanvasSize = UDim2.fromOffset(0, 465)
-        for page, b in pairs(tabs) do stateButton(b, not self.style and page == hub.cfg.page) end
-        stateButton(styleButton, self.style)
-        title.Text = hub.cfg.page
-        if self.style then style() return end
-        if hub.cfg.page == "Visuals" then
-            subtitle.Text = "Players use outlines. Tags appear above their targets."
-            for i, category in ipairs(Config.categories) do
-                local y = (i - 1) * 39
-                label(body, names[category], 4, y + 7, 230, 23, 12)
-                local human = category == "killer" or category == "survivors"
-                local a = button(body, human and "OUTLINE" or "AURA", 245, y + 3, 122, 30)
-                local b = button(body, human and "OUTLINE & TAG" or "AURA & TAG", 375, y + 3, 161, 30)
-                self.rows[#self.rows + 1] = function()
-                    stateButton(a, hub.cfg.modes[category] == 1)
-                    stateButton(b, hub.cfg.modes[category] == 2)
+        for page,tab in pairs(tabs) do
+            local active=not self.style and page == hub.cfg.page
+            tab.button.TextColor3=active and C.text or C.dim
+            tabRules[page].Visible=active
+        end
+        selected(appearance,self.style)
+        if self.style then style()
+        elseif hub.cfg.page == "Visuals" then
+            local help=label(body,"VISIBILITY",3,0,230,18,10,C.dim)
+            for i,category in ipairs(Config.categories) do
+                local y=24+(i-1)*34
+                local bar=round(make("Frame",{Position=UDim2.fromOffset(4,y+8),Size=UDim2.fromOffset(4,16),BackgroundColor3=Color3.fromHex(hub.cfg.colours[category]),BorderSizePixel=0},body),2)
+                local title=label(body,names[category],19,y+5,160,22,12)
+                local human=category == "killer" or category == "survivors"
+                local group=round(make("Frame",{Name="Modes_"..category,Size=UDim2.fromOffset(220,30),BackgroundColor3=C.off,BorderSizePixel=0},body),6)
+                stroke(group)
+                local modes={}
+                for m,text in ipairs({"OFF",human and "OUTLINE" or "AURA",human and "OUTLINE + TAG" or "AURA + TAG"}) do
+                    local b=button(group,text,0,3,m == 1 and 35 or m == 2 and 65 or 108,24)
+                    b.Name,b.BackgroundTransparency="Mode_"..category.."_"..(m-1),1 modes[m]=b
+                    b.Position=UDim2.fromOffset(m == 1 and 3 or m == 2 and 41 or 109,3)
+                    self.pageScope:connect(b.Activated,function() if not self.cameraLooking then hub:set({"modes",category},m-1) end end)
                 end
-                self.pageScope:connect(a.Activated, function() hub:set({"modes", category}, Rules.mode(hub.cfg.modes[category], 1)) end)
-                self.pageScope:connect(b.Activated, function() hub:set({"modes", category}, Rules.mode(hub.cfg.modes[category], 2)) end)
+                layout(function(w) group.Position=UDim2.fromOffset(w-225,y+1) title.Size=UDim2.fromOffset(w-251,22) end)
+                self.rows[#self.rows+1]=function()
+                    for m,b in ipairs(modes) do local active=hub.cfg.modes[category] == m-1 selected(b,active) b.BackgroundTransparency=active and 0 or 1 end
+                    bar.BackgroundColor3=Color3.fromHex(hub.cfg.colours[category])
+                end
             end
-            toggle(356, "Objective state colours", "Use state colours when the game exposes them.", {"style", "states"})
-            toggle(410, "Killer carrying cue", "Change the outline colour while carrying.", {"style", "carryCue"})
-            body.CanvasSize = UDim2.fromOffset(0, 466)
+            body.CanvasSize=UDim2.fromOffset(0,332)
         elseif hub.cfg.page == "Assistance" then
-            subtitle.Text = "Choose your assistance. Experimental controls need match testing."
-            local options = {
-                {"Twist of Fate silent aim", "Your shots, aimed at the visible killer.", "gun"},
-                {"Flashlight beam assist", "Assist the beam while you use the flashlight.", "flashlight"},
-                {"Perfect generator checks", "Best-result timing for generator checks.", "generator"},
-                {"Perfect healing checks", "Best-result timing for healing checks.", "healing"},
-                {"Special skill checks", "King's Scourge repeated checks.", "special"},
-                {"Always fast vault", "Experimental fast-tier requests.", "fastVault"},
-                {"No fall slowdown", "Experimental landing-penalty prevention.", "noFall"},
-                {"3% haste", "Add 3% to native movement calculations.", "haste"},
-            }
-            for i, item in ipairs(options) do toggle((i - 1) * 52, item[1], item[2], {"assist", item[3]}) end
-            number(423, "Aim selection radius", {"assist", "radius"}, 30, 2000, 1, false, " px")
-            body.CanvasSize = UDim2.fromOffset(0, 474)
+            toggle(0,"Auto pallet","Hold left mouse near a pallet. Release to stop.",{"assist","pallet"},true)
+            card(60,"Twist of Fate","Silent aim",{"assist","gun"},1,2,84)
+            card(60,"Flashlight","Beam assistance",{"assist","flashlight"},2,2,84)
+            toggle(152,"Auto skill check","Generators, healing and supported special checks.",{"assist","skillCheck"})
+            label(body,"MOVEMENT",3,212,260,17,10,C.dim)
+            card(236,"Always fast vault",nil,{"assist","fastVault"},1,3,74)
+            card(236,"No fall slowdown",nil,{"assist","noFall"},2,3,74)
+            card(236,"3% haste",nil,{"assist","haste"},3,3,74)
+            number(322,"Aim selection radius",{"assist","radius"},30,2000,1,false," px")
+            body.CanvasSize = UDim2.fromOffset(0,376)
         else
-            subtitle.Text = "Your preferred view, restored after temporary game camera states."
-            toggle(0, "Zoom unlocker", "Allow the camera to zoom farther out.", {"camera", "zoom"})
-            number(68, "Maximum zoom distance", {"camera", "zoomDistance"}, 8, 1000000, 1, true, " studs")
-            toggle(143, "Custom field of view", "Use your chosen base FOV.", {"camera", "fov"})
-            number(211, "Field of view", {"camera", "fovValue"}, 40, 120, 1, false, " degrees")
-            toggle(290, "Preserve normal aiming zoom", "Let items aim normally, then restore your base view.", {"camera", "preserveAim"})
+            toggle(0,"Zoom unlocker",nil,{"camera","zoom"})
+            number(54,"Maximum zoom",{"camera","zoomDistance"},8,1000000,1,true," studs")
+            toggle(122,"Field of view",nil,{"camera","fov"})
+            number(176,"Field of view",{"camera","fovValue"},40,120,1,false," degrees")
+            toggle(244,"Preserve normal aiming zoom","Let items aim normally, then restore your view.",{"camera","preserveAim"})
+            body.CanvasSize = UDim2.fromOffset(0,300)
         end
         self:refresh()
     end
     function self:refresh()
-        for _, refresh in ipairs(self.rows) do refresh() end
-        key.Text = self.capturing and "PRESS A KEY" or hub.cfg.menuKey:upper()
+        for _,fn in ipairs(self.rows) do fn() end
+        key.Text = self.capturing and "PRESS A KEY" or hub.cfg.menuKey == "RightShift" and "R SHIFT" or hub.cfg.menuKey:upper()
+        if self.updateScrolling then self:updateScrolling() end
+    end
+    function self:updateScrolling()
+        local height=body.CanvasSize.Y.Offset
+        local available=body.Size.Y.Offset
+        local needed=height > available+1
+        body.ScrollingEnabled,body.ScrollBarThickness=needed,needed and 2 or 0
+        if not needed then body.CanvasPosition=Vector2.new()
+        elseif body.CanvasPosition.Y > height-available then body.CanvasPosition=Vector2.new(0,math.max(0,height-available)) end
     end
     function self:fit()
         local camera = S.Workspace.CurrentCamera
-        local size = camera and camera.ViewportSize or Vector2.new(1280, 720)
-        local factor = math.max(.1, math.min(1, (size.X - 24) / 720, (size.Y - 40) / 592))
-        scale.Scale = factor
-        local half = Vector2.new(720, 592) * (factor * .5)
-        local x = math.clamp(hub.cfg.position.x * size.X, half.X + 8, math.max(half.X + 8, size.X - half.X - 8))
-        local y = math.clamp(hub.cfg.position.y * size.Y, half.Y + 8, math.max(half.Y + 8, size.Y - half.Y - 8))
-        window.Position = UDim2.fromOffset(x, y)
-    end
-    function self:setVisible(value)
-        if not value then self:finishInteractions() end
-        window.Visible = value
-        self:updateMouse()
-        hub:set({"menuVisible"}, value)
-    end
-    function self:updateMouse()
-        local open = hub.active and window.Visible
-        close.Modal = open
-        if open then
-            hub:writeOwned(S.Input, "MouseBehavior", Enum.MouseBehavior.Default)
-            hub:writeOwned(S.Input, "MouseIconEnabled", true)
-        else
-            hub:restoreOwned(S.Input, "MouseBehavior")
-            hub:restoreOwned(S.Input, "MouseIconEnabled")
+        local vp = camera and camera.ViewportSize or Vector2.new(1280,720)
+        local w,h = math.min(hub.cfg.size.w,math.max(440,vp.X-24)),math.min(hub.cfg.size.h,math.max(320,vp.Y-24))
+        local factor = math.max(.1,math.min(1,(vp.X-16)/w,(vp.Y-16)/h)) scale.Scale = factor
+        window.Size = UDim2.fromOffset(w,h)
+        local x = math.clamp(hub.cfg.position.x*vp.X,w*factor*.5+8,math.max(w*factor*.5+8,vp.X-w*factor*.5-8))
+        local y = math.clamp(hub.cfg.position.y*vp.Y,h*factor*.5+8,math.max(h*factor*.5+8,vp.Y-h*factor*.5-8))
+        window.Position = UDim2.fromOffset(x,y)
+        shadow.Position,shadow.Size=UDim2.fromOffset(x,y+5*factor),UDim2.fromOffset((w+12)*factor,(h+12)*factor)
+        appearance.Position,close.Position=UDim2.fromOffset(w-94,24),UDim2.fromOffset(w-56,24)
+        heading.Size,subtitle.Size=UDim2.fromOffset(w-205,16),UDim2.fromOffset(w-196,24)
+        local tabWidth=(w-40)/3
+        for i,page in ipairs({"Visuals","Assistance","Camera"}) do
+            local tab=tabs[page]
+            tab.button.Position,tab.button.Size=UDim2.fromOffset(20+(i-1)*tabWidth,70),UDim2.fromOffset(tabWidth,34)
+            tab.glyph.Position=UDim2.fromOffset(tabWidth/2-43,9)
         end
+        chrome.Size,headerRule.Size,footerRule.Size=UDim2.new(1,0,0,104),UDim2.fromOffset(w,1),UDim2.fromOffset(w,1)
+        topAccent.Position,topAccent.Size=UDim2.fromOffset(w*.18,0),UDim2.fromOffset(w*.64,1)
+        body.Size=UDim2.fromOffset(w-40,h-162)
+        save.Position,unload.Position=UDim2.fromOffset(w-223,7),UDim2.fromOffset(w-78,7)
+        keyHint.Visible=w >= 535
+        toast.Position,toast.Size=UDim2.fromOffset(20,h-63),UDim2.fromOffset(w-40,21)
+        self.width=w-40 for _,fn in ipairs(self.layouts) do fn(self.width) end
+        self:updateScrolling()
+    end
+    local shield=make("Frame",{Name="CameraHoldShield",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=true,Visible=false,ZIndex=40},window)
+    function self:setCameraLooking(value)
+        if self.cameraLooking == value then return end
+        if value then self:finishInteractions() end
+        self.cameraLooking,shield.Visible=value,value
+        subtitle.Text=value and "Release right mouse to edit." or "Make your next move."
+        if hub.recorder then hub:record("cursor.camera-hold",{held=value},true) end
+    end
+    function self:updateMouse() if hub.cursor then hub.cursor:step() end end
+    function self:setVisible(value)
+        if not value then self:finishInteractions() end window.Visible,shadow.Visible = value,value
+        self:updateMouse() hub:set({"menuVisible"},value)
     end
     function self:finishInteractions()
-        self.slider = nil
-        self.capturing = false
+        self.slider,self.capturing,self.dragging,self.resizing = nil,false,nil,nil
         self:closePalette()
-        if self.dragging then
-            self.dragging = nil
-            local camera = S.Workspace.CurrentCamera
-            local size = camera and camera.ViewportSize
-            if size and size.X > 0 and size.Y > 0 then
-                hub:set({"position"}, {x = window.Position.X.Offset / size.X, y = window.Position.Y.Offset / size.Y}, true)
-                self:fit()
-            end
-        end
-        if hub.dirty then hub:save() end
-        self:refresh()
+        local focused = S.Input:GetFocusedTextBox()
+        if focused and focused:IsDescendantOf(gui) then pcall(focused.ReleaseFocus,focused) end
+        if hub.dirty then hub:save() end self:refresh()
     end
-    scope:connect(window.InputBegan, function(input)
+    local function pointer(input) return Vector2.new(input.Position.X,input.Position.Y) end
+    local function startResize(input,dx,dy)
         if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
-        local point = Vector2.new(input.Position.X, input.Position.Y)
-        if point.Y - window.AbsolutePosition.Y > 82 * scale.Scale then return end
-        if point.X - window.AbsolutePosition.X > 620 * scale.Scale then return end
-        self.dragging = {at = point, position = window.AbsolutePosition + window.AbsoluteSize * .5}
+        if self.cameraLooking then return end
+        self:closePalette()
+        self.resizing = {at = pointer(input),w = window.Size.X.Offset,h = window.Size.Y.Offset,x = window.Position.X.Offset,y = window.Position.Y.Offset,dx = dx,dy = dy,factor = scale.Scale}
+        self.dragging = nil
+    end
+    for _,edge in ipairs({{-1,0},{1,0},{0,-1},{0,1},{-1,-1},{1,-1},{-1,1},{1,1}}) do
+        local dx,dy = edge[1],edge[2]
+        local grip = make("Frame",{Name = "Resize_"..dx.."_"..dy,BackgroundTransparency = 1,BorderSizePixel = 0,Active = true,ZIndex = 5,
+            AnchorPoint = Vector2.new(dx == 1 and 1 or 0,dy == 1 and 1 or 0),
+            Position = UDim2.new(dx == 1 and 1 or 0,dx == 0 and 10 or 0,dy == 1 and 1 or 0,dy == 0 and 10 or 0),
+            Size = UDim2.new(dx == 0 and 1 or 0,dx == 0 and -20 or (dy == 0 and 6 or 12),dy == 0 and 1 or 0,dy == 0 and -20 or (dx == 0 and 6 or 12))},window)
+        scope:connect(grip.InputBegan,function(input) startResize(input,dx,dy) end)
+    end
+    local gripMark = label(footer,"↘",0,0,18,22,16,C.accent)
+    gripMark.AnchorPoint,gripMark.Position = Vector2.new(1,1),UDim2.new(1,-3,1,-2)
+    scope:connect(window.InputBegan,function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local point = pointer(input) local offset = (point-window.AbsolutePosition)/scale.Scale
+        if self.cameraLooking or self.resizing or offset.Y < 8 or offset.Y > 57 or offset.X < 10 or offset.X > window.Size.X.Offset-110 then return end
+        self.dragging = {at = point,x = window.Position.X.Offset,y = window.Position.Y.Offset}
     end)
-    scope:connect(S.Input.InputChanged, function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            if self.slider then self.slider(input.Position.X)
-            elseif self.dragging then
-                local point = Vector2.new(input.Position.X, input.Position.Y)
-                local position = self.dragging.position + point - self.dragging.at
-                window.Position = UDim2.fromOffset(position.X, position.Y)
-            end
+    scope:connect(S.Input.InputChanged,function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local camera = S.Workspace.CurrentCamera local vp = camera and camera.ViewportSize or Vector2.new(1280,720)
+        if self.slider then self.slider(input.Position.X)
+        elseif self.resizing then
+            local r = self.resizing local delta = (pointer(input)-r.at)/r.factor
+            local w = math.clamp(r.w+delta.X*r.dx,440,math.max(440,math.min(1200,vp.X-24)))
+            local h = math.clamp(r.h+delta.Y*r.dy,320,math.max(320,math.min(1000,vp.Y-24)))
+            hub:set({"size"},{w = w,h = h},true)
+            hub:set({"position"},{x = (r.x+(w-r.w)*r.dx*r.factor*.5)/vp.X,y = (r.y+(h-r.h)*r.dy*r.factor*.5)/vp.Y},true)
+            self:fit()
+        elseif self.dragging then
+            local d = self.dragging local delta = pointer(input)-d.at
+            hub:set({"position"},{x = (d.x+delta.X)/vp.X,y = (d.y+delta.Y)/vp.Y},true) self:fit()
         end
     end)
-    scope:connect(S.Input.InputEnded, function(input)
+    scope:connect(S.Input.InputEnded,function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if self.slider or self.dragging then self:finishInteractions() end
+            if self.slider or self.dragging or self.resizing then self:finishInteractions() end
         end
     end)
-    draw()
-    window.Visible = hub.cfg.menuVisible
-    self:updateMouse()
-    self:fit()
+    self:fit() draw()
     return self
 end
 return Ui
 
 end)()
 
-if game.GameId ~= 6739698191 then return end
 if not game:IsLoaded() then game.Loaded:Wait() end
+if game.GameId ~= 6739698191 then return end
 local env = type(getgenv) == "function" and getgenv() or _G
 local globals = getfenv(0)
 local previous = env.VEXED_VD_HUB
-if type(previous) == "table" and type(previous.Destroy) == "function" then pcall(previous.Destroy, previous) end
+if type(previous) == "table" and type(previous.Destroy) == "function" then pcall(previous.Destroy, previous, "reexecute") end
 local S = {Players = game:GetService("Players"), Replicated = game:GetService("ReplicatedStorage"),
     Workspace = game:GetService("Workspace"), Run = game:GetService("RunService"), Tags = game:GetService("CollectionService"),
     Input = game:GetService("UserInputService"), Http = game:GetService("HttpService"), Actions = game:GetService("ContextActionService")}
+pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "1.1.1", active = true, S = S, player = player, env = env, scope = Scope.new(),
-    errors = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
+local hub = {version = "2.0.0-rc.2", active = true, S = S, player = player, env = env, scope = Scope.new(),
+    errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
+local boot = env.VEXED_VD_BOOT
+if type(boot) ~= "table" or boot.job ~= game.JobId then boot = {job = game.JobId} env.VEXED_VD_BOOT = boot end
+boot.unloaded, boot.hub = false, hub
+function hub:record(kind,data,important)
+    if self.recorder then
+        local ok = pcall(self.recorder.record,self.recorder,kind,data,important)
+        if not ok then self.errors.recorder = (self.errors.recorder or 0)+1 end
+    end
+end
 function hub:api(name)
     local value = self.env[name] or globals[name]
     return type(value) == "function" and value or nil
@@ -1178,6 +2061,7 @@ local io = {read = hub:api("readfile"), write = hub:api("writefile"),
 hub.cfg, hub.configSource = Config.load(io)
 function hub:report(key, message)
     self.errors[key] = (self.errors[key] or 0) + 1
+    self.errorMessages[key] = tostring(message):sub(1,512)
     if self.errors[key] <= 3 then warn("[VD HUB] " .. tostring(key) .. ": " .. tostring(message)) end
 end
 function hub:save()
@@ -1203,6 +2087,7 @@ function hub:set(keys, value, deferred)
     for i = 1, #keys - 1 do cursor = cursor[keys[i]] end
     cursor[keys[#keys]] = value
     self.cfg = Config.sanitize(self.cfg)
+    if not deferred then self:record("setting",{path = table.concat(keys,"."),value = value},false) end
     self.dirty = true
     if deferred then
         self.saveDue = os.clock() + .3
@@ -1219,8 +2104,8 @@ function hub:isFocused()
     end
     return self.focused
 end
-function hub:module(names)
-    local object = S.Replicated:FindFirstChild("Modules")
+function hub:module(names,root)
+    local object = root or S.Replicated:FindFirstChild("Modules")
     for name in names:gmatch("[^.]+") do object = object and object:FindFirstChild(name) end
     if not object or not object:IsA("ModuleScript") then return nil end
     local record = self.modules[names]
@@ -1242,7 +2127,8 @@ function hub:canEnable(keys, wanted)
     if name == "haste" or name == "fastVault" then
         return cap[name] == true, "Movement support is unavailable or still preparing."
     end
-    if name == "generator" or name == "healing" or name == "special" then
+    if name == "pallet" then return self.pallet and self.pallet.capable == true, "Pallet support is unavailable or still preparing." end
+    if name == "skillCheck" then
         local supported = S.VirtualInput ~= nil or (self:api("keypress") and self:api("keyrelease"))
         return not not supported, "This executor needs a working keyboard input API."
     end
@@ -1269,9 +2155,9 @@ function hub:cameraStep()
     if not camera then return end
     if self.lastOwnedCamera and self.lastOwnedCamera ~= camera then self:restoreOwned(self.lastOwnedCamera, "FieldOfView") end
     self.lastOwnedCamera = camera
+    if camera.CameraType == Enum.CameraType.Scriptable then return end
     if self.cfg.camera.zoom then self:writeOwned(player, "CameraMaxZoomDistance", math.max(player.CameraMinZoomDistance, self.cfg.camera.zoomDistance))
     else self:restoreOwned(player, "CameraMaxZoomDistance") end
-    if camera.CameraType == Enum.CameraType.Scriptable then return end
     local native, modules = self.assist and self.assist.native, self.assist and self.assist.modules
     local fovModule = modules and modules.fov
     local override = native and native.override and native.override(fovModule)
@@ -1280,6 +2166,14 @@ function hub:cameraStep()
     if self.cfg.camera.fov then
         if not self.cfg.camera.preserveAim or (not aiming and not tweening) then self:writeOwned(camera, "FieldOfView", self.cfg.camera.fovValue) end
     else self:restoreOwned(camera, "FieldOfView") end
+end
+function hub:queueTeleport()
+    if self.teleportQueued or boot.unloaded then return end
+    local queue = self:api("queue_on_teleport") or self:api("queueonteleport")
+    if not queue and type(env.syn) == "table" then queue = env.syn.queue_on_teleport end
+    if not queue then return end
+    local ok = pcall(queue, Bootstrap.source)
+    if ok then self.teleportQueued = true end
 end
 local menuAction, captureAction = "VexedVD_MenuKey", "VexedVD_CaptureKey"
 function hub:bindMenuKey()
@@ -1298,13 +2192,20 @@ end
 function hub:GetReport()
     return {version = self.version, running = self.active, settings_source = self.configSource,
         capabilities = self.assist and self.assist.capabilities, actions = self.assist and self.assist.stats,
-        highlights = self.visuals and self.visuals.highlightCount, errors = self.errors}
+        highlights = self.visuals and self.visuals.highlightCount, errors = self.errors, errorMessages = self.errorMessages,
+        pallet = self.pallet and self.pallet.stats, palletSupported = self.pallet and self.pallet.capable == true, cameraInputSupported = self.camera and self.camera.ready == true, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped,failures = self.recorder.failures,
+            backoff = self.recorder.backoff,events = self.recorder.events,queue = #self.recorder.queue,
+            stepSeconds = self.recorder.cpu,recordSeconds = self.recorder.recordCpu,flushSeconds = self.recorder.flushSeconds,
+            maxStepSeconds = self.recorder.maxCpu,maxFlushSeconds = self.recorder.maxFlushSeconds}}
 end
-function hub:Destroy()
+function hub:Destroy(reason)
     if not self.active then return end
     if self.ui then self.ui:finishInteractions() end
     self:save()
+    if self.pallet then self.pallet:finishAttempt(reason or "unload") end
+    if self.recorder then self.recorder:finish(reason or "unload") end
     self.active = false
+    if reason ~= "reexecute" then boot.unloaded = true end
     self.scope:destroy()
     local objects = {}
     for object in pairs(self.owned) do objects[#objects + 1] = object end
@@ -1317,9 +2218,14 @@ function hub:Destroy()
 end
 hub.scope:add(function() S.Actions:UnbindAction(menuAction) S.Actions:UnbindAction(captureAction) end)
 local ok, failure = xpcall(function()
+    hub.recorder = Recorder.mount(hub)
     hub.ui = Ui.mount(hub)
+    hub.cursor = Cursor.mount(hub)
+    hub.cursor:step()
+    hub.camera = Camera.mount(hub)
     hub.visuals = Visuals.mount(hub)
     hub.assist = Assist.mount(hub)
+    hub.pallet = Pallet.mount(hub)
     hub.scope:connect(S.Input.WindowFocused, function() hub.focused = true end)
     hub.scope:connect(S.Input.WindowFocusReleased, function()
         hub.focused = false
@@ -1342,12 +2248,16 @@ local ok, failure = xpcall(function()
     end, false, 4500, Enum.UserInputType.Keyboard)
     local renderName = "VexedVD_Render"
     local function prepareModules()
-        if hub.assist.moduleTask or hub.assist.modulesReady then return end
+        if hub.assist.moduleTask or (hub.assist.modulesReady and hub.pallet.capable and hub.camera.ready) then return end
         hub.assist.moduleTask = true
         task.spawn(function()
             local owner = hub.assist
             if not owner then return end
             local ready, err = pcall(owner.mountModules, owner)
+            local inputOk,inputErr = pcall(hub.camera.mountModule,hub.camera)
+            if not inputOk then hub:report("camera-input",inputErr) end
+            local palletOk,palletErr = pcall(hub.pallet.mountModules,hub.pallet)
+            if not palletOk then hub:report("pallet-modules",palletErr) end
             owner.moduleTask = false
             if not ready then hub:report("assistance-modules", err) end
         end)
@@ -1364,25 +2274,37 @@ local ok, failure = xpcall(function()
         if not flashOk then hub:report("flashlight", flashErr) end
     end)
     hub.scope:add(function() S.Run:UnbindFromRenderStep(renderName) end)
-    hub.scope:connect(S.Run.Heartbeat, function()
+    hub.scope:connect(S.Run.Heartbeat, function(delta)
         local now = os.clock()
         if hub.dirty and hub.saveDue and now >= hub.saveDue then hub:save() end
         local good, err = pcall(hub.visuals.step, hub.visuals, now)
         if not good then hub:report("visuals", err) end
+        pcall(hub.assist.observeOutcome,hub.assist,now)
+        local palletOk,palletErr = pcall(hub.pallet.step,hub.pallet,now)
+        if not palletOk then hub:report("pallet",palletErr) end
+        local recorderOk,recorderErr = pcall(hub.recorder.step,hub.recorder,now,delta)
+        if not recorderOk then hub:report("recorder",recorderErr) end
         if now >= hub.nextMaintenance then
             hub.nextMaintenance = now + 1
             hub.assist:refreshRemotes()
+            hub.pallet:refreshRemotes()
             prepareModules()
             local camera = S.Workspace.CurrentCamera
             if camera and camera.ViewportSize ~= hub.lastViewport then hub.lastViewport = camera.ViewportSize hub.ui:fit() end
         end
     end)
-    hub.scope:connect(player.OnTeleport, function() hub:save() end)
+    hub.scope:connect(player.OnTeleport, function(state)
+        hub:save()
+        hub:record("teleport",{state = tostring(state)},true)
+        hub.recorder:flush("teleport-checkpoint")
+        if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then hub:queueTeleport() end
+    end)
+    hub:queueTeleport()
     prepareModules()
 end, function(err) return tostring(err) .. "\n" .. debug.traceback() end)
 if not ok then
     hub:report("startup", failure)
-    hub:Destroy()
+    hub:Destroy("startup-failed")
     return hub
 end
 print("[VD HUB] " .. hub.version .. " ready. " .. hub.cfg.menuKey .. " opens the menu. Settings save automatically.")
