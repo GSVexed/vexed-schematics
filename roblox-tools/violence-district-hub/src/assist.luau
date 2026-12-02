@@ -54,6 +54,7 @@ function Assist.mount(hub)
                 if scope.alive and enabled("noFall") and controller.character==validCharacter() then
                     self.stats.falls+=1
                     hub:record("fall.report-filtered",{distance=distance,route="native-controller"},true)
+                    hub:cover("noFall","report-filtered",{distance=distance,route="native-controller"})
                     return
                 end
                 return fall:FireServer(distance,...)
@@ -141,6 +142,7 @@ function Assist.mount(hub)
             local character = args[special and 4 or remote == self.remotes.genResult and 6 or 5]
             if character == hub.player.Character then
                 local result = args[special and 2 or 1]
+                hub:cover("skillCheck","native-result-submitted",{result=result})
                 hub:record("skill.native-submission",{result = result,kind = special and "special" or remote == self.remotes.genResult and "generator" or "healing",
                     token = args[special and 3 or remote == self.remotes.genResult and 5 or 4],assisted = self.pendingSkill ~= nil and os.clock()-self.pendingSkill.at < .2},true)
                 self.pendingSkill = nil
@@ -149,6 +151,7 @@ function Assist.mount(hub)
         if remote == self.remotes.fall and enabled("noFall") and validCharacter() then
             self.stats.falls = self.stats.falls + 1
             hub:record("fall.report-filtered",{character = hub.player.Character},true)
+            hub:cover("noFall","report-filtered",{route="observed-remote"})
             return true, false
         end
         if remote == self.remotes.flashActivate then
@@ -380,6 +383,8 @@ function Assist.mount(hub)
         local action = patch(animations, "_onVaultAnimation", function(original)
             return function(controller, point, sprinting, ...)
                 if enabled("fastVault") and controller.character == validCharacter() then sprinting = true end
+                hub:record("vault.native-action",{point=point,sprinting=sprinting},true)
+                hub:cover("fastVault","native-action-observed",{sprinting=sprinting})
                 return original(controller, point, sprinting, ...)
             end
         end)
@@ -510,6 +515,7 @@ function Assist.mount(hub)
             if self:pulse(key) then
                 self.attempted, self.lastPulse = true, now
                 self.stats.skill = self.stats.skill + 1
+                hub:cover("skillCheck","input-produced",{kind=kind})
                 hub:record("skill.input-attempt",{kind = kind,key = key,offset = offset,goal = goal.Rotation},true)
             else
                 self.pendingSkill = nil

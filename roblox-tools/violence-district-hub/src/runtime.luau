@@ -11,7 +11,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.5", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.5", build="20261202b", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
@@ -164,7 +164,7 @@ function hub:cameraStep()
         self:restoreOwned(camera,"FieldOfView")
         return
     end
-    if self.cfg.camera.zoom then self:writeOwned(player, "CameraMaxZoomDistance", math.max(player.CameraMinZoomDistance, self.cfg.camera.zoomDistance))
+    if self.cfg.camera.zoom then self:writeOwned(player, "CameraMaxZoomDistance", math.max(player.CameraMinZoomDistance, self.cfg.camera.zoomDistance)) self:cover("camera.zoom","applied",{maximum=player.CameraMaxZoomDistance})
     else self:restoreOwned(player, "CameraMaxZoomDistance") end
     local native, modules = self.assist and self.assist.native, self.assist and self.assist.modules
     local fovModule = modules and modules.fov
@@ -172,7 +172,7 @@ function hub:cameraStep()
     local tweening = native and native.tween and native.tween(fovModule)
     local aiming = player:GetAttribute("TofAimZoom") == true or (self.assist and self.assist.flashPart ~= nil) or override
     if self.cfg.camera.fov then
-        if not self.cfg.camera.preserveAim or (not aiming and not tweening) then self:writeOwned(camera, "FieldOfView", self.cfg.camera.fovValue) end
+        if not self.cfg.camera.preserveAim or (not aiming and not tweening) then self:writeOwned(camera, "FieldOfView", self.cfg.camera.fovValue) self:cover("camera.fov","applied",{fov=camera.FieldOfView}) end
     else self:restoreOwned(camera, "FieldOfView") end
 end
 function hub:queueTeleport()
@@ -198,7 +198,7 @@ function hub:bindMenuKey()
     end, false, 4000, key)
 end
 function hub:GetReport()
-    return {version = self.version, running = self.active, settings_source = self.configSource,
+    return {version = self.version, build=self.build, running = self.active, settings_source = self.configSource,
         capabilities = self.assist and self.assist.capabilities, actions = self.assist and self.assist.stats,
         highlights = self.visuals and self.visuals.highlightCount, errors = self.errors, errorMessages = self.errorMessages,
         parry=self.parry and self.parry.stats,coverage=self.coverage,

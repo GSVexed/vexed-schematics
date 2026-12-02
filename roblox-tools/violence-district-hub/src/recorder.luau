@@ -105,7 +105,7 @@ function Recorder.mount(hub)
     end
     local function metadata(state)
         return {schema = Recorder.schema,recordSchema = "VD_HUB_DIAG_EVENT_V1",prefix = self.prefix,universe = game.GameId,
-            place = game.PlaceId,placeVersion = game.PlaceVersion,version = hub.version,job = game.JobId,
+            place = game.PlaceId,placeVersion = game.PlaceVersion,version = hub.version,build=hub.build,job = game.JobId,
             parts = self.parts,bytes = self.bytes,events = self.events,state = state or "checkpoint",duration = os.clock()-self.start,
             dropped = self.dropped,coalesced = self.coalesced,failures = self.failures,backoff = self.backoff,
             cpuSeconds = self.cpu,recordCpuSeconds = self.recordCpu,flushSeconds = self.flushSeconds,maxFlushSeconds = self.maxFlushSeconds,maxStepSeconds = self.maxCpu,maxQueue = self.maxQueue,

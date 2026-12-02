@@ -337,7 +337,7 @@ function Recorder.mount(hub)
     end
     local function metadata(state)
         return {schema = Recorder.schema,recordSchema = "VD_HUB_DIAG_EVENT_V1",prefix = self.prefix,universe = game.GameId,
-            place = game.PlaceId,placeVersion = game.PlaceVersion,version = hub.version,job = game.JobId,
+            place = game.PlaceId,placeVersion = game.PlaceVersion,version = hub.version,build=hub.build,job = game.JobId,
             parts = self.parts,bytes = self.bytes,events = self.events,state = state or "checkpoint",duration = os.clock()-self.start,
             dropped = self.dropped,coalesced = self.coalesced,failures = self.failures,backoff = self.backoff,
             cpuSeconds = self.cpu,recordCpuSeconds = self.recordCpu,flushSeconds = self.flushSeconds,maxFlushSeconds = self.maxFlushSeconds,maxStepSeconds = self.maxCpu,maxQueue = self.maxQueue,
@@ -1028,6 +1028,7 @@ function Assist.mount(hub)
                 if scope.alive and enabled("noFall") and controller.character==validCharacter() then
                     self.stats.falls+=1
                     hub:record("fall.report-filtered",{distance=distance,route="native-controller"},true)
+                    hub:cover("noFall","report-filtered",{distance=distance,route="native-controller"})
                     return
                 end
                 return fall:FireServer(distance,...)
@@ -1115,6 +1116,7 @@ function Assist.mount(hub)
             local character = args[special and 4 or remote == self.remotes.genResult and 6 or 5]
             if character == hub.player.Character then
                 local result = args[special and 2 or 1]
+                hub:cover("skillCheck","native-result-submitted",{result=result})
                 hub:record("skill.native-submission",{result = result,kind = special and "special" or remote == self.remotes.genResult and "generator" or "healing",
                     token = args[special and 3 or remote == self.remotes.genResult and 5 or 4],assisted = self.pendingSkill ~= nil and os.clock()-self.pendingSkill.at < .2},true)
                 self.pendingSkill = nil
@@ -1123,6 +1125,7 @@ function Assist.mount(hub)
         if remote == self.remotes.fall and enabled("noFall") and validCharacter() then
             self.stats.falls = self.stats.falls + 1
             hub:record("fall.report-filtered",{character = hub.player.Character},true)
+            hub:cover("noFall","report-filtered",{route="observed-remote"})
             return true, false
         end
         if remote == self.remotes.flashActivate then
@@ -1354,6 +1357,8 @@ function Assist.mount(hub)
         local action = patch(animations, "_onVaultAnimation", function(original)
             return function(controller, point, sprinting, ...)
                 if enabled("fastVault") and controller.character == validCharacter() then sprinting = true end
+                hub:record("vault.native-action",{point=point,sprinting=sprinting},true)
+                hub:cover("fastVault","native-action-observed",{sprinting=sprinting})
                 return original(controller, point, sprinting, ...)
             end
         end)
@@ -1484,6 +1489,7 @@ function Assist.mount(hub)
             if self:pulse(key) then
                 self.attempted, self.lastPulse = true, now
                 self.stats.skill = self.stats.skill + 1
+                hub:cover("skillCheck","input-produced",{kind=kind})
                 hub:record("skill.input-attempt",{kind = kind,key = key,offset = offset,goal = goal.Rotation},true)
             else
                 self.pendingSkill = nil
@@ -2360,16 +2366,16 @@ function Ui.mount(hub)
             body.CanvasSize=UDim2.fromOffset(0,332)
         elseif hub.cfg.page == "Assistance" then
             toggle(0,"Auto pallet","Hold left mouse near a pallet. Release to stop.",{"assist","pallet"},true)
-            card(60,"Twist of Fate","Silent aim",{"assist","gun"},1,2,84)
-            card(60,"Flashlight","Aim assist",{"assist","flashlight"},2,2,84)
-            toggle(152,"Auto parry","Parrying Dagger only. Dormant with other items.",{"assist","parry"},true)
-            toggle(212,"Auto skill check","Generators, healing and supported special checks.",{"assist","skillCheck"})
-            label(body,"MOVEMENT",3,272,260,17,10,C.dim)
-            card(296,"Always fast vault",nil,{"assist","fastVault"},1,3,74)
-            card(296,"No fall slowdown",nil,{"assist","noFall"},2,3,74)
-            card(296,"3% haste",nil,{"assist","haste"},3,3,74)
-            number(382,"Aim selection radius",{"assist","radius"},30,2000,1,false," px")
-            body.CanvasSize = UDim2.fromOffset(0,436)
+            card(60,"Twist of Fate","Silent aim",{"assist","gun"},1,2,78)
+            card(60,"Flashlight","Aim assist",{"assist","flashlight"},2,2,78)
+            toggle(146,"Auto parry","Parrying Dagger only. Dormant with other items.",{"assist","parry"},true)
+            toggle(206,"Auto skill check","Generators, healing and supported special checks.",{"assist","skillCheck"})
+            label(body,"MOVEMENT",3,266,260,17,10,C.dim)
+            card(290,"Always fast vault",nil,{"assist","fastVault"},1,3,74)
+            card(290,"No fall slowdown",nil,{"assist","noFall"},2,3,74)
+            card(290,"3% haste",nil,{"assist","haste"},3,3,74)
+            number(370,"Aim selection radius",{"assist","radius"},30,2000,1,false," px")
+            body.CanvasSize = UDim2.fromOffset(0,424)
         else
             toggle(0,"Zoom unlocker",nil,{"camera","zoom"})
             number(54,"Maximum zoom",{"camera","zoomDistance"},8,1000000,1,true," studs")
@@ -2505,7 +2511,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.5", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.5", build="20261202b", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
@@ -2658,7 +2664,7 @@ function hub:cameraStep()
         self:restoreOwned(camera,"FieldOfView")
         return
     end
-    if self.cfg.camera.zoom then self:writeOwned(player, "CameraMaxZoomDistance", math.max(player.CameraMinZoomDistance, self.cfg.camera.zoomDistance))
+    if self.cfg.camera.zoom then self:writeOwned(player, "CameraMaxZoomDistance", math.max(player.CameraMinZoomDistance, self.cfg.camera.zoomDistance)) self:cover("camera.zoom","applied",{maximum=player.CameraMaxZoomDistance})
     else self:restoreOwned(player, "CameraMaxZoomDistance") end
     local native, modules = self.assist and self.assist.native, self.assist and self.assist.modules
     local fovModule = modules and modules.fov
@@ -2666,7 +2672,7 @@ function hub:cameraStep()
     local tweening = native and native.tween and native.tween(fovModule)
     local aiming = player:GetAttribute("TofAimZoom") == true or (self.assist and self.assist.flashPart ~= nil) or override
     if self.cfg.camera.fov then
-        if not self.cfg.camera.preserveAim or (not aiming and not tweening) then self:writeOwned(camera, "FieldOfView", self.cfg.camera.fovValue) end
+        if not self.cfg.camera.preserveAim or (not aiming and not tweening) then self:writeOwned(camera, "FieldOfView", self.cfg.camera.fovValue) self:cover("camera.fov","applied",{fov=camera.FieldOfView}) end
     else self:restoreOwned(camera, "FieldOfView") end
 end
 function hub:queueTeleport()
@@ -2692,7 +2698,7 @@ function hub:bindMenuKey()
     end, false, 4000, key)
 end
 function hub:GetReport()
-    return {version = self.version, running = self.active, settings_source = self.configSource,
+    return {version = self.version, build=self.build, running = self.active, settings_source = self.configSource,
         capabilities = self.assist and self.assist.capabilities, actions = self.assist and self.assist.stats,
         highlights = self.visuals and self.visuals.highlightCount, errors = self.errors, errorMessages = self.errorMessages,
         parry=self.parry and self.parry.stats,coverage=self.coverage,
