@@ -10,8 +10,8 @@ local S = {Players = game:GetService("Players"), Replicated = game:GetService("R
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "1.0.0", active = true, S = S, player = player, env = env, scope = Scope.new(),
-    errors = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil}
+local hub = {version = "1.1.0", active = true, S = S, player = player, env = env, scope = Scope.new(),
+    errors = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 function hub:api(name)
     local value = self.env[name] or globals[name]
@@ -26,10 +26,15 @@ function hub:report(key, message)
     if self.errors[key] <= 3 then warn("[VD HUB] " .. tostring(key) .. ": " .. tostring(message)) end
 end
 function hub:save()
+    self.saveDue = nil
     local ok, reason = Config.save(io, self.cfg)
+    self.dirty = not ok
+    local changed = self.saveState ~= ok
+    self.saveState = ok
+    if self.ui then self.ui:setSaveState(ok and "Saved" or "Not saved · retry", not ok) end
     if not ok then
         self:report("settings", reason)
-        if self.ui then self.ui.toast("Settings could not be saved in this executor.") end
+        if changed and self.ui then self.ui.toast("Settings could not be saved. Click the save indicator to retry.") end
     end
     return ok
 end
@@ -43,9 +48,21 @@ function hub:set(keys, value, deferred)
     for i = 1, #keys - 1 do cursor = cursor[keys[i]] end
     cursor[keys[#keys]] = value
     self.cfg = Config.sanitize(self.cfg)
-    if not deferred then self:save() end
+    self.dirty = true
+    if deferred then
+        self.saveDue = os.clock() + .3
+        if self.ui then self.ui:setSaveState("Saving…", false) end
+    else self:save() end
     if self.ui then self.ui:refresh() end
     if self.visuals then self.visuals.next = 0 end
+end
+function hub:isFocused()
+    local probe = self:api("isrbxactive") or self:api("isgameactive")
+    if probe then
+        local ok, value = pcall(probe)
+        if ok and type(value) == "boolean" then return value end
+    end
+    return self.focused
 end
 function hub:module(names)
     local object = S.Replicated:FindFirstChild("Modules")
@@ -113,7 +130,10 @@ local menuAction, captureAction = "VexedVD_MenuKey", "VexedVD_CaptureKey"
 function hub:bindMenuKey()
     S.Actions:UnbindAction(menuAction)
     local ok, key = pcall(function() return Enum.KeyCode[self.cfg.menuKey] end)
-    if not ok or not key then key = Enum.KeyCode.RightShift end
+    if not ok or not key or key == Enum.KeyCode.Unknown then
+        key = Enum.KeyCode.RightShift
+        self:set({"menuKey"}, "RightShift")
+    end
     S.Actions:BindActionAtPriority(menuAction, function(_, state)
         if not self.active or not self.ui or self.ui.capturing or S.Input:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
         if state == Enum.UserInputState.Begin then self.ui:setVisible(not self.ui.window.Visible) end
@@ -127,6 +147,7 @@ function hub:GetReport()
 end
 function hub:Destroy()
     if not self.active then return end
+    if self.ui then self.ui:finishInteractions() end
     self:save()
     self.active = false
     self.scope:destroy()
@@ -144,6 +165,14 @@ local ok, failure = xpcall(function()
     hub.ui = Ui.mount(hub)
     hub.visuals = Visuals.mount(hub)
     hub.assist = Assist.mount(hub)
+    hub.scope:connect(S.Input.WindowFocused, function() hub.focused = true end)
+    hub.scope:connect(S.Input.WindowFocusReleased, function()
+        hub.focused = false
+        hub.assist:release()
+        hub.ui:finishInteractions()
+        if hub.dirty then hub:save() end
+    end)
+    hub.scope:connect(S.Input.InputBegan, function() hub.focused = true end)
     hub:bindMenuKey()
     S.Actions:BindActionAtPriority(captureAction, function(_, state, input)
         if not hub.active or not hub.ui.capturing then return Enum.ContextActionResult.Pass end
@@ -180,6 +209,7 @@ local ok, failure = xpcall(function()
     hub.scope:add(function() S.Run:UnbindFromRenderStep(renderName) end)
     hub.scope:connect(S.Run.Heartbeat, function()
         local now = os.clock()
+        if hub.dirty and hub.saveDue and now >= hub.saveDue then hub:save() end
         local good, err = pcall(hub.visuals.step, hub.visuals, now)
         if not good then hub:report("visuals", err) end
         if now >= hub.nextMaintenance then

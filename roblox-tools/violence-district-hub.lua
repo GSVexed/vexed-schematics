@@ -1,4 +1,4 @@
--- Violence District Hub 1.0.0
+-- Violence District Hub 1.1.0
 -- Generated from violence-district-hub/src.
 
 local Config = (function()
@@ -138,8 +138,11 @@ function Rules.mode(current, selected) return current == selected and 0 or selec
 function Rules.role(player)
     local ranked = player:GetAttribute("RankedRole")
     local team = player.Team and player.Team.Name
-    if team == "Killer" or ranked == "Killer" then return "killer" end
-    if team == "Survivors" or ranked == "Survivor" then return "survivors" end
+    if team == "Killer" then return "killer" end
+    if team == "Survivors" then return "survivors" end
+    if team then return nil end
+    if ranked == "Killer" then return "killer" end
+    if ranked == "Survivor" then return "survivors" end
 end
 function Rules.percent(value)
     if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then return nil end
@@ -263,7 +266,7 @@ function Visuals.mount(hub)
         players[player] = own
         local function attach(character)
             local category = Rules.role(player)
-            if category then add(character, category, player) end
+            if category then add(character, category, player) else remove(character) end
         end
         if player.Character then attach(player.Character) end
         own:connect(player.CharacterAdded, attach)
@@ -343,13 +346,14 @@ function Visuals.mount(hub)
         for object, entry in pairs(self.entries) do
             if not object:IsDescendantOf(S.Workspace) then remove(object)
             else
-                if entry.player then entry.category = Rules.role(entry.player) or entry.category end
+                if entry.player then entry.category = Rules.role(entry.player) end
                 local anchor = part(object)
                 local mode = hub.cfg.modes[entry.category] or 0
                 local humanoid = object:FindFirstChildOfClass("Humanoid")
                 local dead = entry.player and (entry.player:GetAttribute("IsDead") == true or entry.player:GetAttribute("HasEscaped") == true)
                 if humanoid and humanoid.Health <= 0 then dead = true end
-                if mode > 0 and not dead and anchor and anchor:IsA("BasePart") then
+                local held = entry.category == "traps" and owner(S, object)
+                if mode > 0 and not dead and not held and anchor and anchor:IsA("BasePart") then
                     local distance = (anchor.Position - camera.CFrame.Position).Magnitude
                     if distance <= hub.cfg.style.distance then
                         entry.anchor, entry.distance, entry.mode = anchor, distance, mode
@@ -429,11 +433,15 @@ local function down(input, key)
     return ok and value == true
 end
 local function vkey(name)
+    if type(name) ~= "string" then return nil end
     if #name == 1 then return string.byte(name:upper()) end
     local f = name:match("^F(%d+)$")
     if f then return 111 + tonumber(f) end
     return ({Space = 32, LeftShift = 160, RightShift = 161, LeftControl = 162, RightControl = 163,
-        LeftAlt = 164, RightAlt = 165, Return = 13, Tab = 9, Backspace = 8})[name]
+        LeftAlt = 164, RightAlt = 165, Return = 13, Tab = 9, Backspace = 8,
+        Zero = 48, One = 49, Two = 50, Three = 51, Four = 52, Five = 53, Six = 54, Seven = 55, Eight = 56, Nine = 57,
+        Minus = 189, Equals = 187, LeftBracket = 219, RightBracket = 221, BackSlash = 220,
+        Semicolon = 186, Quote = 222, Comma = 188, Period = 190, Slash = 191, Backquote = 192})[name]
 end
 function Assist.mount(hub)
     local S, scope = hub.S, hub.scope:child()
@@ -451,13 +459,15 @@ function Assist.mount(hub)
         return character
     end
     self.validCharacter = validCharacter
-    function self:target(kind)
+    function self:target(kind, fresh)
         local camera, own = S.Workspace.CurrentCamera, validCharacter()
         local ownRoot = own and own:FindFirstChild("HumanoidRootPart")
         if not camera or not ownRoot then return nil end
         local cached = self.targetCache[kind]
-        if kind == "flashlight" and cached and os.clock() - cached.at < .025 and cached.own == own
-            and cached.radius == hub.cfg.assist.radius and cached.part.Parent then
+        if not fresh and kind == "flashlight" and cached and os.clock() - cached.at < .025 and cached.own == own
+            and cached.radius == hub.cfg.assist.radius and cached.part.Parent and cached.player.Character == cached.character
+            and Rules.role(cached.player) == "killer" and not cached.player:GetAttribute("IsDead")
+            and cached.humanoid.Health > 0 then
             local origin = self.flashPart and self.flashPart.Parent and self.flashPart.Position
             if origin then
                 local delta = cached.part.Position - origin
@@ -489,13 +499,18 @@ function Assist.mount(hub)
                         params.FilterDescendantsInstances = ignore
                         local hit = S.Workspace:Raycast(origin, delta, params)
                         if not hit or hit.Instance:IsDescendantOf(character) then
-                            if not bestScore or score < bestScore then best, bestScore = {part = aim, character = character, direction = delta.Unit}, score end
+                            if not bestScore or score < bestScore then
+                                best, bestScore = {part = aim, character = character, player = player, humanoid = humanoid, direction = delta.Unit}, score
+                            end
                         end
                     end
                 end
             end
         end
-        if best then self.targetCache[kind] = {at = os.clock(), own = own, radius = hub.cfg.assist.radius, part = best.part, character = best.character} end
+        if best then
+            best.at, best.own, best.radius = os.clock(), own, hub.cfg.assist.radius
+            self.targetCache[kind] = best
+        else self.targetCache[kind] = nil end
         return best
     end
     function self:flashlightPose(direction)
@@ -534,14 +549,15 @@ function Assist.mount(hub)
                     if effects and type(effects.aimDirection) == "function" then
                         local camera = S.Workspace.CurrentCamera
                         local good, nativeDirection = pcall(effects.aimDirection, character, CFrame.lookAt(camera.CFrame.Position, target.part.Position))
-                        if good and typeof(nativeDirection) == "Vector3" then direction = nativeDirection end
+                        if good and typeof(nativeDirection) == "Vector3" and nativeDirection.Magnitude > .001
+                            and nativeDirection.Magnitude < math.huge then direction = nativeDirection.Unit end
                     end
                     args[2] = direction self.stats.gun = self.stats.gun + 1 return false, true
                 end
             end
         elseif remote == self.remotes.look and enabled("flashlight") and self.flashPart and self.flashPart.Parent then
             if (self.flashPart:GetAttribute("remaining") or 0) > 0 and typeof(args[6]) == "Vector3" then
-                local target = self:target("flashlight")
+                local target = self:target("flashlight", true)
                 if target then
                     args[6] = target.direction
                     local _, pose = self:flashlightPose(target.direction)
@@ -556,10 +572,22 @@ function Assist.mount(hub)
     local function hookNetwork()
         local hook, method = hub:api("hookmetamethod"), hub:api("getnamecallmethod")
         if not hook or not method then return false end
+        local function detach(record)
+            if record.owner ~= self then return end
+            record.owner = nil
+            local getmt = hub:api("getrawmetatable")
+            if getmt then
+                local readable, mt = pcall(getmt, game)
+                if readable and mt and mt.__namecall == record.wrapper then
+                    local restored = pcall(hook, game, "__namecall", record.original)
+                    if restored then record.installed = false end
+                end
+            end
+        end
         local record = hub.env.VEXED_VD_NETWORK_HOOK
         if type(record) == "table" and record.installed then
             record.owner = self
-            scope:add(function() if record.owner == self then record.owner = nil end end)
+            scope:add(function() detach(record) end)
             return true
         end
         record = {owner = self, installed = true}
@@ -579,18 +607,8 @@ function Assist.mount(hub)
         if not ok or type(original) ~= "function" then return false end
         old, record.original, record.wrapper = original, original, wrapped
         hub.env.VEXED_VD_NETWORK_HOOK = record
-        scope:add(function()
-            if record.owner == self then record.owner = nil end
-            -- Never replace a later hook belonging to another script.
-            local getmt = hub:api("getrawmetatable")
-            if getmt then
-                local readable, mt = pcall(getmt, game)
-                if readable and mt and mt.__namecall == wrapped then
-                    local restored = pcall(hook, game, "__namecall", old)
-                    if restored then record.installed = false end
-                end
-            end
-        end)
+        -- Never replace a later hook belonging to another script.
+        scope:add(function() detach(record) end)
         return true
     end
     self.capabilities.network = hookNetwork()
@@ -606,21 +624,21 @@ function Assist.mount(hub)
     end
     function self:refreshRemotes()
         local root = S.Replicated:FindFirstChild("Remotes")
-        if not root then return end
         for key, names in pairs(paths) do
             local remote = path(root, names)
-            if remote and remote:IsA("RemoteEvent") then
-                self.remotes[key] = remote
-                if not self.bound[remote] then
-                    -- Strongly retain each subscribed remote for its observer lifetime.
-                    self.bound[remote] = true
-                    if key == "generator" then scope:connect(remote.OnClientEvent, function(_, _, token, character) challenge("generator", token, character) end)
-                    elseif key == "healing" then scope:connect(remote.OnClientEvent, function(_, token, character) challenge("healing", token, character) end)
-                    elseif key == "scourge" then scope:connect(remote.OnClientEvent, function(_, _, _, token, character) challenge("special", token, character) end)
-                    elseif key == "scourgeEnd" then scope:connect(remote.OnClientEvent, function(_, token, character)
-                        if self.challenge and self.challenge.kind == "special" and self.challenge.token == token and character == hub.player.Character then self.challenge = nil end
-                    end) end
-                end
+            if remote and not remote:IsA("RemoteEvent") then remote = nil end
+            local old = self.bound[key]
+            if old and old.remote ~= remote then old.scope:destroy() self.bound[key] = nil end
+            self.remotes[key] = remote
+            if remote and not self.bound[key] then
+                local observer = scope:child()
+                self.bound[key] = {remote = remote, scope = observer}
+                if key == "generator" then observer:connect(remote.OnClientEvent, function(_, _, token, character) challenge("generator", token, character) end)
+                elseif key == "healing" then observer:connect(remote.OnClientEvent, function(_, token, character) challenge("healing", token, character) end)
+                elseif key == "scourge" then observer:connect(remote.OnClientEvent, function(_, _, _, token, character) challenge("special", token, character) end)
+                elseif key == "scourgeEnd" then observer:connect(remote.OnClientEvent, function(_, token, character)
+                    if self.challenge and self.challenge.kind == "special" and self.challenge.token == token and character == hub.player.Character then self.challenge = nil end
+                end) end
             end
         end
     end
@@ -710,30 +728,38 @@ function Assist.mount(hub)
     end
     scope:add(function() self:release() self.challenge, self.flashPart = nil, nil end)
     function self:pulse(key)
-        if self.pressed[key] or down(S.Input, key) then return false end
-        local press, release
+        if not hub:isFocused() or self.pressed[key] or down(S.Input, key) then return false end
+        local backends = {}
+        local function backend(press, release)
+            if press and release then backends[#backends + 1] = {press, release} end
+        end
         if key == "MouseButton1" or key == "MouseButton2" then
             local prefix = key == "MouseButton1" and "mouse1" or "mouse2"
-            press, release = hub:api(prefix .. "press"), hub:api(prefix .. "release")
+            backend(hub:api(prefix .. "press"), hub:api(prefix .. "release"))
         else
             local vk, kp, kr = vkey(key), hub:api("keypress"), hub:api("keyrelease")
-            if vk and kp and kr then press, release = function() kp(vk) end, function() kr(vk) end end
-        end
-        if not press and S.VirtualInput then
-            local ok, enum = pcall(function() return Enum.KeyCode[key] end)
-            if ok and enum then
-                press = function() S.VirtualInput:SendKeyEvent(true, enum, false, game) end
-                release = function() S.VirtualInput:SendKeyEvent(false, enum, false, game) end
+            if vk and kp and kr then backend(function() kp(vk) end, function() kr(vk) end) end
+            if S.VirtualInput then
+                local ok, enum = pcall(function() return Enum.KeyCode[key] end)
+                if ok and enum and enum ~= Enum.KeyCode.Unknown then
+                    backend(function() S.VirtualInput:SendKeyEvent(true, enum, false, game) end,
+                        function() S.VirtualInput:SendKeyEvent(false, enum, false, game) end)
+                end
             end
         end
-        if not press or not release then return false end
-        local ok = pcall(press)
-        if not ok then return false end
-        self.pressed[key] = release
-        task.delay(.035, function()
-            if self.pressed[key] == release then pcall(release) self.pressed[key] = nil end
-        end)
-        return true
+        for _, pair in ipairs(backends) do
+            local press, release = pair[1], pair[2]
+            local ok, result = pcall(press)
+            if ok and result ~= false then
+                self.pressed[key] = release
+                task.delay(.035, function()
+                    if self.pressed[key] == release then pcall(release) self.pressed[key] = nil end
+                end)
+                return true
+            end
+            pcall(release)
+        end
+        return false
     end
     local function visible(object)
         local node = object
@@ -746,6 +772,7 @@ function Assist.mount(hub)
     end
     function self:skill(delta, now)
         if not enabled("generator") and not enabled("healing") and not enabled("special") then return end
+        if not hub:isFocused() then self:release() return end
         local character = validCharacter()
         if not character or S.Input:GetFocusedTextBox() then return end
         local pg = hub.player:FindFirstChildOfClass("PlayerGui")
@@ -753,16 +780,18 @@ function Assist.mount(hub)
         local check = gui and gui:FindFirstChild("Check")
         local line, goal = check and check:FindFirstChild("Line"), check and check:FindFirstChild("Goal")
         if not line or not goal or not visible(check) then
+            if self.challenge and self.challenge.started then self.challenge = nil end
             self.lastGui, self.lastGoal, self.previousOffset, self.attempted = nil, nil, nil, false
             return
         end
         local context = character:FindFirstChild("CheckInterractable")
-        local kind = self.challenge and self.challenge.character == character and self.challenge.kind
-            or (context and context:GetAttribute("isRepairing") and "generator")
-            or (context and context:GetAttribute("isHealing") and "healing")
+        local repairing = context and context:GetAttribute("isRepairing")
+        local healing = context and context:GetAttribute("isHealing")
+        local current = self.challenge and self.challenge.character == character and self.challenge
+        if current then current.started = true end
+        local kind = healing and "healing" or (repairing and current and current.kind == "special" and "special")
+            or (repairing and "generator")
         if not kind or not enabled(kind) then return end
-        if kind == "generator" and (not context or not context:GetAttribute("isRepairing")) then return end
-        if kind == "healing" and (not context or not context:GetAttribute("isHealing")) then return end
         if self.lastGui ~= check or (kind == "special" and self.lastGoal ~= goal.Rotation) then
             self.attempted, self.previousOffset = false, nil
         end
@@ -855,11 +884,20 @@ function Ui.mount(hub)
         tabs[page] = b
         scope:connect(b.Activated, function() self.style = false hub:set({"page"}, page) draw() end)
     end
+    local styleButton = button(side, "COLOURS & STYLE", 10, 286, 116, 33)
+    scope:connect(styleButton.Activated, function() self.style = true draw() end)
     local key = button(side, "RIGHT SHIFT", 10, 461, 116, 31)
     label(side, "Menu key", 14, 441, 105, 17, 10, C.dim)
     scope:connect(key.Activated, function() self.capturing = true key.Text = "PRESS A KEY" end)
     local unload = button(side, "UNLOAD", 10, 511, 116, 31)
-    label(side, "Settings save automatically", 12, 554, 112, 26, 9, C.dim).TextWrapped = true
+    local save = button(side, "Auto-save on", 10, 554, 116, 26)
+    save.TextSize, save.BackgroundTransparency, save.TextColor3 = 9, 1, C.dim
+    self.saveFailed = false
+    function self:setSaveState(text, failed)
+        self.saveFailed, save.Text = failed, text
+        save.TextColor3 = failed and Color3.fromRGB(255, 170, 130) or C.dim
+    end
+    scope:connect(save.Activated, function() if self.saveFailed then hub:save() end end)
     scope:connect(unload.Activated, function() hub:Destroy() end)
     scope:connect(close.Activated, function() self:setVisible(false) end)
     local function stateButton(b, on)
@@ -895,8 +933,10 @@ function Ui.mount(hub)
         local box = round(make("TextBox", {Position = UDim2.fromOffset(424, y - 2), Size = UDim2.fromOffset(112, 26),
             Text = "", BackgroundColor3 = C.off, BorderSizePixel = 0, Font = Enum.Font.GothamMedium,
             TextSize = 11, TextColor3 = C.text, ClearTextOnFocus = false}, body), 6)
-        local track = round(make("Frame", {Position = UDim2.fromOffset(5, y + 32), Size = UDim2.fromOffset(526, 6),
-            BackgroundColor3 = C.line, BorderSizePixel = 0, Active = true}, body), 3)
+        local hit = make("Frame", {Name = "SliderHitArea", Position = UDim2.fromOffset(0, y + 22), Size = UDim2.fromOffset(536, 28),
+            BackgroundTransparency = 1, BorderSizePixel = 0, Active = true}, body)
+        local track = round(make("Frame", {Position = UDim2.fromOffset(5, 10), Size = UDim2.fromOffset(526, 6),
+            BackgroundColor3 = C.line, BorderSizePixel = 0}, hit), 3)
         local fill = round(make("Frame", {Size = UDim2.fromScale(.5, 1), BackgroundColor3 = C.accent, BorderSizePixel = 0}, track), 3)
         local knob = round(make("Frame", {Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(.5, .5),
             Position = UDim2.fromScale(.5, .5), BackgroundColor3 = C.text, BorderSizePixel = 0}, track), 7)
@@ -916,7 +956,7 @@ function Ui.mount(hub)
             value = math.clamp(math.floor(value / step + .5) * step, low, high)
             hub:set(setting, value, true)
         end
-        self.pageScope:connect(track.InputBegan, function(input)
+        self.pageScope:connect(hit.InputBegan, function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 self.slider = change change(input.Position.X)
             end
@@ -930,19 +970,41 @@ function Ui.mount(hub)
     end
     local names = {killer = "Killer", survivors = "Survivors", generators = "Generators", pallets = "Pallets", windows = "Windows",
         hooks = "Hooks", exits = "Exit gates", traps = "Traps", zombies = "Zombies", carrying = "Killer carrying"}
+    function self:closePalette()
+        if self.paletteScope then self.paletteScope:destroy() self.paletteScope = nil end
+    end
     local function style()
-        title.Text, subtitle.Text = "Visual style", "Colours, aura strength and readable labels."
+        title.Text, subtitle.Text = "Visual style", "Click a colour for presets, or enter your own hex colour."
         local back = button(body, "BACK", 0, 0, 72, 27)
         self.pageScope:connect(back.Activated, function() self.style = false draw() end)
-        label(body, "Hex colour", 380, 3, 155, 18, 10, C.dim)
         for i, category in ipairs({"killer", "survivors", "generators", "pallets", "windows", "hooks", "exits", "traps", "zombies", "carrying"}) do
-            local y = 37 + (i - 1) * 29
-            label(body, names[category], 5, y + 3, 300, 18, 11)
-            local swatch = round(make("Frame", {Position = UDim2.fromOffset(347, y + 3), Size = UDim2.fromOffset(20, 19),
-                BackgroundColor3 = Color3.fromHex(hub.cfg.colours[category]), BorderSizePixel = 0}, body), 4)
-            local box = round(make("TextBox", {Position = UDim2.fromOffset(380, y), Size = UDim2.fromOffset(156, 25),
+            local x, y = ((i - 1) % 2) * 274, 38 + math.floor((i - 1) / 2) * 35
+            label(body, names[category], x + 3, y + 3, 104, 18, 11)
+            local swatch = button(body, "", x + 112, y + 3, 20, 20)
+            swatch.Name, swatch.BackgroundColor3 = "Colour_" .. category, Color3.fromHex(hub.cfg.colours[category])
+            local box = round(make("TextBox", {Position = UDim2.fromOffset(x + 140, y), Size = UDim2.fromOffset(124, 26),
                 BackgroundColor3 = C.off, BorderSizePixel = 0, ClearTextOnFocus = false, Text = "#" .. hub.cfg.colours[category],
                 TextSize = 11, TextColor3 = C.text, Font = Enum.Font.GothamMedium}, body), 5)
+            self.pageScope:connect(swatch.Activated, function()
+                self:closePalette()
+                local paletteScope = self.pageScope:child()
+                self.paletteScope = paletteScope
+                local palette = round(make("Frame", {Name = "ColourPresets", Position = UDim2.fromOffset(157 + math.min(x + 100, 288), 89 + y + 29),
+                    Size = UDim2.fromOffset(250, 40), BackgroundColor3 = C.line, BorderSizePixel = 0, ZIndex = 10}, window), 7)
+                paletteScope:add(function() palette:Destroy() end)
+                for index, hex in ipairs({"FF687D", "70BDFF", "F4CD69", "78DDB8", "AFA4FF", "EEA56D", "F2F5FA", "B3D378"}) do
+                    local preset = button(palette, "", 8 + (index - 1) * 26, 8, 20, 24)
+                    preset.Name, preset.BackgroundColor3, preset.ZIndex = "Preset_" .. hex, Color3.fromHex(hex), 11
+                    paletteScope:connect(preset.Activated, function()
+                        hub:set({"colours", category}, hex)
+                        box.Text, swatch.BackgroundColor3 = "#" .. hex, Color3.fromHex(hex)
+                        self:closePalette()
+                    end)
+                end
+                local dismiss = button(palette, "×", 220, 8, 23, 24)
+                dismiss.ZIndex = 11
+                paletteScope:connect(dismiss.Activated, function() self:closePalette() end)
+            end)
             self.pageScope:connect(box.FocusLost, function()
                 local value = box.Text:gsub("^#", ""):upper()
                 if #value == 6 and value:match("^%x+$") then hub:set({"colours", category}, value) end
@@ -950,20 +1012,23 @@ function Ui.mount(hub)
                 swatch.BackgroundColor3 = Color3.fromHex(hub.cfg.colours[category])
             end)
         end
-        number(340, "Aura / outline strength", {"style", "strength"}, .05, 1, .01)
-        number(402, "Tag size", {"style", "tagSize"}, 10, 24, 1)
-        number(464, "Maximum visual distance", {"style", "distance"}, 50, 1000000, 1, true, " studs")
-        body.CanvasSize = UDim2.fromOffset(0, 525)
+        number(232, "Aura / outline strength", {"style", "strength"}, .05, 1, .01)
+        number(294, "Tag size", {"style", "tagSize"}, 10, 24, 1)
+        number(356, "Maximum visual distance", {"style", "distance"}, 50, 1000000, 1, true, " studs")
+        body.CanvasSize = UDim2.fromOffset(0, 420)
     end
     draw = function()
+        if self.slider then hub:save() end
         self.slider = nil
+        self:closePalette()
         if self.pageScope then self.pageScope:destroy() end
         self.pageScope = scope:child()
         table.clear(self.rows)
         for _, child in ipairs(body:GetChildren()) do child:Destroy() end
         body.CanvasPosition = Vector2.new()
         body.CanvasSize = UDim2.fromOffset(0, 465)
-        for page, b in pairs(tabs) do stateButton(b, page == hub.cfg.page) end
+        for page, b in pairs(tabs) do stateButton(b, not self.style and page == hub.cfg.page) end
+        stateButton(styleButton, self.style)
         title.Text = hub.cfg.page
         if self.style then style() return end
         if hub.cfg.page == "Visuals" then
@@ -983,9 +1048,7 @@ function Ui.mount(hub)
             end
             toggle(356, "Objective state colours", "Use state colours when the game exposes them.", {"style", "states"})
             toggle(410, "Killer carrying cue", "Change the outline colour while carrying.", {"style", "carryCue"})
-            local b = button(body, "COLOURS & STYLE", 4, 466, 532, 30)
-            self.pageScope:connect(b.Activated, function() self.style = true draw() end)
-            body.CanvasSize = UDim2.fromOffset(0, 504)
+            body.CanvasSize = UDim2.fromOffset(0, 466)
         elseif hub.cfg.page == "Assistance" then
             subtitle.Text = "Choose your assistance. Experimental controls need match testing."
             local options = {
@@ -998,9 +1061,9 @@ function Ui.mount(hub)
                 {"No fall slowdown", "Experimental landing-penalty prevention.", "noFall"},
                 {"3% haste", "Add 3% to native movement calculations.", "haste"},
             }
-            for i, item in ipairs(options) do toggle((i - 1) * 54, item[1], item[2], {"assist", item[3]}) end
-            number(443, "Aim selection radius", {"assist", "radius"}, 30, 2000, 1, false, " px")
-            body.CanvasSize = UDim2.fromOffset(0, 505)
+            for i, item in ipairs(options) do toggle((i - 1) * 52, item[1], item[2], {"assist", item[3]}) end
+            number(423, "Aim selection radius", {"assist", "radius"}, 30, 2000, 1, false, " px")
+            body.CanvasSize = UDim2.fromOffset(0, 474)
         else
             subtitle.Text = "Your preferred view, restored after temporary game camera states."
             toggle(0, "Zoom unlocker", "Allow the camera to zoom farther out.", {"camera", "zoom"})
@@ -1026,8 +1089,25 @@ function Ui.mount(hub)
         window.Position = UDim2.fromOffset(x, y)
     end
     function self:setVisible(value)
+        if not value then self:finishInteractions() end
         window.Visible = value
         hub:set({"menuVisible"}, value)
+    end
+    function self:finishInteractions()
+        self.slider = nil
+        self.capturing = false
+        self:closePalette()
+        if self.dragging then
+            self.dragging = nil
+            local camera = S.Workspace.CurrentCamera
+            local size = camera and camera.ViewportSize
+            if size and size.X > 0 and size.Y > 0 then
+                hub:set({"position"}, {x = window.Position.X.Offset / size.X, y = window.Position.Y.Offset / size.Y}, true)
+                self:fit()
+            end
+        end
+        if hub.dirty then hub:save() end
+        self:refresh()
     end
     scope:connect(window.InputBegan, function(input)
         if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
@@ -1048,20 +1128,7 @@ function Ui.mount(hub)
     end)
     scope:connect(S.Input.InputEnded, function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if self.slider then self.slider = nil hub:save() end
-            if self.dragging then
-                self.dragging = nil
-                local size = S.Workspace.CurrentCamera.ViewportSize
-                hub:set({"position"}, {x = window.Position.X.Offset / size.X, y = window.Position.Y.Offset / size.Y})
-                self:fit()
-            end
-        end
-    end)
-    scope:connect(S.Input.InputBegan, function(input)
-        if self.capturing and input.UserInputType == Enum.UserInputType.Keyboard then
-            self.capturing = false
-            if input.KeyCode ~= Enum.KeyCode.Escape and input.KeyCode ~= Enum.KeyCode.Unknown then hub:set({"menuKey"}, input.KeyCode.Name) hub:bindMenuKey() end
-            self:refresh()
+            if self.slider or self.dragging then self:finishInteractions() end
         end
     end)
     draw()
@@ -1085,8 +1152,8 @@ local S = {Players = game:GetService("Players"), Replicated = game:GetService("R
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "1.0.0", active = true, S = S, player = player, env = env, scope = Scope.new(),
-    errors = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil}
+local hub = {version = "1.1.0", active = true, S = S, player = player, env = env, scope = Scope.new(),
+    errors = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 function hub:api(name)
     local value = self.env[name] or globals[name]
@@ -1101,10 +1168,15 @@ function hub:report(key, message)
     if self.errors[key] <= 3 then warn("[VD HUB] " .. tostring(key) .. ": " .. tostring(message)) end
 end
 function hub:save()
+    self.saveDue = nil
     local ok, reason = Config.save(io, self.cfg)
+    self.dirty = not ok
+    local changed = self.saveState ~= ok
+    self.saveState = ok
+    if self.ui then self.ui:setSaveState(ok and "Saved" or "Not saved · retry", not ok) end
     if not ok then
         self:report("settings", reason)
-        if self.ui then self.ui.toast("Settings could not be saved in this executor.") end
+        if changed and self.ui then self.ui.toast("Settings could not be saved. Click the save indicator to retry.") end
     end
     return ok
 end
@@ -1118,9 +1190,21 @@ function hub:set(keys, value, deferred)
     for i = 1, #keys - 1 do cursor = cursor[keys[i]] end
     cursor[keys[#keys]] = value
     self.cfg = Config.sanitize(self.cfg)
-    if not deferred then self:save() end
+    self.dirty = true
+    if deferred then
+        self.saveDue = os.clock() + .3
+        if self.ui then self.ui:setSaveState("Saving…", false) end
+    else self:save() end
     if self.ui then self.ui:refresh() end
     if self.visuals then self.visuals.next = 0 end
+end
+function hub:isFocused()
+    local probe = self:api("isrbxactive") or self:api("isgameactive")
+    if probe then
+        local ok, value = pcall(probe)
+        if ok and type(value) == "boolean" then return value end
+    end
+    return self.focused
 end
 function hub:module(names)
     local object = S.Replicated:FindFirstChild("Modules")
@@ -1188,7 +1272,10 @@ local menuAction, captureAction = "VexedVD_MenuKey", "VexedVD_CaptureKey"
 function hub:bindMenuKey()
     S.Actions:UnbindAction(menuAction)
     local ok, key = pcall(function() return Enum.KeyCode[self.cfg.menuKey] end)
-    if not ok or not key then key = Enum.KeyCode.RightShift end
+    if not ok or not key or key == Enum.KeyCode.Unknown then
+        key = Enum.KeyCode.RightShift
+        self:set({"menuKey"}, "RightShift")
+    end
     S.Actions:BindActionAtPriority(menuAction, function(_, state)
         if not self.active or not self.ui or self.ui.capturing or S.Input:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
         if state == Enum.UserInputState.Begin then self.ui:setVisible(not self.ui.window.Visible) end
@@ -1202,6 +1289,7 @@ function hub:GetReport()
 end
 function hub:Destroy()
     if not self.active then return end
+    if self.ui then self.ui:finishInteractions() end
     self:save()
     self.active = false
     self.scope:destroy()
@@ -1219,6 +1307,14 @@ local ok, failure = xpcall(function()
     hub.ui = Ui.mount(hub)
     hub.visuals = Visuals.mount(hub)
     hub.assist = Assist.mount(hub)
+    hub.scope:connect(S.Input.WindowFocused, function() hub.focused = true end)
+    hub.scope:connect(S.Input.WindowFocusReleased, function()
+        hub.focused = false
+        hub.assist:release()
+        hub.ui:finishInteractions()
+        if hub.dirty then hub:save() end
+    end)
+    hub.scope:connect(S.Input.InputBegan, function() hub.focused = true end)
     hub:bindMenuKey()
     S.Actions:BindActionAtPriority(captureAction, function(_, state, input)
         if not hub.active or not hub.ui.capturing then return Enum.ContextActionResult.Pass end
@@ -1255,6 +1351,7 @@ local ok, failure = xpcall(function()
     hub.scope:add(function() S.Run:UnbindFromRenderStep(renderName) end)
     hub.scope:connect(S.Run.Heartbeat, function()
         local now = os.clock()
+        if hub.dirty and hub.saveDue and now >= hub.saveDue then hub:save() end
         local good, err = pcall(hub.visuals.step, hub.visuals, now)
         if not good then hub:report("visuals", err) end
         if now >= hub.nextMaintenance then

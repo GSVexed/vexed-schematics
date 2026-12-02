@@ -8,7 +8,7 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument('--luau', required=True)
 args = parser.parse_args()
-values = {'SOURCE': (root.parent/'violence-district-hub-v1.0.0.lua').read_text()}
+values = {'SOURCE': (root.parent/'violence-district-hub.lua').read_text()}
 for name in ('config', 'scope', 'rules'):
     values[name.upper()] = (root/'src'/f'{name}.luau').read_text()
 program = '\n'.join(f'local {name} = [====[{text}]====]' for name, text in values.items())

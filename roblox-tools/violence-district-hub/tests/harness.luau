@@ -84,10 +84,11 @@ local function udim2(xs, xo, ys, yo) return {X = {Scale = xs, Offset = xo}, Y = 
 local guiClasses = {Frame = true, TextLabel = true, TextButton = true, TextBox = true, ScrollingFrame = true}
 local methods = {}
 local signalNames = {"AttributeChanged", "AncestryChanged", "Destroying", "DescendantAdded", "DescendantRemoving", "ChildAdded",
-    "CharacterAdded", "CharacterRemoving", "OnTeleport", "OnClientEvent", "Activated", "InputBegan", "InputEnded", "InputChanged", "FocusLost"}
+    "CharacterAdded", "CharacterRemoving", "OnTeleport", "OnClientEvent", "Activated", "InputBegan", "InputEnded", "InputChanged", "FocusLost",
+    "WindowFocused", "WindowFocusReleased"}
 local function fixture(options)
     options = options or {}
-    local F = {time = 0, timers = {}, files = {}, jsonValues = {}, calls = {}, created = {}, keyEvents = {}, downKeys = {}, services = {}, objects = {}}
+    local F = {time = 0, timers = {}, files = {}, jsonValues = {}, calls = {}, created = {}, keyEvents = {}, downKeys = {}, services = {}, objects = {}, focused = true}
     local env
     local function create(class, name, parent, properties)
         local values = {ClassName = class, Name = name or class, Parent = nil, Visible = true, Enabled = true, Text = "", Size = udim2(0, 100, 0, 30), Position = udim2(0, 0, 0, 0),
@@ -259,14 +260,16 @@ local function fixture(options)
     env.typeof = function(value) return type(value) == "table" and (value.ClassName and "Instance" or value._type) or typeof(value) end
     env.require = function(m) return assert(m.exports, "Missing module export") end
     env.readfile = function(p) return assert(F.files[p], "missing") end
-    env.writefile = function(p, text) F.files[p] = text end
+    env.writefile = function(p, text) check(not F.failWrite, "Simulated write failure") F.files[p] = text end
+    if not options.noFocusProbe then env.isrbxactive = function() return F.focused end end
     env.os = {clock = function() return F.time end}
     env.task = {spawn = function(fn) local co = coroutine.create(fn) local ok, err = coroutine.resume(co) check(ok, err) end,
         delay = function(dt, fn) F.timers[#F.timers + 1] = {at = F.time + dt, fn = fn} end, wait = function() end}
     env.print, env.warn = function() end, function() end
     env.decompile, env.getgc = function() error("In-game introspection is forbidden") end, function() error("Heap scans are forbidden") end
     F.meta = {__namecall = function(remote, ...) F.calls[#F.calls + 1] = {remote = remote, args = table.pack(...)} return "forwarded" end}
-    env.hookmetamethod = options.noHook and false or function(_, _, fn) local old = F.meta.__namecall F.meta.__namecall = fn return old end
+    env.hookmetamethod = function(_, _, fn) local old = F.meta.__namecall F.meta.__namecall = fn return old end
+    if options.noHook then env.hookmetamethod = false end
     env.getnamecallmethod, env.newcclosure, env.getrawmetatable = function() return "FireServer" end, function(fn) return fn end, function() return F.meta end
     F.env = env
     function F:load()
@@ -285,6 +288,10 @@ local function fixture(options)
     function F:button(text)
         for _, object in ipairs(self.created) do if object.Parent and object:IsA("TextButton") and object.Text == text then return object end end
         error("Missing button " .. text)
+    end
+    function F:object(name)
+        for _, object in ipairs(self.created) do if object.Parent and object.Name == name then return object end end
+        error("Missing object " .. name)
     end
     function F:assertClean()
         check(next(S.RunService.render) == nil and next(S.ContextActionService.actions) == nil, "Render/key listeners survived unload")
@@ -338,6 +345,11 @@ check(entries[F.character] == nil and entries[F.enemy] and entries[F.ally], "Pla
 check(entries[F.enemy].highlight.FillTransparency == 1 and entries[F.enemy].highlight.OutlineTransparency < 1, "Players are not outline-only")
 check(entries[F.enemy].highlight.DepthMode == enum.HighlightDepthMode.AlwaysOnTop, "Outline is not through-wall")
 check(entries[F.enemy].label.Text == "ActualKiller", "Used a display name")
+F.killer.Team = {Name = "Spectators"} F:step(.25)
+check(entries[F.enemy] == nil and Rules.role(F.killer) == nil, "Stale RankedRole kept a spectator highlighted")
+F.killer.Team = {Name = "Survivors"} F:step(.25)
+check(entries[F.enemy].category == "survivors", "Stale RankedRole overrode the current team")
+F.killer.Team = {Name = "Killer"} F:step(.25)
 check(entries[F.generator].label.Text == "43%" and entries[F.generator].billboard.StudsOffsetWorldSpace.Y > 0, "Generator tag placement or percent")
 local n = 0 for object in pairs(entries) do if object == F.generator then n += 1 end end check(n == 1, "Duplicate generator target")
 F.generator:SetAttribute("RepairProgress", 100) F:step(.25)
@@ -351,6 +363,27 @@ F:button("AURA & TAG").Activated:Fire() F:step(.25)
 check(hub.cfg.modes.generators == 2 and entries[F.generator].label, "Aura/tag mode did not restore")
 for _ = 1, 8 do F:button("Camera").Activated:Fire() F:button("Visuals").Activated:Fire() end
 local pageCount = 0 for _ in pairs(hub.ui.scope.children) do pageCount += 1 end check(pageCount == 1, "Page switching leaked child scopes")
+for _, page in ipairs({"Visuals", "Assistance", "Camera"}) do
+    F:button(page).Activated:Fire()
+    check(hub.ui.body.CanvasSize.Y.Offset <= hub.ui.body.Size.Y.Offset, page .. " requires scrolling")
+end
+F:button("COLOURS & STYLE").Activated:Fire()
+check(hub.ui.body.CanvasSize.Y.Offset <= hub.ui.body.Size.Y.Offset, "Style controls require scrolling")
+F:object("Colour_killer").Activated:Fire()
+check(F:object("ColourPresets"), "Colour preset popup missing")
+F:object("Preset_70BDFF").Activated:Fire()
+check(hub.cfg.colours.killer == "70BDFF" and hub.ui.paletteScope == nil and not hub.dirty, "Preset did not apply/save/close")
+local hit = F:object("SliderHitArea")
+check(hit.Size.Y.Offset >= 28, "Slider click area is too small")
+local track = hit:GetChildren()[1]
+hit.InputBegan:Fire({UserInputType = enum.UserInputType.MouseButton1, Position = track.AbsolutePosition + vec(250, 0)})
+check(hub.dirty and hub.ui.slider, "Slider did not defer a save")
+F:step(.31)
+check(not hub.dirty and F:button("Saved"), "Interrupted slider edit was not auto-saved")
+hit.InputBegan:Fire({UserInputType = enum.UserInputType.MouseButton1, Position = track.AbsolutePosition + vec(350, 0)})
+F.focused = false F.services.UserInputService.WindowFocusReleased:Fire()
+check(not hub.dirty and not hub.ui.slider, "Focus loss did not finish and save slider edit")
+F.focused = true F.services.UserInputService.WindowFocused:Fire()
 F:button("Camera").Activated:Fire()
 local valueBox
 for _, object in ipairs(F.created) do if object.Parent and object.ClassName == "TextBox" and object.Text == "80 degrees" then valueBox = object end end
@@ -370,6 +403,10 @@ check(entries[heldTrap] == nil, "Held trap treated as deployed")
 local deployed = F.create("Model", "BearTrap", F.services.Workspace)
 F.create("Part", "hitbox", deployed, {Size = vec(2, 1, 2), CFrame = cf(3, 0, -12)}) F:tag(deployed, "BearTrap") F:step(.25)
 check(entries[deployed] and entries[deployed].highlight, "Deployed trap not discovered")
+deployed.Parent = F.enemy F:step(.25)
+check(not entries[deployed].highlight, "A carried trap retained a deployed aura")
+deployed.Parent = F.services.Workspace F:step(.25)
+check(entries[deployed].highlight, "Re-deployed trap did not regain its aura")
 hub.ui:setVisible(false) F:step(.25)
 check(entries[F.enemy].highlight.Parent and not hub.ui.window.Visible, "Hiding the menu hid gameplay features")
 hub.cfg.assist.gun = true
@@ -387,6 +424,10 @@ hub.cfg.assist.flashlight = true
 F:fire(F.flashRemote, F.flash, true)
 F:fire(F.lookRemote, cf(), cf(), cf(), cf(), cf(), originalDirection, nil, false)
 check(hub.assist.stats.flashlight == 1 and F.calls[#F.calls].args.n == 8, "Flashlight look path or nil slot")
+F.wall = F.create("Part", "NewWall", F.services.Workspace)
+F:fire(F.lookRemote, cf(), cf(), cf(), cf(), cf(), originalDirection, nil, false)
+check(hub.assist.stats.flashlight == 1 and F.calls[#F.calls].args[6] == originalDirection, "Flashlight network request reused a stale visibility result")
+F.wall = nil
 local cameraCF = F.camera.CFrame F:step(.1)
 check(F.camera.CFrame == cameraCF and hub.assist.ownedArm ~= nil, "Flashlight changed the camera or did not aim the arm")
 F:fire(F.flashRemote, F.flash, false) F:step(.1)
@@ -407,6 +448,9 @@ local sprint = F.native.animations._onVaultAnimation(controller, nil, false, "re
 hub.cfg.assist.generator = true F.context.attributes.isRepairing = true
 F.genRemote.OnClientEvent:Fire(F.generator, nil, "gen-token", F.character)
 F.check.Visible = true F.line.Rotation, F.goal.Rotation = 240, 132
+F.focused = false F:step(.016)
+check(not F.perfect and #F.keyEvents == 0 and hub.cfg.assist.generator, "Unfocused Roblox sent input or changed the saved option")
+F.focused = true
 F:step(.016)
 check(F.perfect == 1 and hub.assist.stats.skill == 1, "Generator check did not use native perfect input")
 F:step(.1) check(F.perfect == 1, "Repeated an already finished check")
@@ -420,6 +464,8 @@ F.specialRemaining = 3 F.check.Visible = true
 for _ = 1, 3 do F.line.Rotation = F.goal.Rotation + 109 F:step(.12) end
 check(F.perfect == 5 and not F.check.Visible, "Repeated special checks failed")
 F.scourgeEnd.OnClientEvent:Fire(nil, "special-token", F.character)
+F:step(.1)
+check(hub.assist.challenge == nil, "Completed challenge retained its type")
 hub.cfg.camera.zoom, hub.cfg.camera.fov = true, true F:step(.1)
 check(F.player.CameraMaxZoomDistance == 100000 and F.camera.FieldOfView == 80, "Camera settings did not apply")
 F.nativeOverride = true F.camera.FieldOfView = 62 F:step(.1)
@@ -452,7 +498,44 @@ L.module("FOVController", L.native.fov) L.module("Survivors.SurvivorFacing", L.n
 L:step(1.1) check(late.assist.capabilities.haste and late.assist.capabilities.fastVault, "Late modules never attached")
 local ours = L.meta.__namecall local laterHook = function(...) return ours(...) end L.meta.__namecall = laterHook
 late:Destroy() check(L.meta.__namecall == laterHook, "Unload removed a later third-party hook") L:assertClean()
+local R = fixture({noFocusProbe = true}) local recovery = R:load()
+check(not recovery.assist:pulse("Space") and #R.keyEvents == 0, "Missing focus API was assumed active")
+R.services.UserInputService.WindowFocused:Fire()
+R.env.keypress = function() error("Unavailable executor input") end
+local failedRelease = 0 R.env.keyrelease = function() failedRelease += 1 end
+check(recovery.assist:pulse("Space") and R.downKeys.Space and failedRelease == 1, "Failed executor input did not fall back to native input")
+R.services.UserInputService.WindowFocusReleased:Fire()
+check(not R.downKeys.Space and next(recovery.assist.pressed) == nil, "Focus loss left a synthetic key pressed")
+R.services.UserInputService.WindowFocused:Fire()
+R.downKeys.Space = true local keyCount = #R.keyEvents
+check(not recovery.assist:pulse("Space") and #R.keyEvents == keyCount and R.downKeys.Space, "Physically held key was changed")
+R.downKeys.Space = false
+R.failWrite = true recovery:set({"assist", "healing"}, true)
+check(recovery.dirty and R:button("Not saved · retry"), "Write failure was not visible")
+R:step(5) check(recovery.dirty, "Write failure silently became saved")
+R.failWrite = false R:button("Not saved · retry").Activated:Fire()
+check(not recovery.dirty and recovery.cfg.assist.healing and R:button("Saved"), "Save retry lost the selected option")
+local oldRemote, remoteParent = R.genRemote, R.genRemote.Parent
+oldRemote.Parent = nil
+local replacement = R.create("RemoteEvent", "SkillCheckEvent", remoteParent)
+recovery.assist:refreshRemotes()
+oldRemote.OnClientEvent:Fire(R.generator, nil, "old", R.character)
+check(not recovery.assist.challenge, "Replaced remote retained its observer")
+replacement.OnClientEvent:Fire(R.generator, nil, "replacement", R.character)
+check(recovery.assist.challenge.token == "replacement", "New remote did not attach")
+recovery.cfg.assist.generator = true R.context.attributes.isRepairing = true
+R:step(.1) check(recovery.assist.challenge.token == "replacement", "Incoming challenge was cleared during its UI delay")
+R.check.Visible = true R.line.Rotation = R.goal.Rotation + 109 R:step(.1)
+R:step(.1) check(recovery.assist.challenge == nil, "Finished challenge was not retired")
+R.context.attributes.isRepairing, R.context.attributes.isHealing = false, true
+R.check.Visible = true R.line.Rotation = R.goal.Rotation + 109 R:step(.1)
+check(R.perfect == 2, "A finished generator challenge masked the next healing check")
+R:step(.1) recovery:Destroy() R:assertClean()
+local N = fixture({noHook = true}) local unsupported = N:load()
+check(unsupported.active and not unsupported.assist.capabilities.network and not unsupported:canEnable({"assist", "gun"}, true), "Unavailable hook was presented as supported")
+unsupported:Destroy() N:assertClean()
 print("PASS: config validation/backup/false flags; complete bundle startup and UI creation; through-wall player outlines; real usernames;")
 print("      generator dedup/progress/top tags; menu isolation; gun/flashlight request routing; obstruction checks; manual empty shots;")
 print("      native perfect gen/heal/repeated checks; no-fall isolation; composed haste; idempotent module retries; camera ownership;")
 print("      saved-state re-execution; streamed target recovery; other-game guard; late modules; third-party hook preservation and clean unload.")
+print("      compact pages; colour presets; slider save fallback; focus-safe native input fallback; save retry; current roles; replaced remotes.")

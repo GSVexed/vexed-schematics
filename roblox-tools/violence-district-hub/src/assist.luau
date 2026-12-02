@@ -14,11 +14,15 @@ local function down(input, key)
     return ok and value == true
 end
 local function vkey(name)
+    if type(name) ~= "string" then return nil end
     if #name == 1 then return string.byte(name:upper()) end
     local f = name:match("^F(%d+)$")
     if f then return 111 + tonumber(f) end
     return ({Space = 32, LeftShift = 160, RightShift = 161, LeftControl = 162, RightControl = 163,
-        LeftAlt = 164, RightAlt = 165, Return = 13, Tab = 9, Backspace = 8})[name]
+        LeftAlt = 164, RightAlt = 165, Return = 13, Tab = 9, Backspace = 8,
+        Zero = 48, One = 49, Two = 50, Three = 51, Four = 52, Five = 53, Six = 54, Seven = 55, Eight = 56, Nine = 57,
+        Minus = 189, Equals = 187, LeftBracket = 219, RightBracket = 221, BackSlash = 220,
+        Semicolon = 186, Quote = 222, Comma = 188, Period = 190, Slash = 191, Backquote = 192})[name]
 end
 function Assist.mount(hub)
     local S, scope = hub.S, hub.scope:child()
@@ -36,13 +40,15 @@ function Assist.mount(hub)
         return character
     end
     self.validCharacter = validCharacter
-    function self:target(kind)
+    function self:target(kind, fresh)
         local camera, own = S.Workspace.CurrentCamera, validCharacter()
         local ownRoot = own and own:FindFirstChild("HumanoidRootPart")
         if not camera or not ownRoot then return nil end
         local cached = self.targetCache[kind]
-        if kind == "flashlight" and cached and os.clock() - cached.at < .025 and cached.own == own
-            and cached.radius == hub.cfg.assist.radius and cached.part.Parent then
+        if not fresh and kind == "flashlight" and cached and os.clock() - cached.at < .025 and cached.own == own
+            and cached.radius == hub.cfg.assist.radius and cached.part.Parent and cached.player.Character == cached.character
+            and Rules.role(cached.player) == "killer" and not cached.player:GetAttribute("IsDead")
+            and cached.humanoid.Health > 0 then
             local origin = self.flashPart and self.flashPart.Parent and self.flashPart.Position
             if origin then
                 local delta = cached.part.Position - origin
@@ -74,13 +80,18 @@ function Assist.mount(hub)
                         params.FilterDescendantsInstances = ignore
                         local hit = S.Workspace:Raycast(origin, delta, params)
                         if not hit or hit.Instance:IsDescendantOf(character) then
-                            if not bestScore or score < bestScore then best, bestScore = {part = aim, character = character, direction = delta.Unit}, score end
+                            if not bestScore or score < bestScore then
+                                best, bestScore = {part = aim, character = character, player = player, humanoid = humanoid, direction = delta.Unit}, score
+                            end
                         end
                     end
                 end
             end
         end
-        if best then self.targetCache[kind] = {at = os.clock(), own = own, radius = hub.cfg.assist.radius, part = best.part, character = best.character} end
+        if best then
+            best.at, best.own, best.radius = os.clock(), own, hub.cfg.assist.radius
+            self.targetCache[kind] = best
+        else self.targetCache[kind] = nil end
         return best
     end
     function self:flashlightPose(direction)
@@ -119,14 +130,15 @@ function Assist.mount(hub)
                     if effects and type(effects.aimDirection) == "function" then
                         local camera = S.Workspace.CurrentCamera
                         local good, nativeDirection = pcall(effects.aimDirection, character, CFrame.lookAt(camera.CFrame.Position, target.part.Position))
-                        if good and typeof(nativeDirection) == "Vector3" then direction = nativeDirection end
+                        if good and typeof(nativeDirection) == "Vector3" and nativeDirection.Magnitude > .001
+                            and nativeDirection.Magnitude < math.huge then direction = nativeDirection.Unit end
                     end
                     args[2] = direction self.stats.gun = self.stats.gun + 1 return false, true
                 end
             end
         elseif remote == self.remotes.look and enabled("flashlight") and self.flashPart and self.flashPart.Parent then
             if (self.flashPart:GetAttribute("remaining") or 0) > 0 and typeof(args[6]) == "Vector3" then
-                local target = self:target("flashlight")
+                local target = self:target("flashlight", true)
                 if target then
                     args[6] = target.direction
                     local _, pose = self:flashlightPose(target.direction)
@@ -141,10 +153,22 @@ function Assist.mount(hub)
     local function hookNetwork()
         local hook, method = hub:api("hookmetamethod"), hub:api("getnamecallmethod")
         if not hook or not method then return false end
+        local function detach(record)
+            if record.owner ~= self then return end
+            record.owner = nil
+            local getmt = hub:api("getrawmetatable")
+            if getmt then
+                local readable, mt = pcall(getmt, game)
+                if readable and mt and mt.__namecall == record.wrapper then
+                    local restored = pcall(hook, game, "__namecall", record.original)
+                    if restored then record.installed = false end
+                end
+            end
+        end
         local record = hub.env.VEXED_VD_NETWORK_HOOK
         if type(record) == "table" and record.installed then
             record.owner = self
-            scope:add(function() if record.owner == self then record.owner = nil end end)
+            scope:add(function() detach(record) end)
             return true
         end
         record = {owner = self, installed = true}
@@ -164,18 +188,8 @@ function Assist.mount(hub)
         if not ok or type(original) ~= "function" then return false end
         old, record.original, record.wrapper = original, original, wrapped
         hub.env.VEXED_VD_NETWORK_HOOK = record
-        scope:add(function()
-            if record.owner == self then record.owner = nil end
-            -- Never replace a later hook belonging to another script.
-            local getmt = hub:api("getrawmetatable")
-            if getmt then
-                local readable, mt = pcall(getmt, game)
-                if readable and mt and mt.__namecall == wrapped then
-                    local restored = pcall(hook, game, "__namecall", old)
-                    if restored then record.installed = false end
-                end
-            end
-        end)
+        -- Never replace a later hook belonging to another script.
+        scope:add(function() detach(record) end)
         return true
     end
     self.capabilities.network = hookNetwork()
@@ -191,21 +205,21 @@ function Assist.mount(hub)
     end
     function self:refreshRemotes()
         local root = S.Replicated:FindFirstChild("Remotes")
-        if not root then return end
         for key, names in pairs(paths) do
             local remote = path(root, names)
-            if remote and remote:IsA("RemoteEvent") then
-                self.remotes[key] = remote
-                if not self.bound[remote] then
-                    -- Strongly retain each subscribed remote for its observer lifetime.
-                    self.bound[remote] = true
-                    if key == "generator" then scope:connect(remote.OnClientEvent, function(_, _, token, character) challenge("generator", token, character) end)
-                    elseif key == "healing" then scope:connect(remote.OnClientEvent, function(_, token, character) challenge("healing", token, character) end)
-                    elseif key == "scourge" then scope:connect(remote.OnClientEvent, function(_, _, _, token, character) challenge("special", token, character) end)
-                    elseif key == "scourgeEnd" then scope:connect(remote.OnClientEvent, function(_, token, character)
-                        if self.challenge and self.challenge.kind == "special" and self.challenge.token == token and character == hub.player.Character then self.challenge = nil end
-                    end) end
-                end
+            if remote and not remote:IsA("RemoteEvent") then remote = nil end
+            local old = self.bound[key]
+            if old and old.remote ~= remote then old.scope:destroy() self.bound[key] = nil end
+            self.remotes[key] = remote
+            if remote and not self.bound[key] then
+                local observer = scope:child()
+                self.bound[key] = {remote = remote, scope = observer}
+                if key == "generator" then observer:connect(remote.OnClientEvent, function(_, _, token, character) challenge("generator", token, character) end)
+                elseif key == "healing" then observer:connect(remote.OnClientEvent, function(_, token, character) challenge("healing", token, character) end)
+                elseif key == "scourge" then observer:connect(remote.OnClientEvent, function(_, _, _, token, character) challenge("special", token, character) end)
+                elseif key == "scourgeEnd" then observer:connect(remote.OnClientEvent, function(_, token, character)
+                    if self.challenge and self.challenge.kind == "special" and self.challenge.token == token and character == hub.player.Character then self.challenge = nil end
+                end) end
             end
         end
     end
@@ -295,30 +309,38 @@ function Assist.mount(hub)
     end
     scope:add(function() self:release() self.challenge, self.flashPart = nil, nil end)
     function self:pulse(key)
-        if self.pressed[key] or down(S.Input, key) then return false end
-        local press, release
+        if not hub:isFocused() or self.pressed[key] or down(S.Input, key) then return false end
+        local backends = {}
+        local function backend(press, release)
+            if press and release then backends[#backends + 1] = {press, release} end
+        end
         if key == "MouseButton1" or key == "MouseButton2" then
             local prefix = key == "MouseButton1" and "mouse1" or "mouse2"
-            press, release = hub:api(prefix .. "press"), hub:api(prefix .. "release")
+            backend(hub:api(prefix .. "press"), hub:api(prefix .. "release"))
         else
             local vk, kp, kr = vkey(key), hub:api("keypress"), hub:api("keyrelease")
-            if vk and kp and kr then press, release = function() kp(vk) end, function() kr(vk) end end
-        end
-        if not press and S.VirtualInput then
-            local ok, enum = pcall(function() return Enum.KeyCode[key] end)
-            if ok and enum then
-                press = function() S.VirtualInput:SendKeyEvent(true, enum, false, game) end
-                release = function() S.VirtualInput:SendKeyEvent(false, enum, false, game) end
+            if vk and kp and kr then backend(function() kp(vk) end, function() kr(vk) end) end
+            if S.VirtualInput then
+                local ok, enum = pcall(function() return Enum.KeyCode[key] end)
+                if ok and enum and enum ~= Enum.KeyCode.Unknown then
+                    backend(function() S.VirtualInput:SendKeyEvent(true, enum, false, game) end,
+                        function() S.VirtualInput:SendKeyEvent(false, enum, false, game) end)
+                end
             end
         end
-        if not press or not release then return false end
-        local ok = pcall(press)
-        if not ok then return false end
-        self.pressed[key] = release
-        task.delay(.035, function()
-            if self.pressed[key] == release then pcall(release) self.pressed[key] = nil end
-        end)
-        return true
+        for _, pair in ipairs(backends) do
+            local press, release = pair[1], pair[2]
+            local ok, result = pcall(press)
+            if ok and result ~= false then
+                self.pressed[key] = release
+                task.delay(.035, function()
+                    if self.pressed[key] == release then pcall(release) self.pressed[key] = nil end
+                end)
+                return true
+            end
+            pcall(release)
+        end
+        return false
     end
     local function visible(object)
         local node = object
@@ -331,6 +353,7 @@ function Assist.mount(hub)
     end
     function self:skill(delta, now)
         if not enabled("generator") and not enabled("healing") and not enabled("special") then return end
+        if not hub:isFocused() then self:release() return end
         local character = validCharacter()
         if not character or S.Input:GetFocusedTextBox() then return end
         local pg = hub.player:FindFirstChildOfClass("PlayerGui")
@@ -338,16 +361,18 @@ function Assist.mount(hub)
         local check = gui and gui:FindFirstChild("Check")
         local line, goal = check and check:FindFirstChild("Line"), check and check:FindFirstChild("Goal")
         if not line or not goal or not visible(check) then
+            if self.challenge and self.challenge.started then self.challenge = nil end
             self.lastGui, self.lastGoal, self.previousOffset, self.attempted = nil, nil, nil, false
             return
         end
         local context = character:FindFirstChild("CheckInterractable")
-        local kind = self.challenge and self.challenge.character == character and self.challenge.kind
-            or (context and context:GetAttribute("isRepairing") and "generator")
-            or (context and context:GetAttribute("isHealing") and "healing")
+        local repairing = context and context:GetAttribute("isRepairing")
+        local healing = context and context:GetAttribute("isHealing")
+        local current = self.challenge and self.challenge.character == character and self.challenge
+        if current then current.started = true end
+        local kind = healing and "healing" or (repairing and current and current.kind == "special" and "special")
+            or (repairing and "generator")
         if not kind or not enabled(kind) then return end
-        if kind == "generator" and (not context or not context:GetAttribute("isRepairing")) then return end
-        if kind == "healing" and (not context or not context:GetAttribute("isHealing")) then return end
         if self.lastGui ~= check or (kind == "special" and self.lastGoal ~= goal.Rotation) then
             self.attempted, self.previousOffset = false, nil
         end

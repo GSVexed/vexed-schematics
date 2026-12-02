@@ -85,7 +85,7 @@ function Visuals.mount(hub)
         players[player] = own
         local function attach(character)
             local category = Rules.role(player)
-            if category then add(character, category, player) end
+            if category then add(character, category, player) else remove(character) end
         end
         if player.Character then attach(player.Character) end
         own:connect(player.CharacterAdded, attach)
@@ -165,13 +165,14 @@ function Visuals.mount(hub)
         for object, entry in pairs(self.entries) do
             if not object:IsDescendantOf(S.Workspace) then remove(object)
             else
-                if entry.player then entry.category = Rules.role(entry.player) or entry.category end
+                if entry.player then entry.category = Rules.role(entry.player) end
                 local anchor = part(object)
                 local mode = hub.cfg.modes[entry.category] or 0
                 local humanoid = object:FindFirstChildOfClass("Humanoid")
                 local dead = entry.player and (entry.player:GetAttribute("IsDead") == true or entry.player:GetAttribute("HasEscaped") == true)
                 if humanoid and humanoid.Health <= 0 then dead = true end
-                if mode > 0 and not dead and anchor and anchor:IsA("BasePart") then
+                local held = entry.category == "traps" and owner(S, object)
+                if mode > 0 and not dead and not held and anchor and anchor:IsA("BasePart") then
                     local distance = (anchor.Position - camera.CFrame.Position).Magnitude
                     if distance <= hub.cfg.style.distance then
                         entry.anchor, entry.distance, entry.mode = anchor, distance, mode

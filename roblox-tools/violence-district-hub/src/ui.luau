@@ -61,11 +61,20 @@ function Ui.mount(hub)
         tabs[page] = b
         scope:connect(b.Activated, function() self.style = false hub:set({"page"}, page) draw() end)
     end
+    local styleButton = button(side, "COLOURS & STYLE", 10, 286, 116, 33)
+    scope:connect(styleButton.Activated, function() self.style = true draw() end)
     local key = button(side, "RIGHT SHIFT", 10, 461, 116, 31)
     label(side, "Menu key", 14, 441, 105, 17, 10, C.dim)
     scope:connect(key.Activated, function() self.capturing = true key.Text = "PRESS A KEY" end)
     local unload = button(side, "UNLOAD", 10, 511, 116, 31)
-    label(side, "Settings save automatically", 12, 554, 112, 26, 9, C.dim).TextWrapped = true
+    local save = button(side, "Auto-save on", 10, 554, 116, 26)
+    save.TextSize, save.BackgroundTransparency, save.TextColor3 = 9, 1, C.dim
+    self.saveFailed = false
+    function self:setSaveState(text, failed)
+        self.saveFailed, save.Text = failed, text
+        save.TextColor3 = failed and Color3.fromRGB(255, 170, 130) or C.dim
+    end
+    scope:connect(save.Activated, function() if self.saveFailed then hub:save() end end)
     scope:connect(unload.Activated, function() hub:Destroy() end)
     scope:connect(close.Activated, function() self:setVisible(false) end)
     local function stateButton(b, on)
@@ -101,8 +110,10 @@ function Ui.mount(hub)
         local box = round(make("TextBox", {Position = UDim2.fromOffset(424, y - 2), Size = UDim2.fromOffset(112, 26),
             Text = "", BackgroundColor3 = C.off, BorderSizePixel = 0, Font = Enum.Font.GothamMedium,
             TextSize = 11, TextColor3 = C.text, ClearTextOnFocus = false}, body), 6)
-        local track = round(make("Frame", {Position = UDim2.fromOffset(5, y + 32), Size = UDim2.fromOffset(526, 6),
-            BackgroundColor3 = C.line, BorderSizePixel = 0, Active = true}, body), 3)
+        local hit = make("Frame", {Name = "SliderHitArea", Position = UDim2.fromOffset(0, y + 22), Size = UDim2.fromOffset(536, 28),
+            BackgroundTransparency = 1, BorderSizePixel = 0, Active = true}, body)
+        local track = round(make("Frame", {Position = UDim2.fromOffset(5, 10), Size = UDim2.fromOffset(526, 6),
+            BackgroundColor3 = C.line, BorderSizePixel = 0}, hit), 3)
         local fill = round(make("Frame", {Size = UDim2.fromScale(.5, 1), BackgroundColor3 = C.accent, BorderSizePixel = 0}, track), 3)
         local knob = round(make("Frame", {Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(.5, .5),
             Position = UDim2.fromScale(.5, .5), BackgroundColor3 = C.text, BorderSizePixel = 0}, track), 7)
@@ -122,7 +133,7 @@ function Ui.mount(hub)
             value = math.clamp(math.floor(value / step + .5) * step, low, high)
             hub:set(setting, value, true)
         end
-        self.pageScope:connect(track.InputBegan, function(input)
+        self.pageScope:connect(hit.InputBegan, function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 self.slider = change change(input.Position.X)
             end
@@ -136,19 +147,41 @@ function Ui.mount(hub)
     end
     local names = {killer = "Killer", survivors = "Survivors", generators = "Generators", pallets = "Pallets", windows = "Windows",
         hooks = "Hooks", exits = "Exit gates", traps = "Traps", zombies = "Zombies", carrying = "Killer carrying"}
+    function self:closePalette()
+        if self.paletteScope then self.paletteScope:destroy() self.paletteScope = nil end
+    end
     local function style()
-        title.Text, subtitle.Text = "Visual style", "Colours, aura strength and readable labels."
+        title.Text, subtitle.Text = "Visual style", "Click a colour for presets, or enter your own hex colour."
         local back = button(body, "BACK", 0, 0, 72, 27)
         self.pageScope:connect(back.Activated, function() self.style = false draw() end)
-        label(body, "Hex colour", 380, 3, 155, 18, 10, C.dim)
         for i, category in ipairs({"killer", "survivors", "generators", "pallets", "windows", "hooks", "exits", "traps", "zombies", "carrying"}) do
-            local y = 37 + (i - 1) * 29
-            label(body, names[category], 5, y + 3, 300, 18, 11)
-            local swatch = round(make("Frame", {Position = UDim2.fromOffset(347, y + 3), Size = UDim2.fromOffset(20, 19),
-                BackgroundColor3 = Color3.fromHex(hub.cfg.colours[category]), BorderSizePixel = 0}, body), 4)
-            local box = round(make("TextBox", {Position = UDim2.fromOffset(380, y), Size = UDim2.fromOffset(156, 25),
+            local x, y = ((i - 1) % 2) * 274, 38 + math.floor((i - 1) / 2) * 35
+            label(body, names[category], x + 3, y + 3, 104, 18, 11)
+            local swatch = button(body, "", x + 112, y + 3, 20, 20)
+            swatch.Name, swatch.BackgroundColor3 = "Colour_" .. category, Color3.fromHex(hub.cfg.colours[category])
+            local box = round(make("TextBox", {Position = UDim2.fromOffset(x + 140, y), Size = UDim2.fromOffset(124, 26),
                 BackgroundColor3 = C.off, BorderSizePixel = 0, ClearTextOnFocus = false, Text = "#" .. hub.cfg.colours[category],
                 TextSize = 11, TextColor3 = C.text, Font = Enum.Font.GothamMedium}, body), 5)
+            self.pageScope:connect(swatch.Activated, function()
+                self:closePalette()
+                local paletteScope = self.pageScope:child()
+                self.paletteScope = paletteScope
+                local palette = round(make("Frame", {Name = "ColourPresets", Position = UDim2.fromOffset(157 + math.min(x + 100, 288), 89 + y + 29),
+                    Size = UDim2.fromOffset(250, 40), BackgroundColor3 = C.line, BorderSizePixel = 0, ZIndex = 10}, window), 7)
+                paletteScope:add(function() palette:Destroy() end)
+                for index, hex in ipairs({"FF687D", "70BDFF", "F4CD69", "78DDB8", "AFA4FF", "EEA56D", "F2F5FA", "B3D378"}) do
+                    local preset = button(palette, "", 8 + (index - 1) * 26, 8, 20, 24)
+                    preset.Name, preset.BackgroundColor3, preset.ZIndex = "Preset_" .. hex, Color3.fromHex(hex), 11
+                    paletteScope:connect(preset.Activated, function()
+                        hub:set({"colours", category}, hex)
+                        box.Text, swatch.BackgroundColor3 = "#" .. hex, Color3.fromHex(hex)
+                        self:closePalette()
+                    end)
+                end
+                local dismiss = button(palette, "×", 220, 8, 23, 24)
+                dismiss.ZIndex = 11
+                paletteScope:connect(dismiss.Activated, function() self:closePalette() end)
+            end)
             self.pageScope:connect(box.FocusLost, function()
                 local value = box.Text:gsub("^#", ""):upper()
                 if #value == 6 and value:match("^%x+$") then hub:set({"colours", category}, value) end
@@ -156,20 +189,23 @@ function Ui.mount(hub)
                 swatch.BackgroundColor3 = Color3.fromHex(hub.cfg.colours[category])
             end)
         end
-        number(340, "Aura / outline strength", {"style", "strength"}, .05, 1, .01)
-        number(402, "Tag size", {"style", "tagSize"}, 10, 24, 1)
-        number(464, "Maximum visual distance", {"style", "distance"}, 50, 1000000, 1, true, " studs")
-        body.CanvasSize = UDim2.fromOffset(0, 525)
+        number(232, "Aura / outline strength", {"style", "strength"}, .05, 1, .01)
+        number(294, "Tag size", {"style", "tagSize"}, 10, 24, 1)
+        number(356, "Maximum visual distance", {"style", "distance"}, 50, 1000000, 1, true, " studs")
+        body.CanvasSize = UDim2.fromOffset(0, 420)
     end
     draw = function()
+        if self.slider then hub:save() end
         self.slider = nil
+        self:closePalette()
         if self.pageScope then self.pageScope:destroy() end
         self.pageScope = scope:child()
         table.clear(self.rows)
         for _, child in ipairs(body:GetChildren()) do child:Destroy() end
         body.CanvasPosition = Vector2.new()
         body.CanvasSize = UDim2.fromOffset(0, 465)
-        for page, b in pairs(tabs) do stateButton(b, page == hub.cfg.page) end
+        for page, b in pairs(tabs) do stateButton(b, not self.style and page == hub.cfg.page) end
+        stateButton(styleButton, self.style)
         title.Text = hub.cfg.page
         if self.style then style() return end
         if hub.cfg.page == "Visuals" then
@@ -189,9 +225,7 @@ function Ui.mount(hub)
             end
             toggle(356, "Objective state colours", "Use state colours when the game exposes them.", {"style", "states"})
             toggle(410, "Killer carrying cue", "Change the outline colour while carrying.", {"style", "carryCue"})
-            local b = button(body, "COLOURS & STYLE", 4, 466, 532, 30)
-            self.pageScope:connect(b.Activated, function() self.style = true draw() end)
-            body.CanvasSize = UDim2.fromOffset(0, 504)
+            body.CanvasSize = UDim2.fromOffset(0, 466)
         elseif hub.cfg.page == "Assistance" then
             subtitle.Text = "Choose your assistance. Experimental controls need match testing."
             local options = {
@@ -204,9 +238,9 @@ function Ui.mount(hub)
                 {"No fall slowdown", "Experimental landing-penalty prevention.", "noFall"},
                 {"3% haste", "Add 3% to native movement calculations.", "haste"},
             }
-            for i, item in ipairs(options) do toggle((i - 1) * 54, item[1], item[2], {"assist", item[3]}) end
-            number(443, "Aim selection radius", {"assist", "radius"}, 30, 2000, 1, false, " px")
-            body.CanvasSize = UDim2.fromOffset(0, 505)
+            for i, item in ipairs(options) do toggle((i - 1) * 52, item[1], item[2], {"assist", item[3]}) end
+            number(423, "Aim selection radius", {"assist", "radius"}, 30, 2000, 1, false, " px")
+            body.CanvasSize = UDim2.fromOffset(0, 474)
         else
             subtitle.Text = "Your preferred view, restored after temporary game camera states."
             toggle(0, "Zoom unlocker", "Allow the camera to zoom farther out.", {"camera", "zoom"})
@@ -232,8 +266,25 @@ function Ui.mount(hub)
         window.Position = UDim2.fromOffset(x, y)
     end
     function self:setVisible(value)
+        if not value then self:finishInteractions() end
         window.Visible = value
         hub:set({"menuVisible"}, value)
+    end
+    function self:finishInteractions()
+        self.slider = nil
+        self.capturing = false
+        self:closePalette()
+        if self.dragging then
+            self.dragging = nil
+            local camera = S.Workspace.CurrentCamera
+            local size = camera and camera.ViewportSize
+            if size and size.X > 0 and size.Y > 0 then
+                hub:set({"position"}, {x = window.Position.X.Offset / size.X, y = window.Position.Y.Offset / size.Y}, true)
+                self:fit()
+            end
+        end
+        if hub.dirty then hub:save() end
+        self:refresh()
     end
     scope:connect(window.InputBegan, function(input)
         if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
@@ -254,20 +305,7 @@ function Ui.mount(hub)
     end)
     scope:connect(S.Input.InputEnded, function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if self.slider then self.slider = nil hub:save() end
-            if self.dragging then
-                self.dragging = nil
-                local size = S.Workspace.CurrentCamera.ViewportSize
-                hub:set({"position"}, {x = window.Position.X.Offset / size.X, y = window.Position.Y.Offset / size.Y})
-                self:fit()
-            end
-        end
-    end)
-    scope:connect(S.Input.InputBegan, function(input)
-        if self.capturing and input.UserInputType == Enum.UserInputType.Keyboard then
-            self.capturing = false
-            if input.KeyCode ~= Enum.KeyCode.Escape and input.KeyCode ~= Enum.KeyCode.Unknown then hub:set({"menuKey"}, input.KeyCode.Name) hub:bindMenuKey() end
-            self:refresh()
+            if self.slider or self.dragging then self:finishInteractions() end
         end
     end)
     draw()

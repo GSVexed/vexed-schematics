@@ -3,8 +3,11 @@ function Rules.mode(current, selected) return current == selected and 0 or selec
 function Rules.role(player)
     local ranked = player:GetAttribute("RankedRole")
     local team = player.Team and player.Team.Name
-    if team == "Killer" or ranked == "Killer" then return "killer" end
-    if team == "Survivors" or ranked == "Survivor" then return "survivors" end
+    if team == "Killer" then return "killer" end
+    if team == "Survivors" then return "survivors" end
+    if team then return nil end
+    if ranked == "Killer" then return "killer" end
+    if ranked == "Survivor" then return "survivors" end
 end
 function Rules.percent(value)
     if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then return nil end

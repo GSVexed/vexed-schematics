@@ -1,12 +1,21 @@
-# Violence District Hub 1.0.0
+# Violence District Hub 1.1.0
 
 Self-contained Potassium/Luau client build for universe `6739698191`, developed against the user's verified place-version 11007 capture. It returns before creating UI, hooks or files in other games. No in-game decompilation, heap scanning, third-party UI library or background PC task is used.
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v1.0.0.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v1.1.0.lua"))()
 ```
 
 Right Shift opens/hides the compact menu. The key is changeable. Hiding the menu leaves enabled features running. Re-execution first retires the previous hub instance and restores the saved preferences. A new Roblox client/server session still needs the loader executed again.
+
+## 1.1 usability and reliability update
+
+- All controls fit on their page without scrolling. Colours & Style has a sidebar shortcut and two compact colour columns.
+- Colour swatches offer eight quick presets, alongside the existing custom hex fields. Sliders have larger click areas and editable numeric values.
+- A small save indicator shows pending edits, successful saves or a clickable retry after a write failure. Deferred edits flush after an idle moment, on focus loss, hiding the menu or unloading. The existing schema and settings filename are retained.
+- Skill-check input requires Roblox focus, releases owned keys on focus loss and tries native virtual keyboard input if an executor keyboard call fails. Physical held keys are respected. These guards do not change the user's selected settings. Without a focus query API, one observed game focus/input event is required before synthetic input begins.
+- Current teams take priority over stale RankedRole attributes. Returning to spectators removes player visuals; a deployed trap carried back into a character loses its aura until deployed again.
+- Known remote replacements retire old observers. Completed challenge types stop masking later checks. Flashlight network requests recheck visibility instead of reusing the short render cache, and reused hooks receive the same ownership-aware unload cleanup.
 
 ## Included
 
@@ -29,7 +38,7 @@ This release passes local mock integration tests. It has not yet been executed a
 | --- | --- | --- |
 | Twist of Fate silent aim | Adjust the direction in the existing shot request; keep the item, charge tier, trailing arguments and manual trigger intact. Use the native aim calculation where available. Select the on-screen killer inside the chosen radius with an obstruction check. | Server hit validation still applies. No automatic firing, ammo, cooldown or jam changes. |
 | Flashlight beam assist | While the user activates the flashlight, aim the character-facing request, look direction and available R6 shoulder pose at the killer's head without assigning the camera CFrame. Stop/restore when use ends. | Blinds, facing requirements, range, fuel and carry-save rules remain server decisions. The look/beam route needs a live flashlight test. |
-| Perfect generator/healing checks | Observe the actual visible challenge, wait near its best-result interval, centre the pointer inside that interval and pulse the configured native input once. | Requires a working executor input API. Server acceptance has not been measured. |
+| Perfect generator/healing checks | Observe the actual visible challenge, wait near its best-result interval, centre the pointer inside that interval and pulse the configured native input once, while Roblox is focused. | Requires a working executor/native input API. Server acceptance has not been measured. |
 | Special checks | Handle the separate King's Scourge session and repeated goals. | An unseen trap-specific minigame is not implemented or presented as proven support. |
 | Always fast vault | Request native sprint/fast traversal while retaining the action/request-ID path and movement-lock check. | Shared/server traversal validation may still reject or correct the request. |
 | No fall slowdown | Filter the local survivor's known landing report while enabled. | Does not establish removal of an independently enforced server penalty or an already active debuff. |
@@ -53,6 +62,8 @@ python roblox-tools/violence-district-hub/tests/run_tests.py --luau /path/to/lua
 ```
 
 The test harness executes the real bundle with deterministic Roblox/API fixtures. It checks config normalization, primary/backup recovery, saved false/OFF values, actual UI mode/page/numeric callbacks, above-object percentages, player outline rendering properties, correct usernames, deployed-vs-held trap filtering, NPC-preview exclusion, exact gun/flashlight argument routing, obstruction checks, native best-window input for generator/healing/repeated checks, composed haste, movement locks, idempotent delayed module setup, camera ownership, re-execution, streaming recovery, wrong-game isolation, later-hook preservation and unload cleanup. It does not simulate a Roblox game server or prove live gameplay acceptance.
+
+The 1.1 checks also cover page extents, colour selection and popup disposal, enlarged slider interaction, saving interrupted edits, Alt-Tab guards, releasing owned input, failing executor API fallback, preserving held keys, write failure/retry, stale roles and retired/replaced remote observers. These exercise callbacks and layout bounds in fixtures; native Roblox rendering and live match outcomes still require validation.
 
 The hub creates at most 96 of its own highlights and destroys inactive ones to release slots. Roblox documents a client limit of 255 including disabled highlights: [Highlight API](https://create.roblox.com/docs/reference/engine/classes/Highlight). Target discovery is based on collection tags and lifecycle events, plus one yielding NPC discovery pass; the whole workspace is not rescanned every frame.
 
