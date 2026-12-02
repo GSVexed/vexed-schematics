@@ -17,9 +17,10 @@ function Cursor.mount(hub)
             or (Rules.role(hub.player) ~= nil and interact ~= nil and interact.Enabled ~= false)
     end
     self.gameplay = gameplay
-    local function nativeMenu()
+    local function nativeMenu(ignoreHubText)
         if S.Gui and S.Gui.MenuIsOpen then return true end
-        if input:GetFocusedTextBox() then return true end
+        local focused = input:GetFocusedTextBox()
+        if focused and not (ignoreHubText and hub.ui and focused:IsDescendantOf(hub.ui.gui)) then return true end
         if self.nativeEmote then return true end
         -- Only the small set of actual native modal controls is retained.
         for button in pairs(self.modals) do
@@ -71,6 +72,12 @@ function Cursor.mount(hub)
             if input.MouseIconEnabled == self.lastIcon then input.MouseIconEnabled = self.originalIcon end
         end
     end
+    function self:cameraHold()
+        local camera = S.Workspace.CurrentCamera
+        return hub.active and hub.ui and hub.ui.window.Visible and hub:isFocused()
+            and camera and camera.CameraType ~= Enum.CameraType.Scriptable and not nativeMenu(true)
+            and input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+    end
     function self:step()
         refreshModals(os.clock())
         local open = hub.active and hub.ui and hub.ui.window.Visible
@@ -79,8 +86,12 @@ function Cursor.mount(hub)
                 self.originalBehavior, self.originalIcon = input.MouseBehavior, input.MouseIconEnabled
                 self.held = true
             end
-            write(Enum.MouseBehavior.Default, true)
+            local looking = self:cameraHold() == true
+            if hub.ui.setCameraLooking then hub.ui:setCameraLooking(looking) end
+            if looking then write(gameplay() and Enum.MouseBehavior.LockCenter or Enum.MouseBehavior.LockCurrentPosition,false)
+            else write(Enum.MouseBehavior.Default,true) end
         else
+            if hub.ui and hub.ui.setCameraLooking then hub.ui:setCameraLooking(false) end
             self:release()
             -- The game's camera utility can cache a temporary unlocked state. Reassert
             -- its documented round lock while playing, but yield to native UI/focus.
@@ -101,8 +112,14 @@ function Cursor.mount(hub)
             if ok and matched then self.nativeEmote = down end
         end
     end
-    scope:connect(input.InputBegan, function(object, processed) if not processed then emote(object, true) end end)
-    scope:connect(input.InputEnded, function(object) emote(object, false) end)
+    scope:connect(input.InputBegan, function(object, processed)
+        if not processed then emote(object,true) end
+        if object.UserInputType == Enum.UserInputType.MouseButton2 then self:step() end
+    end)
+    scope:connect(input.InputEnded, function(object)
+        emote(object,false)
+        if object.UserInputType == Enum.UserInputType.MouseButton2 then self:step() end
+    end)
     scope:connect(input.WindowFocusReleased, function() self.nativeEmote = false end)
     scope:add(function() self:release() end)
     return self

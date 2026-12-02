@@ -46,7 +46,8 @@ function Pallet.mount(hub)
         self.capable = self.actions and type(self.actions.startPalletDrop) == "function" and self.proximityModule and type(self.proximityModule.new) == "function"
     end
     function self:context(character)
-        if self.ctx and self.ctx.character == character then return self.ctx end
+        if self.ctx and self.ctx.character == character and self.ctx.script.Parent == character
+            and self.ctx.humanoidRootPart.Parent == character and self.ctx.script.Enabled ~= false then return self.ctx end
         local root,humanoid,script = character:FindFirstChild("HumanoidRootPart"),character:FindFirstChildOfClass("Humanoid"),character:FindFirstChild("CheckInterractable")
         if not root or not humanoid or not script or script.Enabled == false or not self.capable then return nil end
         local ctx = {player = hub.player,character = character,humanoidRootPart = root,humanoid = humanoid,script = script,checkPartDoingAction = true,prompts = {},state = {}}

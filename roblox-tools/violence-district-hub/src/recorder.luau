@@ -38,7 +38,7 @@ function Recorder.mount(hub)
     local S,scope = hub.S,hub.scope:child()
     local self = {queue = {},ring = {},parts = {},bytes = 0,events = 0,dropped = 0,coalesced = 0,failures = 0,
         start = os.clock(),nextSample = 0,nextFlush = 0,burstUntil = 0,nextBurst = 0,backoff = 1,cpu = 0,maxCpu = 0,
-        maxQueue = 0,busy = false,closed = false,storage = true,throttled = false,seq = 0}
+        maxQueue = 0,recordCpu = 0,flushSeconds = 0,maxFlushSeconds = 0,busy = false,closed = false,storage = true,throttled = false,seq = 0}
     local write,read,list,delete = hub:api("writefile"),hub:api("readfile"),hub:api("listfiles"),hub:api("delfile")
     local encode = function(value) return S.Http:JSONEncode(value) end
     local guid = S.Http:GenerateGUID(false):gsub("[^%x]",""):sub(1,12)
@@ -95,13 +95,14 @@ function Recorder.mount(hub)
         self.seq += 1
         self.queue[#self.queue+1] = {seq = self.seq,t = now-self.start,kind = kind,data = Recorder.clean(data),important = important == true}
         self.maxQueue = math.max(self.maxQueue,#self.queue)
+        self.recordCpu += os.clock()-now
     end
     local function metadata(state)
         return {schema = Recorder.schema,recordSchema = "VD_HUB_DIAG_EVENT_V1",prefix = self.prefix,universe = game.GameId,
             place = game.PlaceId,placeVersion = game.PlaceVersion,version = hub.version,job = game.JobId,
             parts = self.parts,bytes = self.bytes,events = self.events,state = state or "checkpoint",duration = os.clock()-self.start,
             dropped = self.dropped,coalesced = self.coalesced,failures = self.failures,backoff = self.backoff,
-            cpuSeconds = self.cpu,maxStepSeconds = self.maxCpu,maxQueue = self.maxQueue,limits = {bytes = maxBytes,parts = maxParts,queue = 384,sessions = 4},
+            cpuSeconds = self.cpu,recordCpuSeconds = self.recordCpu,flushSeconds = self.flushSeconds,maxFlushSeconds = self.maxFlushSeconds,maxStepSeconds = self.maxCpu,maxQueue = self.maxQueue,limits = {bytes = maxBytes,parts = maxParts,queue = 384,sessions = 4},
             retentionAvailable = list ~= nil and delete ~= nil,noDecompile = true}
     end
     function self:flush(state)
@@ -109,16 +110,24 @@ function Recorder.mount(hub)
         if self.busy or not self.storage then return end
         self.busy = true
         task.spawn(function()
+            local started = os.clock()
+            local batch,lines,size,count = {},{},0,0
+            -- Encode and detach before any executor file API can yield. Newly
+            -- arriving records then belong solely to the live bounded queue.
+            for _,event in ipairs(self.queue) do
+                local good,line = pcall(encode,event)
+                if good and #line <= 16384 then
+                    if size+#line+1 > 65536 then break end
+                    batch[#batch+1],lines[#lines+1] = event,line
+                    size += #line+1
+                else self.dropped += 1 end
+                count += 1
+            end
+            local remaining = {}
+            for i=count+1,#self.queue do remaining[#remaining+1] = self.queue[i] end
+            self.queue = remaining
+            local partCommitted = false
             local ok,err = pcall(function()
-                local lines,count,size = {},0,0
-                for _,event in ipairs(self.queue) do
-                    local good,line = pcall(encode,event)
-                    if good and #line <= 16384 then
-                        if size+#line+1 > 65536 then break end
-                        lines[#lines+1],size = line,size+#line+1
-                    else self.dropped += 1 end
-                    count += 1
-                end
                 if #lines > 0 and self.bytes+size <= maxBytes and #self.parts < maxParts then
                     local body = table.concat(lines,"\n").."\n"
                     local index = #self.parts+1
@@ -128,10 +137,10 @@ function Recorder.mount(hub)
                     if read then local check = read(name) assert(#check == #body and Recorder.adler(check) == hash,"Checkpoint readback mismatch") end
                     self.parts[index] = {name = name,bytes = #body,adler32 = hash,events = #lines}
                     self.bytes,self.events = self.bytes+#body,self.events+#lines
+                    partCommitted = true
                 elseif #lines > 0 then
-                    self.dropped += count self.throttled = true
+                    self.dropped += #batch self.throttled = true partCommitted = true
                 end
-                for _=1,count do table.remove(self.queue,1) end
                 local stateNow = self.pendingState
                 local body = encode(metadata(#self.queue == 0 and stateNow or "draining"))
                 write(self.manifest..".backup",body) write(self.manifest,body)
@@ -139,13 +148,26 @@ function Recorder.mount(hub)
                 self.failures = 0
             end)
             if not ok then
+                if not partCommitted then
+                    -- Requeue failed records within the same fixed capacity. Existing
+                    -- live important events are retained; omissions are counted.
+                    for _,event in ipairs(batch) do
+                        if #self.queue < 384 then self.queue[#self.queue+1] = event
+                        else self.dropped += 1 end
+                    end
+                end
                 self.failures += 1
                 if self.failures <= 2 then hub:report("diagnostic-storage",tostring(err)) end
                 self.backoff = math.min(8,math.max(self.backoff,self.failures))
                 if self.failures >= 4 then self.storage = false end
             end
+            local elapsed = os.clock()-started
+            self.flushSeconds += elapsed self.maxFlushSeconds = math.max(self.maxFlushSeconds,elapsed)
             self.busy = false self.nextFlush = os.clock()+8*self.backoff
-            if (self.pendingState or (self.closed and #self.queue > 0)) and self.storage then self:flush() end
+            if (self.pendingState or (self.closed and #self.queue > 0)) and self.storage then
+                -- Yield between continuation batches, including bounded failure retries.
+                task.delay(ok and 0 or math.min(8,self.failures),function() self:flush() end)
+            end
         end)
     end
     function self:sample(now)

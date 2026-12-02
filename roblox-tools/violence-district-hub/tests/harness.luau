@@ -26,6 +26,8 @@ check(migrated.colours.pallets == "E9C95E" and migrated.colours.windows == "1234
 check(migrated.style.distance == 800 and migrated.style.playerDistance == 3000,"Independent visual ranges did not migrate")
 check(not Config.sanitize({schema=1,assist={generator=false,healing=false,special=false}}).assist.skillCheck,"All-OFF checks enabled on migration")
 check(not Config.sanitize({schema=2,assist={skillCheck=false,generator=true}}).assist.skillCheck,"Unified OFF overridden")
+check(Config.sanitize({schema=2,style={distance="bad"}}).style.playerDistance == 3000,"Malformed range infected fallback")
+check(Config.sanitize({schema=2,style={distance=math.huge}}).style.playerDistance == 3000,"Nonfinite range infected fallback")
 local planning = {available=true,height=0,maxHeight=3.5,x=0,z=0,hx=2,hz=2,vx=0,vz=0,delay=.18,confidence=1,reversed=false,
     insideFor=.1,history=.2,speed=0,attacking=false,facing=true,distance=4}
 check(Pallet.decide(planning),"Stationary deep contact window rejected")
@@ -268,6 +270,16 @@ local function fixture(options)
         end
         parent.exports = exports
     end
+    F.native.cameraInput = {
+        getZoomDelta = function() return F.player.Team and F.player.Team.Name == "Survivors" and 0 or (F.nativeWheel or 0) end,
+        getRotationActivated = function() return F.nativeRotation == true end,
+        getPanning = function() return F.nativePanning == true end,
+        resetInputForFrameEnd = function() F.nativeWheel = 0 end,
+    }
+    local playerScripts=create("PlayerScripts","PlayerScripts",F.player)
+    local pm=create("ModuleScript","PlayerModule",playerScripts)
+    local cm=create("ModuleScript","CameraModule",pm)
+    local ci=create("ModuleScript","CameraInput",cm) ci.exports=F.native.cameraInput
     if not options.lateModules then
         module("Survivors.SurvivorAnimationsController", F.native.animations)
         module("Survivors.SurvivorVault", F.native.vault)
@@ -319,7 +331,11 @@ local function fixture(options)
     env.typeof = function(value) return type(value) == "table" and (value.ClassName and "Instance" or value._type) or typeof(value) end
     env.require = function(m) return assert(m.exports, "Missing module export") end
     env.readfile = function(p) return assert(F.files[p], "missing") end
-    env.writefile = function(p, text) check(not F.failWrite, "Simulated write failure") F.files[p] = text end
+    env.writefile = function(p,text)
+        check(not F.failWrite,"Simulated write failure")
+        local hook=F.onWrite F.onWrite=nil if hook then hook(p,text) end
+        F.files[p]=text
+    end
     if not options.noFocusProbe then env.isrbxactive = function() return F.focused end end
     env.os = {clock = function() return F.time end,date = function() return "20261202_120000" end}
     env.task = {spawn = function(fn) local co = coroutine.create(fn) local ok, err = coroutine.resume(co) check(ok, err) end,
@@ -445,7 +461,7 @@ for _, page in ipairs({"Visuals", "Assistance", "Camera"}) do
     F:object("Tab_"..page).Activated:Fire()
     check(hub.ui.body.Size.Y.Offset >= 180 and hub.ui.window.Size.X.Offset == 560, page .. " layout bounds")
 end
-F:button("APPEARANCE").Activated:Fire()
+F:object("Appearance").Activated:Fire()
 check(hub.ui.body.CanvasSize.Y.Offset > 0,"Style canvas missing")
 F:object("Colour_killer").Activated:Fire()
 check(F:object("ColourPresets"), "Colour preset popup missing")
@@ -457,7 +473,7 @@ local track = hit:GetChildren()[1]
 hit.InputBegan:Fire({UserInputType = enum.UserInputType.MouseButton1, Position = track.AbsolutePosition + vec(250, 0)})
 check(hub.dirty and hub.ui.slider, "Slider did not defer a save")
 F:step(.31)
-check(not hub.dirty and F:button("Saved"), "Interrupted slider edit was not auto-saved")
+check(not hub.dirty and F:button("Settings remembered"), "Interrupted slider edit was not auto-saved")
 hit.InputBegan:Fire({UserInputType = enum.UserInputType.MouseButton1, Position = track.AbsolutePosition + vec(350, 0)})
 F.focused = false F.services.UserInputService.WindowFocusReleased:Fire()
 check(not hub.dirty and not hub.ui.slider, "Focus loss did not finish and save slider edit")
@@ -592,7 +608,7 @@ R.failWrite = true recovery:set({"assist", "skillCheck"}, true)
 check(recovery.dirty and R:button("Not saved · retry"), "Write failure was not visible")
 R:step(5) check(recovery.dirty, "Write failure silently became saved")
 R.failWrite = false R:button("Not saved · retry").Activated:Fire()
-check(not recovery.dirty and recovery.cfg.assist.skillCheck and R:button("Saved"), "Save retry lost the selected option")
+check(not recovery.dirty and recovery.cfg.assist.skillCheck and R:button("Settings remembered"), "Save retry lost the selected option")
 local oldRemote, remoteParent = R.genRemote, R.genRemote.Parent
 oldRemote.Parent = nil
 local replacement = R.create("RemoteEvent", "SkillCheckEvent", remoteParent)
@@ -633,6 +649,19 @@ check(M.services.UserInputService.MouseIconEnabled and M.services.UserInputServi
 M.services.GuiService.MenuIsOpen = false M:step(.016)
 check(not M.services.UserInputService.MouseIconEnabled,"Pause close failed to recover mouse look")
 mh.ui:setVisible(true)
+M.downKeys.MouseButton2=true
+M.services.UserInputService.InputBegan:Fire({UserInputType=enum.UserInputType.MouseButton2},true)
+M:step(.016)
+check(mh.ui.window.Visible and mh.ui.cameraLooking and not M.services.UserInputService.MouseIconEnabled,"Right mouse did not temporarily own the open menu cursor")
+check(M.native.cameraInput.getRotationActivated() and M.native.cameraInput.getPanning(),"Processed right mouse over menu failed native camera activation")
+check(M:object("CameraHoldShield").Visible,"Camera hold did not isolate editing")
+M.downKeys.MouseButton2=false M.services.UserInputService.InputEnded:Fire({UserInputType=enum.UserInputType.MouseButton2})
+M:step(.016)
+check(not mh.ui.cameraLooking and M.services.UserInputService.MouseIconEnabled and M.services.UserInputService.MouseBehavior == enum.MouseBehavior.Default,"Right mouse release failed to restore menu pointer")
+check(not M.native.cameraInput.getRotationActivated(),"Released camera hold remained active")
+M.services.GuiService.MenuIsOpen=true M.downKeys.MouseButton2=true M:step(.016)
+check(not mh.ui.cameraLooking,"Native pause menu allowed camera hold")
+M.services.GuiService.MenuIsOpen=false M.downKeys.MouseButton2=false M:step(.016)
 local grip = M:object("Resize_1_1")
 grip.InputBegan:Fire({UserInputType=enum.UserInputType.MouseButton1,Position=vec(600,600)})
 M.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseMovement,Position=vec(760,700)})
@@ -643,8 +672,16 @@ check(mh.cfg.size.w == 720 and not mh.ui.window.Visible and not M.services.UserI
 M.camera.ViewportSize=vec(480,350,0,"Vector2") mh.ui:fit()
 check(mh.ui.window.Size.X.Offset <= 456 and mh.ui.window.Size.Y.Offset <= 326,"Small viewport bounds exceeded")
 mh:Destroy()
+-- Scrolling is enabled only for overflow, including after resize or tab switches.
+
 -- Transparent window opening, explicit OFF, state-based broken pallet removal.
 local W=fixture() local wh=W:load()
+W:object("Tab_Visuals").Activated:Fire()
+check(not wh.ui.body.ScrollingEnabled and wh.ui.body.ScrollBarThickness == 0,"Fitting page still scrolls")
+wh:set({"size"},{w=560,h=320}) wh.ui:fit()
+check(wh.ui.body.ScrollingEnabled and wh.ui.body.ScrollBarThickness > 0,"Overflow page cannot scroll")
+wh:set({"size"},{w=560,h=800}) wh.ui:fit()
+check(not wh.ui.body.ScrollingEnabled and wh.ui.body.CanvasPosition.Y == 0,"Enlarged page retained scroll range")
 local window=W.create("Model","Window",W.services.Workspace)
 local bottom=W.create("Part","Bottom",window,{Size=vec(4,.2,.5),CFrame=cf(8,0,-20),Transparency=1})
 W:tag(bottom,"window") W:step(.25)
@@ -704,6 +741,22 @@ eh:Destroy() E:assertClean()
 local D,dh,dm,dp=palletFixture(6.2)
 D:hold(false) D:step(.1) check(not D.dropRequests,"Reach exceeded the bounded allowance")
 dh:Destroy() D:assertClean()
+local Z=fixture() local zh=Z:load() zh.ui:setVisible(false)
+zh:set({"camera","zoom"},true)
+Z.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseWheel,Position=vec(0,0,-1)},false)
+check(Z.native.cameraInput.getZoomDelta() == 1,"Survivor scroll lock still returned zero")
+Z.native.cameraInput.resetInputForFrameEnd()
+check(Z.native.cameraInput.getZoomDelta() == 0,"One wheel event repeated on following frames")
+zh.ui:setVisible(true)
+Z.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseWheel,Position=vec(0,0,-1)},false)
+check(Z.native.cameraInput.getZoomDelta() == 0,"Menu scrolling altered camera zoom")
+zh.ui:setVisible(false) Z.player:SetAttribute("TofAimZoom",true)
+Z.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseWheel,Position=vec(0,0,-1)},false)
+check(Z.native.cameraInput.getZoomDelta() == 0,"Zoom input fought normal item aiming")
+Z.player:SetAttribute("TofAimZoom",nil) zh:set({"camera","zoom"},false)
+Z.services.UserInputService.InputChanged:Fire({UserInputType=enum.UserInputType.MouseWheel,Position=vec(0,0,-1)},false)
+check(Z.native.cameraInput.getZoomDelta() == 0,"Disabled zoom unlocked native input")
+zh:Destroy() Z:assertClean()
 -- Recorder handles cycles, nonfinite values, invalid bytes, bounded queues and final drains.
 local Q=fixture() local qh=Q:load() local rec=qh.recorder
 local cyclic={number=0/0,invalid=string.char(255),wide=string.rep("é",300)} cyclic.self=cyclic
@@ -712,6 +765,7 @@ check(rec.storage and rec.bytes > 0 and rec.failures == 0,"Recorder serializatio
 for i=1,1200 do qh:record("fixture.queue",{i=i,payload=string.rep("x",500)},false) end
 check(#rec.queue <= 384 and rec.dropped > 0,"Recorder queue unbounded")
 rec:finish("fixture-end")
+for _=1,12 do Q:step(.02) end
 check(#rec.queue == 0 and not rec.busy,"Final recorder flush failed to drain multiple parts")
 local manifest=Q.jsonValues[Q.files[rec.manifest]]
 check(manifest and manifest.state == "fixture-end" and manifest.bytes == rec.bytes,"Final manifest missing/replaced by checkpoint")
@@ -719,6 +773,25 @@ local total=0 for _,part in ipairs(manifest.parts) do
     check(#Q.files[part.name] == part.bytes,"Part length mismatch") total+=part.bytes
 end check(total == manifest.bytes,"Manifest total incorrect")
 qh:Destroy() Q:assertClean()
+local Y=fixture() local yh=Y:load()
+for i=1,200 do yh:record("fixture.old",{i=i},false) end
+Y.onWrite=function()
+    for i=1,400 do yh:record("fixture.concurrent-important",{i=i},true) end
+end
+yh.recorder:flush()
+check(#yh.recorder.queue > 0 and #yh.recorder.queue <= 384,"Concurrent writes lost or unbounded the new queue")
+yh.recorder:finish("yielded-write") for _=1,15 do Y:step(.02) end
+local savedConcurrent=0
+for path,body in pairs(Y.files) do
+    if path:match("VD_HUB_DIAG.*%.jsonl$") then
+        for row in body:gmatch("[^\n]+") do
+            local value=Y.jsonValues[row]
+            if value and value.kind == "fixture.concurrent-important" then savedConcurrent+=1 end
+        end
+    end
+end
+check(savedConcurrent == 384,"Writing an old detached batch consumed new priority events")
+yh:Destroy() Y:assertClean()
 local B=fixture() local bh=B:load() B.failWrite=true
 for _=1,5 do bh.recorder:flush() end
 check(not bh.recorder.storage and bh.active,"Storage failure did not isolate recorder from gameplay")
@@ -739,7 +812,8 @@ assert(U.env.loadstring(ub.source))()
 check(not U.httpCount and not U.queueCount and next(U.files) == nil,"Autoexec touched another game")
 print("PASS: overhaul config migration, explicit OFF modes, transparent window adornments, resize/save/clamp and cursor recovery;")
 print("      native pallet action, held-input conflicts, single request, acknowledgements, stun outcomes, bounded reach/rejection;")
-print("      recorder serialization, queue bounds, multiple-part final drain and storage failure isolation.")
+print("      recorder serialization, queue bounds, yielded-write isolation, multiple-part final drain and storage failure isolation;")
+print("      right-mouse camera hold/release, native pause yielding, survivor zoom input and overflow-only scrolling.")
 print("PASS: config validation/backup/false flags; complete bundle startup and UI creation; through-wall player outlines; real usernames;")
 print("      generator dedup/progress/top tags; menu isolation; gun/flashlight request routing; obstruction checks; manual empty shots;")
 print("      native perfect gen/heal/repeated checks; no-fall isolation; composed haste; idempotent module retries; camera ownership;")

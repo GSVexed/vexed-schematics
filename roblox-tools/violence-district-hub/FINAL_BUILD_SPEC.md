@@ -31,6 +31,10 @@ The reported failure is general: executing the hub leaves a visible, freely mova
 - Respect Roblox's own pause/menu cursor independently. This does not justify leaving the hub pointer active with its menu closed.
 - Test initial startup with saved open and closed states, repeated Right Shift use, HIDE, resizing, Alt-Tab, respawn, lobby/match changes, re-execution and unload.
 
+### Added during refinement
+
+The menu remains visible during a held right mouse camera-look gesture; release restores the editing pointer. Respect native pause/text UI and isolate editing during that hold. Match the approved preview's typography, restrained chrome, tab indicators and grouped controls. Disable both scrolling and the scrollbar whenever the active page fits; re-enable only for real overflow after resizing or page changes.
+
 ## Visuals
 
 | Target | Required presentation |

@@ -49,7 +49,7 @@ function Config.sanitize(raw)
     result.style.strength = finite(s.strength, result.style.strength, .05, 1)
     result.style.tagSize = math.floor(finite(s.tagSize, result.style.tagSize, 10, 24))
     result.style.distance = finite(s.distance, result.style.distance, 50, 1000000)
-    result.style.playerDistance = finite(s.playerDistance, s.distance or result.style.playerDistance, 50, 1000000)
+    result.style.playerDistance = finite(s.playerDistance, finite(s.distance, result.style.playerDistance, 50, 1000000), 50, 1000000)
     if type(a.skillCheck) ~= "boolean" then
         result.assist.skillCheck = a.generator == true or a.healing == true or a.special == true
     end

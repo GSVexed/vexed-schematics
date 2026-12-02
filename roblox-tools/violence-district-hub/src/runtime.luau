@@ -11,7 +11,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.1", active = true, S = S, player = player, env = env, scope = Scope.new(),
+local hub = {version = "2.0.0-rc.2", active = true, S = S, player = player, env = env, scope = Scope.new(),
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
@@ -76,8 +76,8 @@ function hub:isFocused()
     end
     return self.focused
 end
-function hub:module(names)
-    local object = S.Replicated:FindFirstChild("Modules")
+function hub:module(names,root)
+    local object = root or S.Replicated:FindFirstChild("Modules")
     for name in names:gmatch("[^.]+") do object = object and object:FindFirstChild(name) end
     if not object or not object:IsA("ModuleScript") then return nil end
     local record = self.modules[names]
@@ -165,7 +165,10 @@ function hub:GetReport()
     return {version = self.version, running = self.active, settings_source = self.configSource,
         capabilities = self.assist and self.assist.capabilities, actions = self.assist and self.assist.stats,
         highlights = self.visuals and self.visuals.highlightCount, errors = self.errors, errorMessages = self.errorMessages,
-        pallet = self.pallet and self.pallet.stats, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped}}
+        pallet = self.pallet and self.pallet.stats, palletSupported = self.pallet and self.pallet.capable == true, cameraInputSupported = self.camera and self.camera.ready == true, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped,failures = self.recorder.failures,
+            backoff = self.recorder.backoff,events = self.recorder.events,queue = #self.recorder.queue,
+            stepSeconds = self.recorder.cpu,recordSeconds = self.recorder.recordCpu,flushSeconds = self.recorder.flushSeconds,
+            maxStepSeconds = self.recorder.maxCpu,maxFlushSeconds = self.recorder.maxFlushSeconds}}
 end
 function hub:Destroy(reason)
     if not self.active then return end
@@ -191,6 +194,7 @@ local ok, failure = xpcall(function()
     hub.ui = Ui.mount(hub)
     hub.cursor = Cursor.mount(hub)
     hub.cursor:step()
+    hub.camera = Camera.mount(hub)
     hub.visuals = Visuals.mount(hub)
     hub.assist = Assist.mount(hub)
     hub.pallet = Pallet.mount(hub)
@@ -216,12 +220,14 @@ local ok, failure = xpcall(function()
     end, false, 4500, Enum.UserInputType.Keyboard)
     local renderName = "VexedVD_Render"
     local function prepareModules()
-        if hub.assist.moduleTask or (hub.assist.modulesReady and hub.pallet.capable) then return end
+        if hub.assist.moduleTask or (hub.assist.modulesReady and hub.pallet.capable and hub.camera.ready) then return end
         hub.assist.moduleTask = true
         task.spawn(function()
             local owner = hub.assist
             if not owner then return end
             local ready, err = pcall(owner.mountModules, owner)
+            local inputOk,inputErr = pcall(hub.camera.mountModule,hub.camera)
+            if not inputOk then hub:report("camera-input",inputErr) end
             local palletOk,palletErr = pcall(hub.pallet.mountModules,hub.pallet)
             if not palletOk then hub:report("pallet-modules",palletErr) end
             owner.moduleTask = false
