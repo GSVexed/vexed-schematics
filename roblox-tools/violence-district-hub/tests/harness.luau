@@ -266,7 +266,9 @@ local function fixture(options)
         end
         return parent
     end
-    F.gunRemote = remote("Items.Twist of Fate.Fire") F.flashRemote = remote("Items.Flashlight.Activate") F.lookRemote = remote("Game.UpdateCharacterLook")
+    F.gunRemote = remote("Items.Twist of Fate.Fire")
+    F.bulletRemote = remote("Items.Twist of Fate.VisualizeBullet")
+    F.flashRemote = remote("Items.Flashlight.Activate") F.lookRemote = remote("Game.UpdateCharacterLook")
     F.fallRemote = remote("Mechanics.Fall") F.genRemote = remote("Generator.SkillCheckEvent") F.healRemote = remote("Healing.SkillCheckEvent")
     F.scourgeRemote = remote("KillerPerks.kingscourge.KingScourgeStart") F.scourgeEnd = remote("KillerPerks.kingscourge.KingScourgeEnd")
     F.dropRemote = remote("Pallet.PalletDropEvent") F.dropAck = remote("Pallet.PalletDropAnim")
@@ -589,6 +591,15 @@ check(hub.assist.lastGunShot and hub.assist.lastGunShot.details.part == "UpperTo
         or hub.assist.lastGunShot and hub.assist.lastGunShot.details.part == "Torso",
     "Gun shot diagnostics missing selected native hit part")
 F.gunRemote.OnClientEvent:Fire("Shoot")
+F.bulletRemote.OnClientEvent:Fire(vec(0,2,0),vec(0,2,-30),800,"default",F.gun)
+check(hub.assist.lastGunShot.fireAcknowledged and hub.assist.lastGunShot.bulletVisualized,
+    "Native Shoot feedback and server bullet visualization were not correlated")
+check(not hub.assist.lastGunShot.hitReceipt,
+    "Bullet drawing was incorrectly treated as a server hit")
+F.gun:SetAttribute("tofHitAt",12.345)
+check(hub.assist.lastGunShot.hitReceipt,"Game-native tofHitAt marker did not confirm the shot")
+F:step(5.05)
+check(hub.assist.lastGunShot.outcomeLogged,"Gun outcome not recorded after five seconds")
 check(hub.assist.stats.gun == 1, "Gun aim not applied")
 check(hub.assist.lastGunShot.details.route == "visible-bodypart-and-native-direction-verified",
     "Gun submission skipped final native trajectory check")
@@ -619,6 +630,12 @@ F.killer.Team = {Name="Spectators"}
 F:fire(F.gunRemote, F.gun, originalDirection, 3)
 check(hub.assist.targetAudit.reason == "no-eligible-killer",
     "Unassisted shot did not explain missing eligible killer")
+check(hub.assist.lastGunShot and hub.assist.lastGunShot.details.route == "native-unassisted",
+    "Unassisted gun request lost weapon-specific hit tracking")
+F.gun:SetAttribute("tofHitAt",23.456)
+check(hub.assist.lastGunShot.hitReceipt,"Native unassisted shot lost game's actual hit marker")
+F:step(5.1)
+check(hub.assist.lastGunShot.outcomeLogged,"Unassisted shot final outcome not recorded")
 F.killer.Team = {Name="Killer"}
 hub.cfg.assist.gun = false F:fire(F.gunRemote, F.gun, originalDirection, 1)
 check(F.calls[#F.calls].args[2] == originalDirection, "Disabled aim still active")

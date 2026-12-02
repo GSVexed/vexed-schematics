@@ -11,7 +11,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.12", build="20261202i", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.13", build="20261202j", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT

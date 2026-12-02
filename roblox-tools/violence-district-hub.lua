@@ -1,4 +1,4 @@
--- Violence District Hub 2.0.0-rc.12
+-- Violence District Hub 2.0.0-rc.13
 -- Generated from violence-district-hub/src.
 
 local Config = (function()
@@ -220,9 +220,9 @@ env.VEXED_VD_BOOT = state
 for attempt=1,3 do
     if state.unloaded then break end
     local ok,body = pcall(function()
-        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.12.lua")
+        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v2.0.0-rc.13.lua")
     end)
-    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.12",1,true) then
+    if ok and type(body) == "string" and body:sub(1,57):find("Violence District Hub 2.0.0-rc.13",1,true) then
         local chunk,err = loadstring(body)
         if chunk then
             local ran,result = pcall(chunk)
@@ -1048,6 +1048,46 @@ function Assist.mount(hub)
         return character
     end
     self.validCharacter = validCharacter
+    self.gunShots = {}
+    function self:watchGun(item)
+        if item == self.trackedGun then return end
+        if self.gunWatchScope then self.gunWatchScope:destroy() self.gunWatchScope = nil end
+        self.trackedGun = nil
+        if typeof(item) ~= "Instance" then return end
+        local watch = scope:child()
+        self.gunWatchScope, self.trackedGun = watch, item
+        local prior = item:GetAttribute("tofHitAt")
+        watch:connect(item.AttributeChanged, function(name)
+            if name ~= "tofHitAt" then return end
+            local value = item:GetAttribute("tofHitAt")
+            if value == prior then return end
+            prior = value
+            local found, elapsed
+            for i = #self.gunShots, 1, -1 do
+                local candidate = self.gunShots[i]
+                local age = os.clock() - candidate.at
+                if candidate.item == item and age >= 0 and age <= 5 and not candidate.hitReceipt then
+                    found, elapsed = candidate, age
+                    candidate.hitReceipt = true
+                    break
+                end
+            end
+            hub:record("aim.gun-hit-receipt",{attribute = "tofHitAt",value = value,
+                correlated = found ~= nil, elapsed = elapsed,
+                target = found and found.details.target or nil,
+                charge = found and found.details.charge or nil},true)
+        end)
+    end
+    function self:newGunShot(item, charge)
+        self:watchGun(item)
+        local shot = {item = item, at = os.clock(), details = {charge = charge,
+            route = "native-unassisted"}, hitReceipt = false,
+            fireAcknowledged = false, bulletVisualized = false}
+        self.lastGunShot = shot
+        self.gunShots[#self.gunShots + 1] = shot
+        if #self.gunShots > 16 then table.remove(self.gunShots, 1) end
+        return shot
+    end
     function self:observeController(controller)
         if type(controller)~="table" or controller.character~=hub.player.Character then return end
         self.controller=controller
@@ -1211,9 +1251,12 @@ function Assist.mount(hub)
             end
         elseif remote == self.remotes.gunFire and enabled("gun") and not hub.cfg.menuVisible then
             local character = validCharacter()
-            -- Every physical gun request starts a new, independently observable shot.
-            self.lastGunShot = nil
-            if character and typeof(args[1]) == "Instance" and args[1]:IsDescendantOf(character) and typeof(args[2]) == "Vector3" then
+            -- Track every physical firing attempt, including unassisted ones,
+            -- using the game's own weapon hit-marker attribute.
+            local validGun = character and typeof(args[1]) == "Instance"
+                and args[1]:IsDescendantOf(character) and typeof(args[2]) == "Vector3"
+            local gunShot = validGun and self:newGunShot(args[1],args[3]) or nil
+            if validGun then
                 local target = self:target("gun")
                 if target then
                     local direction = target.direction
@@ -1249,7 +1292,7 @@ function Assist.mount(hub)
                         targetSize = target.part.Size,usedFallback = target.usedFallback == true,
                         estimatedOrigin = target.origin,selectedScore = target.selectedScore,
                         route = "visible-bodypart-and-native-direction-verified"}
-                    self.lastGunShot = {at = os.clock(), details = details}
+                    gunShot.details = details
                     hub:record("aim.shot-submission",details,true)
                     return false, true
                 end
@@ -1353,7 +1396,9 @@ function Assist.mount(hub)
     end
     self.hubError=function(key,err) hub:report(key,err) end
     self.capabilities.network=hub:api("hookfunction") ~= nil
-    local paths = {gunFire = "Items.Twist of Fate.Fire", flashActivate = "Items.Flashlight.Activate",
+    local paths = {gunFire = "Items.Twist of Fate.Fire",
+        gunVisualize = "Items.Twist of Fate.VisualizeBullet",
+        flashActivate = "Items.Flashlight.Activate",
         look = "Game.UpdateCharacterLook", fall = "Mechanics.Fall", generator = "Generator.SkillCheckEvent",
         healing = "Healing.SkillCheckEvent", scourge = "KillerPerks.kingscourge.KingScourgeStart",
         scourgeEnd = "KillerPerks.kingscourge.KingScourgeEnd", genResult = "Generator.SkillCheckResultEvent",
@@ -1384,11 +1429,39 @@ function Assist.mount(hub)
                 elseif key == "gunFire" then observer:connect(remote.OnClientEvent,function(...)
                     local shot = self.lastGunShot
                     local age = shot and (os.clock() - shot.at) or nil
+                    local associated = shot and age >= 0 and age <= 2
+                    if associated then shot.fireAcknowledged = true end
                     hub:record("aim.gun-feedback",{arguments=table.pack(...),
-                        relatedShot = shot and age >= 0 and age <= 2 and {target = shot.details.target,
+                        relatedShot = associated and {target = shot.details.target,
                             part = shot.details.part,charge = shot.details.charge,elapsed = age} or nil,
-                        note = "Gun fired response does not prove a server hit"},true)
+                        note = "Shoot acknowledges firing, not a confirmed hit"},true)
                 end)
+                elseif key == "gunVisualize" then observer:connect(remote.OnClientEvent,
+                    function(startPos,endPos,speed,visualType,gunInstance)
+                        local character = hub.player.Character
+                        if typeof(gunInstance) ~= "Instance" or not character
+                            or not gunInstance:IsDescendantOf(character)
+                            or typeof(startPos) ~= "Vector3" or typeof(endPos) ~= "Vector3" then return end
+                        local shot = self.lastGunShot
+                        local age = shot and os.clock() - shot.at or nil
+                        local associated = shot and age >= 0 and age <= 2
+                        local distanceToTarget
+                        if associated and typeof(shot.details.targetPosition) == "Vector3" then
+                            local pathVector = endPos - startPos
+                            local lengthSquared = pathVector:Dot(pathVector)
+                            if lengthSquared > .0001 then
+                                local t = math.clamp((shot.details.targetPosition - startPos):Dot(pathVector) / lengthSquared,0,1)
+                                distanceToTarget = (shot.details.targetPosition - (startPos + pathVector*t)).Magnitude
+                            end
+                        end
+                        if associated then shot.bulletVisualized = true end
+                        hub:record("aim.bullet-visualized",{start = startPos,finish = endPos,
+                            projectileSpeed = speed,visualType = visualType,
+                            correlated = associated == true, elapsed = age,
+                            distanceToSnapshotTarget = distanceToTarget,
+                            target = associated and shot.details.target or nil,
+                            charge = associated and shot.details.charge or nil},true)
+                    end)
                 elseif key == "scourgeEnd" then observer:connect(remote.OnClientEvent, function(_, token, character)
                     if self.challenge and self.challenge.kind == "special" and self.challenge.token == token and character == hub.player.Character then self.challenge = nil end
                 end) end
@@ -1492,6 +1565,17 @@ function Assist.mount(hub)
         self.modulesReady = animations ~= nil and vault ~= nil and fov ~= nil and facing ~= nil
     end
     function self:observeOutcome(now)
+        for _, shot in ipairs(self.gunShots) do
+            if not shot.outcomeLogged and now - shot.at >= 5 then
+                shot.outcomeLogged = true
+                hub:record("aim.shot-outcome",{charge=shot.details.charge,
+                    target=shot.details.target,route=shot.details.route,
+                    fireAcknowledged=shot.fireAcknowledged,
+                    bulletVisualized=shot.bulletVisualized,
+                    hitReceipt=shot.hitReceipt,
+                    meaning="tofHitAt marks native hit feedback; no marker does not prove a miss"},true)
+            end
+        end
         local target = self.observedTarget
         if not target then return end
         if not target.object.Parent or now > target.untilAt then self.observedTarget = nil return end
@@ -2705,7 +2789,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.12", build="20261202i", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.13", build="20261202j", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
