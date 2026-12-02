@@ -43,3 +43,5 @@ The Ranked entry place exposed a separate native menu bootstrap failure before i
 Fixtures reproduce a cold lobby, check that no native gameplay modules or network/camera changes occur, preserve native first-ScreenGui discovery, and then verify delayed attachment when a round starts. These changes remove avoidable interference; the precise cause of the original native startup exception was not conclusively isolated by the later method probes.
 
 The rc.1/rc.2 URLs on main are retired forwarding loaders so a previously queued teleport cannot reintroduce either incompatible startup. Their original complete sources remain in their immutable release commits. The current alias and installed bootstrap target rc.3.
+
+The replacement loader was installed and its exact bytes verified. The failed native Ranked startup was recovered in the existing lobby, then the user performed a fresh Ranked-lobby entry and confirmed that the menu, perks and items looked normal. This validates the reported lobby regression; match-only movement/aim/pallet/skill-check outcomes remain separate tests.
