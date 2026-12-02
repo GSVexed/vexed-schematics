@@ -1,8 +1,4 @@
--- Violence District Hub 2.0.0-rc.2
--- Retired lobby-incompatible candidate; forward to the reviewed replacement.
+-- Violence District Hub 2.0.0-rc.2 (retired loader)
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 6739698191 then return end
-local env=type(getgenv)=="function" and getgenv() or _G
-local hub=env.VEXED_VD_HUB
-if hub and hub.active and hub.version == "2.0.0-rc.3" then return hub end
-return assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/94cfcf95cfc86bc0670ac1caf2eb953c564d5004/roblox-tools/violence-district-hub-v2.0.0-rc.3.lua")))()
+return assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/f8b9582c4cfd112540897afe0e9daf3308fc5165/roblox-tools/violence-district-hub-v2.0.0-rc.5.lua")))()
