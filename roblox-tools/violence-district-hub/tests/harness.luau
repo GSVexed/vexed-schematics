@@ -230,7 +230,7 @@ local function fixture(options)
         CameraSubject = F.character:FindFirstChildOfClass("Humanoid"), Focus = cf(), CameraType = enum.CameraType.Custom, ViewportSize = vec(1000, 800, 0, "Vector2")})
     function F.camera:WorldToViewportPoint(position) return vec(500 + position.X * 10, 400 - position.Y, 40), true end
     S.Workspace.CurrentCamera = F.camera
-    function S.Workspace:Raycast() return F.wall and {Instance = F.wall} or nil end
+    function S.Workspace:Raycast(origin, direction, params) F.lastRayFilter = params and params.FilterDescendantsInstances return F.wall and {Instance = F.wall} or nil end
     local tags = S.CollectionService
     tags.added, tags.removed, tags.lists = {}, {}, {}
     function tags:GetTagged(name) return self.lists[name] or {} end
@@ -270,7 +270,7 @@ local function fixture(options)
         vault = {evaluate = function(_, snapshot) return false, snapshot.blocked and "locked" or "distance", 0 end},
         fov = {IsOverrideActive = function() return F.nativeOverride == true end, IsTweening = function() return F.nativeTween == true end},
         facing = {request = function(_, direction) F.facingDirection = direction end},
-        effects = {aimDirection = function(_, cameraFrame) F.nativeAimUsed = true F.lastNativeAimFrame=cameraFrame return vec(.02, .04, -1).Unit end},
+        effects = {aimDirection = function(_, cameraFrame) F.nativeAimUsed = true F.nativeAimCalls = (F.nativeAimCalls or 0) + 1 F.lastNativeAimFrame=cameraFrame return vec(.02, .04, -1).Unit end},
     }
     F.native.proximity = {new = function(ctx)
         local proximity = {state = {},ctx = ctx}
@@ -571,12 +571,24 @@ hub.ui:setVisible(false) F:step(.25)
 check(entries[F.enemy].highlight.Parent and not hub.ui.window.Visible, "Hiding the menu hid gameplay features")
 hub.cfg.assist.gun = true
 local originalDirection = vec(0, 0, -1)
+local beforeNativeCalls = F.nativeAimCalls or 0
 F:fire(F.gunRemote, F.gun, originalDirection, 3, nil)
 check(F.nativeAimUsed and F.calls[#F.calls].args[3] == 3 and F.calls[#F.calls].args.n == 4, "Aim changed charge/item or lost nil arguments")
+check(F.nativeAimCalls == beforeNativeCalls + 1, "Gun reselected an aim target through patched native direction")
+check(F.lastRayFilter and #F.lastRayFilter == 1 and F.lastRayFilter[1] == F.character,
+    "Gun raycast incorrectly ignores allied survivors")
+check(hub.assist.lastGunShot and hub.assist.lastGunShot.details.part == "UpperTorso"
+        or hub.assist.lastGunShot and hub.assist.lastGunShot.details.part == "Torso",
+    "Gun shot diagnostics missing selected native hit part")
+F.gunRemote.OnClientEvent:Fire("Shoot")
 check(hub.assist.stats.gun == 1, "Gun aim not applied")
 F.wall = F.create("Part", "Wall", F.services.Workspace, {Size = vec(2, 2, 2)})
 F:fire(F.gunRemote, F.gun, originalDirection, 2)
 check(F.calls[#F.calls].args[2] == originalDirection and hub.assist.stats.gun == 1, "Aim selected through a wall")
+F.wall = F.ally:FindFirstChild("Head")
+F:fire(F.gunRemote, F.gun, originalDirection, 2)
+check(F.calls[#F.calls].args[2] == originalDirection and hub.assist.stats.gun == 1,
+    "A survivor body blocking the path still allowed redirected gun aim")
 F.wall = nil
 hub.cfg.assist.gun = false F:fire(F.gunRemote, F.gun, originalDirection, 1)
 check(F.calls[#F.calls].args[2] == originalDirection, "Disabled aim still active")

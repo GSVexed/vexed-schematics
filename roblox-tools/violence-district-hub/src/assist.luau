@@ -98,15 +98,22 @@ function Assist.mount(hub)
                     if onScreen and point.Z > 0 and score <= hub.cfg.assist.radius and delta.Magnitude > .01 and delta.Magnitude <= range then
                         local params = RaycastParams.new()
                         params.FilterType, params.IgnoreWater = Enum.RaycastFilterType.Exclude, true
+                        -- The gun projectile can collide with allied survivors.
+                        -- Ignoring them here can create an apparent clear shot the
+                        -- server treats as hitting another character.
                         local ignore = {own}
-                        for _, other in ipairs(S.Players:GetPlayers()) do
-                            if other ~= player and other.Character then ignore[#ignore + 1] = other.Character end
+                        if kind ~= "gun" then
+                            for _, other in ipairs(S.Players:GetPlayers()) do
+                                if other ~= player and other.Character then ignore[#ignore + 1] = other.Character end
+                            end
                         end
                         params.FilterDescendantsInstances = ignore
                         local hit = S.Workspace:Raycast(origin, delta, params)
                         if not hit or hit.Instance:IsDescendantOf(character) then
                             if not bestScore or score < bestScore then
-                                best, bestScore = {part = aim, character = character, player = player, humanoid = humanoid, direction = delta.Unit}, score
+                                best, bestScore = {part = aim, character = character, player = player,
+                                    humanoid = humanoid, direction = delta.Unit, origin = origin,
+                                    distance = delta.Magnitude}, score
                             end
                         end
                     end
@@ -163,22 +170,35 @@ function Assist.mount(hub)
             end
         elseif remote == self.remotes.gunFire and enabled("gun") and not hub.cfg.menuVisible then
             local character = validCharacter()
+            -- Every physical gun request starts a new, independently observable shot.
+            self.lastGunShot = nil
             if character and typeof(args[1]) == "Instance" and args[1]:IsDescendantOf(character) and typeof(args[2]) == "Vector3" then
                 local target = self:target("gun")
                 if target then
-                    local effects = self.modules.effects
                     local direction = target.direction
-                    if effects and type(effects.aimDirection) == "function" then
-                        local camera = S.Workspace.CurrentCamera
-                        local good, nativeDirection = pcall(effects.aimDirection, character, CFrame.lookAt(camera.CFrame.Position, target.part.Position))
-                        if good and typeof(nativeDirection) == "Vector3" and nativeDirection.Magnitude > .001
-                            and nativeDirection.Magnitude < math.huge then direction = nativeDirection.Unit end
+                    local camera = S.Workspace.CurrentCamera
+                    -- Call the captured ORIGINAL native direction function. The
+                    -- patched function reselects a target; invoking it during
+                    -- FireServer could silently change the target a second time.
+                    local originalAim = self.native.aim
+                    if type(originalAim) == "function" and camera then
+                        local ok, result = pcall(originalAim, character, CFrame.lookAt(camera.CFrame.Position, target.part.Position))
+                        if ok and typeof(result) == "Vector3" and result.Magnitude > .001
+                            and result.Magnitude < math.huge then direction = result.Unit end
                     end
                     args[2] = direction self.stats.gun = self.stats.gun + 1
                     self.observedTarget = {object = target.character,untilAt = os.clock()+5,nextAt = 0,kind = "gun"}
-                    hub:record("aim.shot-submission",{target = target.character,charge = args[3],direction = direction,carrying = target.character:GetAttribute("IsCarrying")},true)
+                    local details = {target = target.character,part = target.part.Name,charge = args[3],
+                        direction = direction,origin = target.origin,distance = target.distance,
+                        targetPosition = target.part.Position,targetVelocity = target.part.AssemblyLinearVelocity,
+                        carrying = target.character:GetAttribute("IsCarrying"),route = "single-native-aim"}
+                    self.lastGunShot = {at = os.clock(), details = details}
+                    hub:record("aim.shot-submission",details,true)
                     return false, true
                 end
+                hub:record("aim.shot-unassisted",{reason = "no-visible-unblocked-killer",charge = args[3]},true)
+            else
+                hub:record("aim.shot-unassisted",{reason = "invalid-weapon-or-character"},true)
             end
         elseif remote == self.remotes.look and enabled("flashlight") and self.flashPart and self.flashPart.Parent then
             if (self.flashPart:GetAttribute("remaining") or 0) > 0 and typeof(args[6]) == "Vector3" then
@@ -301,7 +321,12 @@ function Assist.mount(hub)
                 elseif key == "healing" then observer:connect(remote.OnClientEvent, function(_, token, character) challenge("healing", token, character) end)
                 elseif key == "scourge" then observer:connect(remote.OnClientEvent, function(_, _, _, token, character) challenge("special", token, character) end)
                 elseif key == "gunFire" then observer:connect(remote.OnClientEvent,function(...)
-                    hub:record("aim.gun-feedback",{arguments=table.pack(...)},true)
+                    local shot = self.lastGunShot
+                    local age = shot and (os.clock() - shot.at) or nil
+                    hub:record("aim.gun-feedback",{arguments=table.pack(...),
+                        relatedShot = shot and age >= 0 and age <= 2 and {target = shot.details.target,
+                            part = shot.details.part,charge = shot.details.charge,elapsed = age} or nil,
+                        note = "Gun fired response does not prove a server hit"},true)
                 end)
                 elseif key == "scourgeEnd" then observer:connect(remote.OnClientEvent, function(_, token, character)
                     if self.challenge and self.challenge.kind == "special" and self.challenge.token == token and character == hub.player.Character then self.challenge = nil end
