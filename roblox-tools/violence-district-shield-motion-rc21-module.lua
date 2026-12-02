@@ -13,6 +13,7 @@ function M.mount(hub)
         stage="preparing",last="No shield attempt observed",lastAge=nil,
         configPatched=false,motionTablePatched=false,serverEarlyReceipt=false,
         cooldownRaw=nil,cooldownOrigin="not-observed",cooldownReceivedAt=nil,burstFinishedAge=nil,
+        nextCooldownSample=0,cooldownSamples=0,lastCooldownBar=nil,firstBarFullAt=nil,barSeenEmpty=false,
         nextGc=0,liveGuardCount=0,liveCueCount=0,liveRampCount=0,liveBurstCount=0,scanCount=0,scanCandidates=0,
         nativePatches=setmetatable({},{__mode="k"}),introspectionError=nil}
     local function settings()
@@ -151,6 +152,10 @@ function M.mount(hub)
                     self.cooldownRaw=serverValue
                     self.cooldownOrigin="RushResult argument 2"
                     self.cooldownReceivedAt=nowAck
+                    self.nextCooldownSample=nowAck
+                    self.cooldownSamples=0
+                    self.firstBarFullAt=nil
+                    self.barSeenEmpty=false
                 end
                 hub:record("shield.cooldown-server-feedback",{
                     numeric=validNumber(serverValue),
@@ -225,11 +230,30 @@ function M.mount(hub)
         self.nextGc=now+4.5
         local enabled,selected=settings()
         local motion=motionEnabled()
+        local d=debug
+        -- Restore only the scoped native closures whose individual options
+        -- were disabled; do not leave a stale 3s ramp / 4s burst behind.
+        for fn,entries in pairs(self.nativePatches) do
+            for idx,entry in pairs(entries) do
+                local keep=(entry.kind=="ramp" or entry.kind=="burst") and motion
+                    or (entry.kind=="guard" or entry.kind=="cue") and enabled and selected<3
+                if not keep then
+                    if d and type(d.getupvalue)=="function" and type(d.setupvalue)=="function" then
+                        local okNow,current=pcall(d.getupvalue,fn,idx)
+                        if okNow and current==entry.last then
+                            pcall(d.setupvalue,fn,idx,entry.original)
+                        end
+                    end
+                    entries[idx]=nil
+                end
+            end
+            if not next(entries) then self.nativePatches[fn]=nil end
+        end
         if ((not enabled or selected>=3) and not motion) or not hub:roundActive() then
+            self.liveGuardCount,self.liveCueCount,self.liveRampCount,self.liveBurstCount=0,0,0,0
             return
         end
         local getGC=hub:api("getgc")
-        local d=debug
         if not getGC or not d or type(d.getinfo)~="function"
             or type(d.getconstants)~="function"
             or type(d.getupvalues)~="function"
@@ -335,12 +359,42 @@ function M.mount(hub)
             guard=counts.guard,cue=counts.cue,ramp=counts.ramp,burst=counts.burst,
             candidates=candidates,scanned=checked},false)
     end
+    -- ItemFrame's Bar is the recharge UI, distinct from the rush-stun
+    -- readiness billboard. Observe bounded samples after server RushResult.
+    -- This never writes the cooldown bar or assumes it uses shield-specific
+    -- data if the player switches items.
+    function o:observeCooldown(now)
+        if not self.cooldownReceivedAt or now-self.cooldownReceivedAt>75
+            or now<self.nextCooldownSample then return end
+        self.nextCooldownSample=now+2
+        local playerGui=hub.player:FindFirstChildOfClass("PlayerGui")
+        local item=playerGui and playerGui:FindFirstChild("ItemFrame",true)
+        local gui=item and (item:FindFirstChild("Gui",true) or item:FindFirstChild("Gui-mob",true))
+        local bar=gui and gui:FindFirstChild("Bar",true)
+        if not bar or not bar:IsA("GuiObject") then return end
+        local progress=bar.Size.X.Scale
+        local age=now-self.cooldownReceivedAt
+        self.cooldownSamples+=1
+        self.lastCooldownBar=progress
+        if progress<.5 then self.barSeenEmpty=true end
+        if self.barSeenEmpty and progress>=.98 and not self.firstBarFullAt then
+            self.firstBarFullAt=age
+            hub:record("shield.cooldown-itembar-filled",{
+                afterAck=age,serverReplyValue=self.cooldownRaw,
+                note="UI completion only; possible unrelated equipped item"},true)
+        end
+        hub:record("shield.cooldown-itembar",{
+            sinceAccepted=age,scale=progress,barVisible=bar.Visible,
+            serverReplyValue=self.cooldownRaw,source="ItemFrame.Gui.Bar",
+            itemSpecific=false},false)
+    end
     function o:step(now)
         if now<self.next then return end
         self.next=now+.1
         self:patch(now)
         self:patchNativeClosures(now)
         self:bind(now)
+        self:observeCooldown(now)
         local a=self.rush
         if a and (a.character~=hub.player.Character or
             (a.ended and now-a.endAt>1) or (a.ackAt and now-a.ackAt>37)) then self.rush=nil end
@@ -383,6 +437,8 @@ function M.mount(hub)
             burstDurationTarget=motionEnabled() and 4 or 3,
             liveRampPatches=self.liveRampCount,liveBurstPatches=self.liveBurstCount,
             serverCooldownValue=self.cooldownRaw,cooldownSource=self.cooldownOrigin,
+            cooldownUiSamples=self.cooldownSamples,lastCooldownBarScale=self.lastCooldownBar,
+            cooldownUiFilledAfterAck=self.firstBarFullAt,
             serverEarlyFeedback=self.serverEarlyReceipt,earlyServerFeedback=self.serverEarlyReceipt,
             lastBurstFeedbackAge=self.burstFinishedAge,
             nativeGuiWrites=self.uiWrites,lastOutcome=self.last,lastStunAge=self.lastAge,
