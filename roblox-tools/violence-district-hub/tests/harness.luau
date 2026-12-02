@@ -111,7 +111,8 @@ local function fixture(options)
                 return vec(self.values.Size.X.Scale * size.X + self.values.Size.X.Offset, self.values.Size.Y.Scale * size.Y + self.values.Size.Y.Offset, 0, "Vector2")
             end
             if key == "Position" and (self.values.ClassName == "Part" or self.values.ClassName == "MeshPart") then return self.values.CFrame.Position end
-            return self.values[key] ~= nil and self.values[key] or methods[key]
+            if self.values[key] ~= nil then return self.values[key] end
+            return methods[key]
         end, __newindex = function(self, key, value)
             local old = self.values[key]
             if key == "Parent" and old ~= value then
@@ -136,6 +137,9 @@ local function fixture(options)
         F.services[name] = create(name, name, F.game)
     end
     local S = F.services
+    F.originalMouseEnabled = options.freeCursor == true
+    F.originalMouseBehavior = options.freeCursor and enum.MouseBehavior.Default or enum.MouseBehavior.LockCenter
+    S.UserInputService.MouseIconEnabled, S.UserInputService.MouseBehavior = F.originalMouseEnabled, F.originalMouseBehavior
     S.RunService.Heartbeat = signal() S.RunService.render = {}
     function S.RunService:BindToRenderStep(name, _, fn) self.render[name] = fn end
     function S.RunService:UnbindFromRenderStep(name) self.render[name] = nil end
@@ -296,6 +300,8 @@ local function fixture(options)
     function F:assertClean()
         check(next(S.RunService.render) == nil and next(S.ContextActionService.actions) == nil, "Render/key listeners survived unload")
         check(not S.Workspace:FindFirstChild("VexedVD_Visuals") and not self.pg:FindFirstChild("VexedVD_Hub"), "UI survived unload")
+        check(S.UserInputService.MouseIconEnabled == self.originalMouseEnabled and S.UserInputService.MouseBehavior == self.originalMouseBehavior,
+            "Menu cursor state survived unload")
     end
     return F
 end
@@ -339,6 +345,21 @@ local hub = F:load()
 check(hub and hub.active, "Hub startup failed")
 F:step(.25)
 check(next(hub.errors) == nil, "Runtime reported an error during startup")
+local input = F.services.UserInputService
+check(input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.Default and F:button("HIDE").Modal, "Open menu did not show and release the cursor")
+input.MouseIconEnabled, input.MouseBehavior = false, enum.MouseBehavior.LockCenter F:step(.016)
+check(input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.Default, "Game cursor lock overrode the open menu")
+local function menuKey()
+    F.services.ContextActionService.actions.VexedVD_MenuKey.fn("VexedVD_MenuKey", enum.UserInputState.Begin)
+end
+menuKey()
+check(not hub.ui.window.Visible and not input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.LockCenter and not F:button("HIDE").Modal,
+    "Right Shift did not hide the cursor and restore game mouse lock")
+menuKey()
+check(hub.ui.window.Visible and input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.Default, "Right Shift did not restore a usable menu cursor")
+F:button("HIDE").Activated:Fire()
+check(not input.MouseIconEnabled and input.MouseBehavior == enum.MouseBehavior.LockCenter, "HIDE button did not restore the game cursor")
+menuKey()
 check(hub.assist.capabilities.network and hub.assist.capabilities.fastVault and hub.assist.capabilities.haste, "Native support not attached")
 local entries = hub.visuals.entries
 check(entries[F.character] == nil and entries[F.enemy] and entries[F.ally], "Player filtering")
@@ -534,8 +555,18 @@ R:step(.1) recovery:Destroy() R:assertClean()
 local N = fixture({noHook = true}) local unsupported = N:load()
 check(unsupported.active and not unsupported.assist.capabilities.network and not unsupported:canEnable({"assist", "gun"}, true), "Unavailable hook was presented as supported")
 unsupported:Destroy() N:assertClean()
+local C = fixture({freeCursor = true}) local cursor = C:load()
+cursor.ui:setVisible(false)
+check(C.services.UserInputService.MouseIconEnabled and C.services.UserInputService.MouseBehavior == enum.MouseBehavior.Default,
+    "Closing the hub disabled a cursor belonging to the game's own menu")
+cursor.ui:setVisible(true)
+local prior = cursor
+cursor = C:load()
+check(not prior.active and cursor.active and C.services.UserInputService.MouseIconEnabled, "Re-execution lost the open cursor state")
+cursor:Destroy() C:assertClean()
 print("PASS: config validation/backup/false flags; complete bundle startup and UI creation; through-wall player outlines; real usernames;")
 print("      generator dedup/progress/top tags; menu isolation; gun/flashlight request routing; obstruction checks; manual empty shots;")
 print("      native perfect gen/heal/repeated checks; no-fall isolation; composed haste; idempotent module retries; camera ownership;")
 print("      saved-state re-execution; streamed target recovery; other-game guard; late modules; third-party hook preservation and clean unload.")
 print("      compact pages; colour presets; slider save fallback; focus-safe native input fallback; save retry; current roles; replaced remotes.")
+print("      menu cursor show/unlock; Right Shift/HIDE restoration; lock recovery; existing menu cursor preservation; cursor cleanup on re-execute/unload.")

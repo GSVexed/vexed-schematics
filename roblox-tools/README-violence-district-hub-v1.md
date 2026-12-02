@@ -1,12 +1,18 @@
-# Violence District Hub 1.1.0
+# Violence District Hub 1.1.1
 
 Self-contained Potassium/Luau client build for universe `6739698191`, developed against the user's verified place-version 11007 capture. It returns before creating UI, hooks or files in other games. No in-game decompilation, heap scanning, third-party UI library or background PC task is used.
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v1.1.0.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/violence-district-hub-v1.1.1.lua"))()
 ```
 
 Right Shift opens/hides the compact menu. The key is changeable. Hiding the menu leaves enabled features running. Re-execution first retires the previous hub instance and restores the saved preferences. A new Roblox client/server session still needs the loader executed again.
+
+## 1.1.1 menu cursor fix
+
+Opening the menu immediately shows and unlocks the mouse pointer, with a modal menu button and a late render update to recover if the game relocks it. Right Shift, HIDE and unload restore the mouse settings from before the menu opened. In a match that returns the hidden, locked cursor; in a lobby or game menu it preserves an already-visible cursor. The same handling applies to saved menu visibility on startup and re-execution.
+
+The integration fixtures cover mouse visibility/unlock, game lock recovery while the menu is open, both closing paths, existing visible cursors and restoration during unload/re-execution. Native rendering still requires live validation.
 
 ## 1.1 usability and reliability update
 

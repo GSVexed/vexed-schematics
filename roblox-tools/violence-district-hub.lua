@@ -1,4 +1,4 @@
--- Violence District Hub 1.1.0
+-- Violence District Hub 1.1.1
 -- Generated from violence-district-hub/src.
 
 local Config = (function()
@@ -1091,7 +1091,19 @@ function Ui.mount(hub)
     function self:setVisible(value)
         if not value then self:finishInteractions() end
         window.Visible = value
+        self:updateMouse()
         hub:set({"menuVisible"}, value)
+    end
+    function self:updateMouse()
+        local open = hub.active and window.Visible
+        close.Modal = open
+        if open then
+            hub:writeOwned(S.Input, "MouseBehavior", Enum.MouseBehavior.Default)
+            hub:writeOwned(S.Input, "MouseIconEnabled", true)
+        else
+            hub:restoreOwned(S.Input, "MouseBehavior")
+            hub:restoreOwned(S.Input, "MouseIconEnabled")
+        end
     end
     function self:finishInteractions()
         self.slider = nil
@@ -1133,6 +1145,7 @@ function Ui.mount(hub)
     end)
     draw()
     window.Visible = hub.cfg.menuVisible
+    self:updateMouse()
     self:fit()
     return self
 end
@@ -1152,7 +1165,7 @@ local S = {Players = game:GetService("Players"), Replicated = game:GetService("R
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "1.1.0", active = true, S = S, player = player, env = env, scope = Scope.new(),
+local hub = {version = "1.1.1", active = true, S = S, player = player, env = env, scope = Scope.new(),
     errors = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 function hub:api(name)
@@ -1341,6 +1354,8 @@ local ok, failure = xpcall(function()
     end
     S.Run:BindToRenderStep(renderName, Enum.RenderPriority.Last.Value + 5, function(delta)
         if not hub.active then return end
+        local mouseOk, mouseErr = pcall(hub.ui.updateMouse, hub.ui)
+        if not mouseOk then hub:report("menu-cursor", mouseErr) end
         local cameraOk, err = pcall(hub.cameraStep, hub)
         if not cameraOk then hub:report("camera", err) end
         local skillOk, skillErr = pcall(hub.assist.skill, hub.assist, delta, os.clock())

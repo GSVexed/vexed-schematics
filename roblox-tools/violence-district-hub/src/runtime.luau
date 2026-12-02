@@ -10,7 +10,7 @@ local S = {Players = game:GetService("Players"), Replicated = game:GetService("R
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "1.1.0", active = true, S = S, player = player, env = env, scope = Scope.new(),
+local hub = {version = "1.1.1", active = true, S = S, player = player, env = env, scope = Scope.new(),
     errors = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 function hub:api(name)
@@ -199,6 +199,8 @@ local ok, failure = xpcall(function()
     end
     S.Run:BindToRenderStep(renderName, Enum.RenderPriority.Last.Value + 5, function(delta)
         if not hub.active then return end
+        local mouseOk, mouseErr = pcall(hub.ui.updateMouse, hub.ui)
+        if not mouseOk then hub:report("menu-cursor", mouseErr) end
         local cameraOk, err = pcall(hub.cameraStep, hub)
         if not cameraOk then hub:report("camera", err) end
         local skillOk, skillErr = pcall(hub.assist.skill, hub.assist, delta, os.clock())
