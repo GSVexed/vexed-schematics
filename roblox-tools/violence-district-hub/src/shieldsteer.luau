@@ -286,14 +286,17 @@ function ShieldSteer.mount(hub)
             end
         end
 
-        -- Slight +7% normal-phase request (previously 4%), same +3% charged.
-        -- Root velocity is independently observed; the server can reconcile.
-        -- Never modify colliders, stop reasons or post-impact force.
+        -- Two separate mild speed requests: +7% native normal ram, +5%
+        -- native charged burst (previously +3%). Preserve native heading,
+        -- collision ownership and authoritative wall/charged stop semantics.
+        -- Physical movement is independently observed: server acceptance
+        -- of either local constraint write is never assumed.
         local normalMultiplier=1.07
-        local maxSpeed=charged and 23 or 18.9
+        local chargedMultiplier=1.05
+        local maxSpeed=charged and 23.4 or 18.9
         local rampCorrectedSpeed
         local boosted=hub.cfg.assist.shieldSteer
-            and math.min(baseSpeed*(charged and 1.03 or normalMultiplier),maxSpeed)
+            and math.min(baseSpeed*(charged and chargedMultiplier or normalMultiplier),maxSpeed)
             or baseSpeed
         -- Preserve the native 10-to-17 ramp reference over 3 seconds with
         -- a small forward request; server-accepted speed is not assumed.
@@ -356,6 +359,7 @@ function ShieldSteer.mount(hub)
                 physicalSpeed=flat(root.AssemblyLinearVelocity).Magnitude,
                 requestedMinusPhysical=boosted-flat(root.AssemblyLinearVelocity).Magnitude,
                 normalMultiplier=not charged and normalMultiplier or nil,
+                chargedMultiplier=charged and chargedMultiplier or nil,
                 charged=charged,qHoming=guided~=nil,
                 nativeHeadingSynchronized=turned,nativeControllerAvailable=nativeHeading~=nil,
                 lockTarget=guided and hub.shieldHoming.targetName or nil,

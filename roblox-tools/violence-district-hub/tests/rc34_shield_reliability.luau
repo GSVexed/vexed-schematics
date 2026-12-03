@@ -103,6 +103,35 @@ scenario("Q turns persist across the real native renderer",function()
     hub.scope:destroy()
 end)
 
+scenario("charged boost is separate from normal ram and never compounds native renderer resets",function()
+    local hub,character,root,velocity,data,render,u=rush()
+    -- The captured native charged phase has a real 22-stud/s speed, not
+    -- an arbitrary speed value from a previous local constraint write.
+    local base=22
+    -- Charged native controller reasserts its own speed on each frame.
+    -- Create a charged-native renderer by replacing the normal mock's speed
+    -- captured at construction. This mock follows native module semantics.
+    local chargeRender=nativeRenderer(hub,character,root,velocity,1,base)
+    for _=1,20 do
+        clock+=.025
+        chargeRender()
+        hub.shieldSteer:step(clock)
+        check(math.abs(velocity.VectorVelocity.Magnitude-23.1)<.001,
+            "22-stud/s charged baseline must request a capped +5% without compounding")
+        check(hub.shieldSteer.stats.lastBaseSpeed==base,
+            "native charged base speed must not be contaminated by previous request")
+    end
+    check(velocity.VectorVelocity.Magnitude<23.4,
+        "separate charged cap exceeded")
+    local writes=data.writes
+    clock+=.01
+    hub.shieldCharge:onStop("charged",character,1,clock)
+    clock+=.03
+    hub.shieldSteer:step(clock)
+    check(data.writes==writes,"client burst speed continued after matched native charged stop")
+    hub.scope:destroy()
+end)
+
 scenario("heading is never applied to velocity ahead of native facing",function()
     local hub,character,root,velocity,data,render,u=rush()
     killer(hub) holdQ(hub)
