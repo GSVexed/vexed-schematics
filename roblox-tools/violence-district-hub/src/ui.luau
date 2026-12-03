@@ -649,8 +649,7 @@ function Ui.mount(hub,Config)
                 v.Size=UDim2.fromOffset(w-10,v.Size.Y.Offset)
             end
         end)
-        note(719,"WHAT COUNTS","Server killerstun or observed carrier release; local animations are insufficient.",C.mint)
-        setCanvas(784)
+        setCanvas(705) -- Keep the full status visible in an expanded compact window.
     end
     local function camera()
         heading(0,"YOUR CAMERA","All changes are local and revert on unload")
