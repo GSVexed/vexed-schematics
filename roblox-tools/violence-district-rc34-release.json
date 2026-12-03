@@ -1,0 +1,49 @@
+{
+  "schema": "VD_IMMUTABLE_RELEASE_V1",
+  "version": "2.0.0-rc.34",
+  "build": "20261203-rc34.1",
+  "universe": 6739698191,
+  "hubCommit": "abd68f585c45f5561d5c3681ede0981aedc0e1ac",
+  "files": {
+    "hub": {
+      "name": "violence-district-hub-v2.0.0-rc.34.lua",
+      "sha256": "39fc01c574122bda60a7a8d096d1ff0bb46363dafe325ebfb800d07b65741869",
+      "bytes": 413813
+    },
+    "bootstrap": {
+      "name": "violence-district-autoexec-v2.0.0-rc.34.lua",
+      "sha256": "52eb22c6186ece1b440c368c84e5d1856e53170169eb7cb50aaec6811f5da8ec",
+      "bytes": 4557
+    }
+  },
+  "compilerCommit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "baselineCommit": "bda8accfe962b9a26552adb0b29392f57ca8a443",
+  "freshJoinsOnly": true,
+  "rollback": {
+    "file": "violence-district-autoexec-v2.0.0-rc.33.lua",
+    "commit": "bda8accfe962b9a26552adb0b29392f57ca8a443",
+    "sha256": "4a5691a7d26f0dc50adb50eb8e5ca135d776b6ccc024e5fef4422eb8fab516c8"
+  },
+  "liveAcceptance": {
+    "earlyStun": false,
+    "subThreeSecondCarryDrop": false,
+    "fourSecondBurst": false,
+    "zeroGhostHits": false,
+    "nativeHeadingFix": false,
+    "palletReliabilityFix": false
+  },
+  "regressions": {
+    "shield": {
+      "scenarios": 30,
+      "assertions": 84,
+      "rc33Failures": 27
+    },
+    "pallet": {
+      "scenarios": 21,
+      "assertions": 76,
+      "rc33Failures": 18
+    },
+    "fullBundleAssertions": 368
+  },
+  "validation": "Pinned official Luau compilation, immutable bytes and repository isolation; existing core/combat/shield/guide/lifecycle/UI/integration regressions; new native-render ordering, heading ownership, target validity, pallet timing/recovery and action ownership regressions which also expose failures in rc33. No live-server or post-update gameplay acceptance claimed."
+}
