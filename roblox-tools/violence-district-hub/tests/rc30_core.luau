@@ -5,6 +5,7 @@ local Hash=require('../src/sha256')
 local Bootstrap=require('../src/bootstrap')
 local Scope=require('../src/scope')
 local Recorder=require('../src/recorder')
+local Evidence=require('../src/evidence')
 local checks=0
 local function check(ok,why) checks+=1 assert(ok,why) end
 local events,held,allowed={}, {},true
@@ -117,4 +118,29 @@ scope:destroy() scope:destroy()
 check(restored==1 and object.f==original and next(scope.children)==nil,'scope idempotence and patch restore')
 local clean=Recorder.clean({token='do-not-keep',nested={password='secret'},number=0/0})
 check(clean.token=='<redacted>' and clean.nested.password=='<redacted>','recorder credential filtering')
+local recoveryContext={
+    serverStopped=true,stopAge=1.5,nativeConstraint=false,nativeSlow=false,
+    locked=false,crouching=false,moving=true,actionBusy=false,
+    walkSpeed=2,physicalSpeed=1
+}
+check(Evidence.canRepairPostShield(recoveryContext),
+    'matched postshield 2 studs/s crawling is a native-controller recovery candidate')
+for _,key in ipairs({'nativeConstraint','nativeSlow','locked','crouching','actionBusy'}) do
+    local candidate=table.clone(recoveryContext)
+    candidate[key]=true
+    check(not Evidence.canRepairPostShield(candidate),
+        'postshield recovery protects legitimate motion restriction: '..key)
+end
+for _,age in ipairs({.9,8.1}) do
+    local candidate=table.clone(recoveryContext)
+    candidate.stopAge=age
+    check(not Evidence.canRepairPostShield(candidate),'postshield recovery bounded by stop age')
+end
+local free=table.clone(recoveryContext)
+free.walkSpeed=10
+check(not Evidence.canRepairPostShield(free),'normal walk speed not forcibly rewritten')
+free.walkSpeed=2 free.physicalSpeed=7
+check(not Evidence.canRepairPostShield(free),'actual moving survivor not slowed')
+free.physicalSpeed=1 free.serverStopped=false
+check(not Evidence.canRepairPostShield(free),'missing server stop never triggers movement recovery')
 print('VD_RC30_CORE_BEHAVIOR=PASS_'..checks)
