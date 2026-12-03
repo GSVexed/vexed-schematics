@@ -23,6 +23,34 @@ case("actual native indicator factory applies selected cue duration before first
     F:close()
 end)
 
+case("native indicator launches before RushResult and preserves its exact request",function()
+    local F=fixture()
+    F:scan()
+    F.state.sequence.value+=1
+    local sequence=F.state.sequence.value
+    F.motion:onOutgoing("rush",{F.character,sequence})
+    local a=F.motion.rush
+    check(a and a.requestAt and not a.ackAt,"Pre-ack request was not owned")
+    F.startAnims()
+    F.factory() -- actual RiotShieldClient calls indicator before result ack
+    check(a.indicatorLaunchPreAck and a.indicatorLaunchMatched,
+        "Pre-ack native indicator launch was silently discarded")
+    check(near(a.indicatorLaunchSeconds,1.5),"Native pre-ack cue had wrong duration")
+    F.motion:onResult(true,50,F.character,sequence,clock)
+    check(F.motion.rush==a and a.ackAt and a.indicatorLaunchMatched
+        and a.indicatorLaunchPreAck,"Acknowledgement lost exact native indicator evidence")
+    local count=0
+    for _,event in ipairs(F.events) do
+        if event.kind=="shield.native-indicator-launched" then
+            count+=1
+            check(event.data.attempt==a.id and event.data.beforeServerAck
+                and event.data.attemptOwned,"Pre-ack native launch was attributed to wrong rush")
+        end
+    end
+    check(count==1,"Same native callback was counted more than once")
+    F:close()
+end)
+
 case("selected slider value 2.2s changes the native cue without new fake UI",function()
     local F=fixture()
     F.hub.cfg.assist.shieldChargeSeconds=2.2

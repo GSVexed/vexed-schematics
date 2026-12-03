@@ -500,6 +500,15 @@ function M.mount(hub)
         end)
         if ok and data then
             a.contactSamples+=1
+            -- Only the latest bounded geometry classification is retained;
+            -- it can distinguish "killer overlap seen / server wall stop"
+            -- from an actual server-confirmed killerstun. No new hit request.
+            a.lastContact={
+                observedAt=now,stage=stage,killerContact=data.killerContact==true,
+                wallContact=data.wallContact==true,
+                distance=data.distance,carrying=data.targetState
+                    and data.targetState.IsCarrying==true or false,
+                geometryAvailable=data.geometryAvailable==true}
             hub:record("shield.contact-snapshot",data,force==true)
         elseif not ok and not a.geometryError then
             a.geometryError=true
@@ -799,6 +808,7 @@ function M.mount(hub)
                 nativeIndicatorCueSeconds=a and a.indicatorLaunchSeconds,
                 nativeIndicatorLaunchMatched=a and a.indicatorLaunchMatched==true,
                 nativeIndicatorVisualSamples=a and a.indicatorGradientSamples or 0,
+                nativeIndicatorPreAck=a and a.indicatorLaunchPreAck==true,
                 ageFromRequest=a and a.requestAt and now-a.requestAt or nil,
                 ageFromAck=a and a.ackAt and now-a.ackAt or nil,
                 currentBurstSeconds=state and state.burstSeconds,nativeChargeAge=state and state.chargeAge,
@@ -898,6 +908,20 @@ function M.mount(hub)
             hub.shieldSteer:onServerStop(a,reason,now)
         end
         self:captureContact(a,"server-stop",now,true)
+        if reason=="wall" and a.lastContact and a.lastContact.geometryAvailable
+            and (state and state.rushAge and state.rushAge<3
+                 or elapsed and elapsed<3) then
+            hub:record("shield.early-contact-stop-classification",{
+                attempt=a.id,serverReason="wall",
+                nativeRushAge=state and state.rushAge,
+                sinceRequest=elapsed,
+                nativeChargeSeen=a.burstRequestedAt~=nil,
+                killerGeometryObserved=a.lastContact.killerContact,
+                wallGeometryObserved=a.lastContact.wallContact,
+                killerDistance=a.lastContact.distance,
+                carrierNearby=a.lastContact.carrying,
+                note="client-local overlap does not prove a killer hit or stun"},true)
+        end
         if reason=="charged" and a.burstRequestedAt then
             self.burstFinishedAge=now-a.burstRequestedAt
             self.lastBurstAttempt=a.id
@@ -965,6 +989,9 @@ function M.mount(hub)
             nativeGateReadbackSeconds=state and state.readySeconds,
             nativeGateClockMatched=state and state.gateClockMatched or false,
             nativeRushElapsed=state and state.rushAge,
+            nativeChargeElapsed=state and state.chargeAge,
+            chargedPhaseElapsed=a.burstRequestedAt and now-a.burstRequestedAt or nil,
+            indicatorLaunchPreAck=a.indicatorLaunchPreAck==true,
             sinceOutboundRequest=elapsed,serverStopReason=reason,
             serverStunReceipt=reason=="killerstun",
             selectedWindowReceipt=evidence.withinSelectedWindow,
@@ -1065,7 +1092,14 @@ function M.mount(hub)
         owner.wrapper=function(...)
             local now=os.clock()
             local on,selected,motion=effectiveSettings()
+            -- The native indicator typically launches just BEFORE
+            -- RushResult (~80-100ms in the rc40 live capture). An acknowledged
+            -- rush is therefore not a valid prerequisite for correlating
+            -- this callback. Prefer an active current request; if an old rush
+            -- is still active, never borrow its indicator for a new pending
+            -- request. The actual native call remains untouched.
             local a=self.rush
+            if not a or a.ended then a=self.pending end
             local selectedValid=on and selected<3 and self.profileVerified
                 and not self.disposed and self.indicatorFactories[factory]==owner
                 and owner.character==hub.player.Character
@@ -1088,15 +1122,22 @@ function M.mount(hub)
             local synchronized=selectedValid and readback==selected
             self.nativeIndicatorInvocations+=1
             if selectedValid and not synchronized then self.nativeIndicatorLaunchMismatches+=1 end
-            if a and a.character==character and a.ackAt and not a.ended then
+            local attemptOwned=a and a.character==character and not a.ended
+                and a.sequence~=nil and validNumber(a.requestAt)
+                and now>=a.requestAt and now-a.requestAt<=2.5
+            if attemptOwned then
                 a.indicatorLaunchAt=now
                 a.indicatorOriginal=original
                 a.indicatorLaunchSeconds=readback
                 a.indicatorLaunchMatched=synchronized==true
+                a.indicatorLaunchPreAck=a.ackAt==nil
                 a.indicatorLaunchSource="exact-native-linked-factory"
             end
             hub:record("shield.native-indicator-launched",{
-                attempt=a and a.id,selected=on and selected or 3,
+                attempt=attemptOwned and a.id or nil,
+                beforeServerAck=attemptOwned and a.indicatorLaunchPreAck or nil,
+                attemptOwned=attemptOwned==true,
+                selected=on and selected or 3,
                 nativeCueSeconds=readback,matched=synchronized==true,
                 factoryOwned=self.indicatorFactories[factory]==owner,
                 source="exact-native-RiotShieldClient-UIGradient",
