@@ -38,7 +38,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --depth 1 origin a29d5559b5bf66a318cd5e97a06b675049ff419a
+          git fetch --depth 1 origin 688e17158966e3279517f16ebc6ee05104f42b18
           python3 roblox-tools/violence-district-hub/build.py
           python3 roblox-tools/violence-district-hub/tests/validate_rc30.py \
             --luau "$RUNNER_TEMP/vd-rc30-luau/build/release/luau" \
@@ -116,9 +116,9 @@ jobs:
               'hubCommit':sys.argv[1],
               'files':{'hub':entry(hub),'bootstrap':entry(bootstrap)},
               'compilerCommit':'97b2f4bf9cd935bed666f3e643a3b749b4d22f38',
-              'baselineCommit':'a29d5559b5bf66a318cd5e97a06b675049ff419a',
+              'baselineCommit':'688e17158966e3279517f16ebc6ee05104f42b18',
               'freshJoinsOnly':True,
-              'rollback':{'file':'violence-district-autoexec-v2.0.0-rc.29.lua','commit':'a29d5559b5bf66a318cd5e97a06b675049ff419a','sha256':'d7894066e54c40f2d2ec7090629a9de9acd661b59f5635b4585ae1398d4823cf'},
+              'rollback':{'file':'violence-district-autoexec-v2.0.0-rc.29.lua','commit':'688e17158966e3279517f16ebc6ee05104f42b18','sha256':'d7894066e54c40f2d2ec7090629a9de9acd661b59f5635b4585ae1398d4823cf'},
               'liveAcceptance':{'earlyStun':False,'subThreeSecondCarryDrop':False,'fourSecondBurst':False,'zeroGhostHits':False},
               'validation':'Official Luau compilation, shield wall/stop/carry behavior, migrated settings and full UI bundle fixtures; no live early stun proof.'
           }
