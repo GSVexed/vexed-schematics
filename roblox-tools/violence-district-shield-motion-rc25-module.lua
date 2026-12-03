@@ -2,6 +2,27 @@
 -- Normal shield controls and contact remain untouched. No new input or forged remote.
 -- Shorter local eligibility and native display are provisional until server proven.
 local M={}
+-- The captured v11007 RiotShieldClient.startRushVisual child (proto 73,
+-- line 942) has a single inline numeric 3 and the exact charged/clock/
+-- FireServer/task/delay constant signature. It was excluded by the older
+-- upvalue matcher. Do not touch generic 3s values or stun readiness.
+function M.selectBurstTimerConstant(constants,source)
+    if type(constants)~="table" or type(source)~="string"
+        or not source:find("RiotShieldClient",1,true) then return nil end
+    local flags,n,index={},0,nil
+    for key,value in pairs(constants) do
+        if type(value)=="string" then flags[value]=true end
+        if type(key)=="number" and type(value)=="number" and value==3 then
+            n+=1 index=key
+        end
+    end
+    if n==1 and flags.charged and flags.clock and flags.FireServer
+        and flags.task and flags.delay
+        and not flags.STUN_READY_TIME and not flags.CHARGE_TIME then
+        return index
+    end
+    return nil
+end
 local function validNumber(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function basic(v)
     if type(v)=="string" or type(v)=="boolean" or type(v)=="number" then return v end
@@ -15,7 +36,10 @@ function M.mount(hub)
         cooldownRaw=nil,cooldownOrigin="not-observed",cooldownReceivedAt=nil,burstFinishedAge=nil,
         nextCooldownSample=0,cooldownSamples=0,lastCooldownBar=nil,firstBarFullAt=nil,barSeenEmpty=false,
         nextGc=0,liveGuardCount=0,liveCueCount=0,liveRampCount=0,liveBurstCount=0,scanCount=0,scanCandidates=0,
-        nativePatches=setmetatable({},{__mode="k"}),introspectionError=nil}
+        nativePatches=setmetatable({},{__mode="k"}),
+        burstConstants=setmetatable({},{__mode="k"}),
+        nativeBurstConstantPatches=0,nativeBurstConstantCandidates=0,
+        burstConstantAPIAvailable=false,introspectionError=nil}
     local function settings()
         return hub.cfg.assist.shieldCharge==true, math.clamp(hub.cfg.assist.shieldChargeSeconds or 1.5,1,3)
     end
@@ -47,6 +71,17 @@ function M.mount(hub)
             end
             self.nativePatches[fn]=nil
         end
+        for fn,entry in pairs(self.burstConstants) do
+            local d=debug
+            if d and type(d.getconstants)=="function" and type(d.setconstant)=="function" then
+                local ok,values=pcall(d.getconstants,fn)
+                if ok and type(values)=="table" and values[entry.index]==entry.last then
+                    pcall(d.setconstant,fn,entry.index,entry.original)
+                end
+            end
+            self.burstConstants[fn]=nil
+        end
+        self.nativeBurstConstantPatches=0
         self.liveGuardCount,self.liveCueCount,self.liveRampCount,self.liveBurstCount=0,0,0,0
     end
     function o:patch(now)
@@ -83,7 +118,7 @@ function M.mount(hub)
         local wanted={
             STUN_READY_TIME=on and seconds or self.original.STUN_READY_TIME,
             RAMP_TIME=movement and 3 or self.original.RAMP_TIME,
-            CHARGE_TIME=self.original.CHARGE_TIME -- server actually enforces ~3s
+            CHARGE_TIME=movement and 4 or self.original.CHARGE_TIME -- requested native burst target; verify server result
         }
         local applied={}
         for key,value in pairs(wanted) do
@@ -119,7 +154,7 @@ function M.mount(hub)
             hub:record("shield.early-native-charge",{sameSequence=matched,
                 ageFromRequest=a and a.requestAt and now-a.requestAt or nil,
                 ageFromAck=a and a.ackAt and now-a.ackAt or nil,
-                intendedBurstSeconds=3},true)
+                intendedBurstSeconds=motionEnabled() and 4 or 3},true)
         end
     end
     local function argsInfo(...)
@@ -181,6 +216,9 @@ function M.mount(hub)
                     self.rush=a
                 end
                 a.ackAt=nowAck
+                -- Runtime charged timer closure may not yet exist in the
+                -- heap until this native rush is created; rescan next tick.
+                self.nextGc=0
                 if not a.sequence then a.sequence=seq end
                 local enabled,target=settings()
                 a.target=enabled and target or 3
@@ -207,7 +245,7 @@ function M.mount(hub)
                 if reason=="charged" and a.burstRequestedAt then
                     self.burstFinishedAge=nowStop-a.burstRequestedAt
                     hub:record("shield.burst-stop-feedback",{sinceNativeCharge=self.burstFinishedAge,
-                        requestedDuration=3,
+                        requestedDuration=motionEnabled() and 4 or 3,
                         note="remote feedback latency included; not authoritative duration"},true)
                 end
                 if candidate then self.serverEarlyReceipt=true end
@@ -236,7 +274,11 @@ function M.mount(hub)
     -- fallback is the replicated configuration table, not a guessed global hook.
     function o:patchNativeClosures(now)
         if now < self.nextGc then return end
-        self.nextGc=now+4.5
+        -- Scan promptly after a native RushResult, because the relevant
+        -- charge loop closure is created during the rush, not necessarily
+        -- while sitting in the lobby. Keep the broader scan infrequent.
+        local active=self.rush and self.rush.ackAt and not self.rush.ended
+        self.nextGc=now+(active and 1.05 or 4.5)
         local enabled,selected=settings()
         local motion=motionEnabled()
         local d=debug
@@ -258,6 +300,19 @@ function M.mount(hub)
             end
             if not next(entries) then self.nativePatches[fn]=nil end
         end
+        -- Allow an immediate restore if user disables faster shield motion.
+        if not motion then
+            for fn,entry in pairs(self.burstConstants) do
+                if d and type(d.getconstants)=="function" and type(d.setconstant)=="function" then
+                    local ok,current=pcall(d.getconstants,fn)
+                    if ok and type(current)=="table" and current[entry.index]==entry.last then
+                        pcall(d.setconstant,fn,entry.index,entry.original)
+                    end
+                end
+                self.burstConstants[fn]=nil
+            end
+            self.nativeBurstConstantPatches=0
+        end
         if ((not enabled or selected>=3) and not motion) or not hub:roundActive() then
             self.liveGuardCount,self.liveCueCount,self.liveRampCount,self.liveBurstCount=0,0,0,0
             return
@@ -271,9 +326,11 @@ function M.mount(hub)
             self.introspectionError="Native closure introspection unavailable"
             return
         end
+        self.burstConstantAPIAvailable=type(d.setconstant)=="function"
         local ok,heap=pcall(getGC,false)
         if not ok or type(heap)~="table" then self.introspectionError="getgc failed" return end
         local checked,candidates=0,0
+        local exactBurstMatches=0
         for _,fn in ipairs(heap) do
             if type(fn)=="function" and checked<48000 then
                 checked+=1
@@ -283,6 +340,27 @@ function M.mount(hub)
                     if source:find("RiotShieldClient",1,true) then
                         local got,constants=pcall(d.getconstants,fn)
                         if got and type(constants)=="table" then
+                            local burstIdx=motion and M.selectBurstTimerConstant(constants,source) or nil
+                            if burstIdx then
+                                exactBurstMatches+=1
+                                if type(d.setconstant)=="function"
+                                    and not self.burstConstants[fn] then
+                                    local wrote=pcall(d.setconstant,fn,burstIdx,4)
+                                    local verify,readback=pcall(d.getconstants,fn)
+                                    if wrote and verify and type(readback)=="table"
+                                        and readback[burstIdx]==4 then
+                                        self.burstConstants[fn]={
+                                            index=burstIdx,original=3,last=4}
+                                        hub:record("shield.native-burst-constant",{
+                                            source="RiotShieldClient charged/clock/FireServer signature",
+                                            from=3,to=4,readbackVerified=true,
+                                            nativeMatchCount=exactBurstMatches},true)
+                                    else
+                                        hub:record("shield.native-burst-write-failed",{
+                                            source="native matched, write did not verify"},true)
+                                    end
+                                end
+                            end
                             local flags={}
                             for _,v in pairs(constants) do
                                 if type(v)=="string" then flags[v]=true end
@@ -361,10 +439,17 @@ function M.mount(hub)
             for _,entry in pairs(entries) do counts[entry.kind]+=1 end
         end
         self.liveGuardCount,self.liveCueCount=counts.guard,counts.cue
-        self.liveRampCount,self.liveBurstCount=counts.ramp,counts.burst
+        self.liveRampCount=counts.ramp
+        self.nativeBurstConstantCandidates=exactBurstMatches
+        local burstPatched=0
+        for _,_ in pairs(self.burstConstants) do burstPatched+=1 end
+        self.nativeBurstConstantPatches=burstPatched
+        self.liveBurstCount=burstPatched
         self.scanCount+=1 self.scanCandidates=candidates
         hub:record("shield.native-timing-scan",{
-            guard=counts.guard,cue=counts.cue,ramp=counts.ramp,burst=counts.burst,
+            guard=counts.guard,cue=counts.cue,ramp=counts.ramp,burst=burstPatched,
+            burstMatchedThisScan=exactBurstMatches,
+            constantWriterAvailable=self.burstConstantAPIAvailable,
             candidates=candidates,scanned=checked},false)
     end
     -- ItemFrame's Bar is the recharge UI, distinct from the rush-stun
@@ -456,7 +541,12 @@ function M.mount(hub)
             nativeCuePatches=self.liveCueCount,
             motionConfigured=motionEnabled(),motionModulePatched=self.motionTablePatched,
             normalRampTarget=motionEnabled() and 3 or 4,
-            burstDurationTarget=3,burstServerObservedSeconds=3,
+            burstDurationTarget=motionEnabled() and 4 or 3,
+            burstServerObservedSeconds=3,burstVerifiedByServer=
+                self.burstFinishedAge and self.burstFinishedAge>=3.8 and self.burstFinishedAge<=4.3 or false,
+            nativeBurstConstantPatches=self.nativeBurstConstantPatches,
+            nativeBurstConstantCandidates=self.nativeBurstConstantCandidates,
+            nativeBurstConstantAPI=self.burstConstantAPIAvailable,
             liveRampPatches=self.liveRampCount,liveBurstPatches=self.liveBurstCount,
             serverCooldownValue=self.cooldownRaw,cooldownSource=self.cooldownOrigin,
             cooldownUiSamples=self.cooldownSamples,lastCooldownBarScale=self.lastCooldownBar,
