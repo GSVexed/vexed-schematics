@@ -248,7 +248,67 @@ function M.mount(hub)
         local i=r and r:FindFirstChild("Items")
         return i and i:FindFirstChild("Riot Shield")
     end
+    function o:restoreStartupTracks(a,reason)
+        if not a or not a.startupTrackEdits then return end
+        for track,entry in pairs(a.startupTrackEdits) do
+            -- Restore only exact owned speed; never clobber another writer.
+            local ok,speed=pcall(function() return track.Speed end)
+            if ok and validNumber(speed) and math.abs(speed-entry.applied)<.015 then
+                local restored=pcall(function() track:AdjustSpeed(entry.original) end)
+                if restored then
+                    hub:record("shield.startup-animation-restored",{
+                        attempt=a.id,track=entry.kind,reason=reason},false)
+                end
+            end
+            a.startupTrackEdits[track]=nil
+        end
+    end
+    function o:observeStartupTracks(now)
+        local a=self.rush
+        if not M.canApply(a,hub.player.Character,now) or not a.fastRamp
+            or not a.nativeStartupTracks or a.burstRequestedAt then return end
+        local state=self:readNativeTiming(a,now)
+        local age=state and state.rushAge or now-a.ackAt
+        if not validNumber(age) or age>a.rampTarget+.25 then
+            if not a.startupTrackSummaryLogged then
+                a.startupTrackSummaryLogged=true
+                hub:record("shield.startup-animation-summary",{
+                    attempt=a.id,edited=a.startupTrackEditCount or 0,
+                    noRecognizedPlayingTrack=(a.startupTrackEditCount or 0)==0,
+                    nativeRushAge=age,
+                    note="local track speed does not establish server phase completion"},false)
+            end
+            return
+        end
+        local tracks=a.nativeStartupTracks
+        for _,kind in ipairs({"startup","transition"}) do
+            local track=tracks[kind]
+            if track and not (a.startupTrackEdits and a.startupTrackEdits[track]) then
+                local ok,valid,playing,speed=pcall(function()
+                    return track:IsA("AnimationTrack"),track.IsPlaying,track.Speed
+                end)
+                if ok and valid and playing and validNumber(speed)
+                    and math.abs(speed-1)<.035 and type(track.AdjustSpeed)=="function" then
+                    local applied=1.12
+                    local wrote=pcall(function() track:AdjustSpeed(applied) end)
+                    local verified,readback=pcall(function() return track.Speed end)
+                    if wrote and verified and validNumber(readback)
+                        and math.abs(readback-applied)<.015 then
+                        a.startupTrackEdits=a.startupTrackEdits or {}
+                        a.startupTrackEdits[track]={kind=kind,original=speed,applied=applied}
+                        a.startupTrackEditCount=(a.startupTrackEditCount or 0)+1
+                        hub:record("shield.startup-animation-speed",{
+                            attempt=a.id,track=kind,from=speed,to=readback,
+                            nativeRushAge=age,source="exact-native-linked-animation-table",
+                            note="visual startup 12% faster; native 3s stun cue unchanged"},true)
+                    end
+                end
+            end
+        end
+    end
     function o:restore()
+        self:restoreStartupTracks(self.rush,"hub-restore")
+        if self.pending~=self.rush then self:restoreStartupTracks(self.pending,"hub-restore") end
         self:restoreStartPreparation()
         -- Restore the exact native factory slot before restoring the cue's
         -- captured duration. Never replace a foreign or new factory writer.
@@ -974,6 +1034,7 @@ function M.mount(hub)
         -- This latch is synchronous and permanent for this accepted attempt.
         -- No constraint discovery, coast or delayed callback can reopen it.
         a.ended,a.endAt,a.endReason,a.serverStopped=true,now,reason,true
+        self:restoreStartupTracks(a,"server-"..reason)
         if reason=="wall" then
             self.wallStopCount=(self.wallStopCount or 0)+1
             a.nextWallSample=now+.2
@@ -1519,6 +1580,10 @@ function M.mount(hub)
                                 local rr,resumeUps=pcall(d.getupvalues,resumeFn)
                                 if sr and rr and type(startUps)=="table" and type(resumeUps)=="table"
                                     and type(startUps[7])=="function" and startUps[7]==resumeUps[14] then
+                                    if eligible and a and a.fastRamp and type(ups[36])=="table"
+                                        and startUps[2]==ups[36] then
+                                        a.nativeStartupTracks=ups[36]
+                                    end
                                     for _,linked in ipairs({{startFn,"start-anims",startUps},{resumeFn,"resume-anims",resumeUps},
                                         {ups[9],"indicator"}}) do
                                         local li,infoChild=pcall(d.getinfo,linked[1])
@@ -1764,6 +1829,7 @@ function M.mount(hub)
         local a=self.rush
         if a and a.character~=hub.player.Character then
             self:restoreStopObserver(a)
+            self:restoreStartupTracks(a,"character-changed")
             a.ended,a.endAt,a.endReason=true,now,"character-changed"
             if hub.shieldSteer and hub.shieldSteer.onServerStop then
                 hub.shieldSteer:onServerStop(a,"character-changed",now)
@@ -1772,6 +1838,7 @@ function M.mount(hub)
         elseif a and not a.ended and (not hub:roundActive() or (a.ackAt and now-a.ackAt>37)
             or (not a.ackAt and a.requestAt and now-a.requestAt>2)) then
             self:restoreStopObserver(a)
+            self:restoreStartupTracks(a,"observation-ended")
             a.ended,a.endAt,a.endReason=true,now,hub:roundActive() and "observation-timeout" or "round-ended"
             if hub.shieldSteer and hub.shieldSteer.onServerStop then
                 hub.shieldSteer:onServerStop(a,a.endReason,now)
@@ -1809,6 +1876,7 @@ function M.mount(hub)
             self:observeRelease(now)
             self:observePostStopSlow(now)
             self:observeNativeIndicator(now)
+            self:observeStartupTracks(now)
             if M.canApply(self.rush,hub.player.Character,now) then
                 self:captureContact(self.rush,"near-contact",now,false)
             end
@@ -1879,6 +1947,8 @@ function M.mount(hub)
             boostPhysicalSamples=a and a.boostSamples or 0,
             stockStunIndicatorSeconds=3,
             nativeBoostTargetSeconds=a and a.target or 3,
+            boostLinkedToRamp=a and a.boostLinkedToRamp or false,
+            startupAnimationSpeedUpApplied=a and (a.startupTrackEditCount or 0)>0 or false,
             burstDurationTarget=motionEnabled() and 4 or 3,
             requestedBurstSeconds=motionEnabled() and 4 or 3,requestedReadySeconds=seconds,
             nativeStunReferenceSeconds=3,stunReferenceAge=age,
