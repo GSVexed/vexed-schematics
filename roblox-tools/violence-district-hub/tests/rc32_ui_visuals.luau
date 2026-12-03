@@ -122,6 +122,27 @@ test("viewport geometry fits minimum and maximum sizes",function()
 end)
 
 hub.ui=Ui.mount(hub,Config)
+test("Q pursuit HUD is in-match-only, reflects lock and carry, and hides immediately",function()
+    check(hub.ui.homingHud and hub.ui.homingHud.Visible==false,
+        "Q HUD should never display before physical hold")
+    hub.shieldHoming={status=function() return {
+        held=true,tracking=true,target="ActualKiller",distance=21,carrying=false} end}
+    hub.ui.window.Visible=false
+    hub.ui:updateHomingHud()
+    check(hub.ui.homingHud.Visible and hub.ui.homingHudStatus.Text:find("LOCK",1,true)
+        and hub.ui.homingHudStatus.Text:find("ActualKiller",1,true),
+        "active Q track status is not visible during closed-menu combat")
+    hub.shieldHoming={status=function() return {
+        held=true,tracking=true,target="ActualKiller",distance=10,carrying=true} end}
+    hub.ui:updateHomingHud()
+    check(hub.ui.homingHudStatus.Text:find("CARRY",1,true),
+        "carry status missing from active shield lock feedback")
+    hub.shieldHoming={status=function() return {held=false,tracking=false} end}
+    hub.ui:updateHomingHud()
+    check(hub.ui.homingHud.Visible==false,"Q HUD leaked after key release")
+    hub.ui.window.Visible=true
+    hub.shieldHoming=nil
+end)
 test("compact shell defaults and small controls stay in safe regions",function()
     check(hub.ui.window.Size.X.Offset==650 and hub.ui.window.Size.Y.Offset==485,"new default still oversized")
     check(hub.ui.body.Position.X.Offset==168 and hub.ui.body.Position.Y.Offset==96,"compact chrome not applied")
@@ -159,6 +180,22 @@ test("all seven pages construct and fit at both target resolutions",function()
             end
         end
     end
+end)
+
+test("Shield native timing experiments stay accessible without scrolling expanded page",function()
+    hub.cfg.size={w=980,h=740}
+    hub.ui:fit()
+    hub.ui.shieldAdvanced=true
+    page("Shield")
+    check(not hub.ui.body.ScrollingEnabled,
+        "expanded advanced Shield page should fit a large compact window")
+    check(F:object("Toggle_shieldCharge") and F:object("Toggle_shieldMotion"),
+        "advanced timing experiments lost their controls")
+    hub.ui.shieldAdvanced=false
+    page("Shield")
+    check(not hub.ui.body.ScrollingEnabled
+        and F:object("Toggle_shieldHoming") and F:object("Toggle_shieldSteer"),
+        "main Q lock and manual steering must fit expanded Shield page")
 end)
 
 test("page switch releases stale pointer callback and hover",function()
