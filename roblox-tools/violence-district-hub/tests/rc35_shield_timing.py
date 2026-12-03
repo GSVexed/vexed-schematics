@@ -16,6 +16,7 @@ def main():
     parser.add_argument('--luau', required=True)
     parser.add_argument('--compile', dest='compiler')
     parser.add_argument('--baseline-git-ref')
+    parser.add_argument('--baseline-fixture-git-ref', help='Use the contemporaneous fixture for baseline proof')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     repo = root.parents[1]
@@ -24,12 +25,22 @@ def main():
     cases = (root / 'tests/rc35_shield_timing.luau').read_text()
     source_path = root / 'src/shieldmotion.luau'
 
-    def execute(ref=None):
+    def execute(ref=None, fixture_ref=None):
+        if fixture_ref:
+            helper_source = subprocess.check_output(
+                ['git', 'show', f'{fixture_ref}:{(root/"tests/rc35_timing_contract.luau").relative_to(repo)}'],
+                cwd=repo, text=True)
+            actual_helpers = helper_source.split('case("native initialization copies timings',1)[0]
+            actual_cases = subprocess.check_output(
+                ['git', 'show', f'{fixture_ref}:{(root/"tests/rc35_shield_timing.luau").relative_to(repo)}'],
+                cwd=repo, text=True)
+        else:
+            actual_helpers,actual_cases = helpers,cases
         source = (subprocess.check_output(
             ['git', 'show', f'{ref}:{source_path.relative_to(repo)}'], cwd=repo, text=True)
             if ref else source_path.read_text())
-        program = helpers.replace('-- @SHIELDMOTION@',
-                                  f'local ShieldMotion = (function()\n{source}\nend)()') + cases
+        program = actual_helpers.replace('-- @SHIELDMOTION@',
+                                  f'local ShieldMotion = (function()\n{source}\nend)()') + actual_cases
         with tempfile.TemporaryDirectory(prefix='vd-rc35-shield-timing-') as directory:
             path = Path(directory) / 'suite.luau'
             path.write_text(program)
@@ -38,7 +49,7 @@ def main():
             return subprocess.run([args.luau, str(path)], capture_output=True, text=True, timeout=60)
 
     if args.baseline_git_ref:
-        baseline = execute(args.baseline_git_ref)
+        baseline = execute(args.baseline_git_ref, args.baseline_fixture_git_ref)
         print(baseline.stdout, end='')
         expected_failures = {
             'Charge rechecks the actual timer instead of a latched patch flag',
