@@ -131,7 +131,7 @@ function hub.shieldCharge:readNativeTiming(_,_) return {rushAge=1.9} end
 guide:step(2.2)
 check(guide.readiness:find("native reference",1,true)~=nil,"Native timing reference missing")
 check(guide.localCueReady==true and math.abs(guide.stockReferenceRemaining-1.1)<.001
-    and guide.readiness:find("LOCAL 1.5s ready",1,true)~=nil,
+    and guide.readiness:find("BOOST INPUT 1.5s local",1,true)~=nil,
     "Guide counted late server acknowledgement instead of the actual native 1.9s rush age")
 check(not guide:status().serverConfirmed,
     "Original native rush clock was falsely called a confirmed server stun")
