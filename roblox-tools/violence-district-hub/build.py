@@ -46,7 +46,7 @@ def main():
     else:
         output.write_bytes(text.encode())
     digest = hashlib.sha256(text.encode()).hexdigest()
-    print(f'VD_RC29_BUNDLE_SHA256={digest} bytes={len(text.encode())}')
+    print(f'VD_RC31_BUNDLE_SHA256={digest} bytes={len(text.encode())}')
     if args.bootstrap_ref:
         body = bootstrap(args.bootstrap_ref, digest)
         path = ROOT.parent/f'violence-district-autoexec-v{VERSION}.lua'
@@ -55,7 +55,7 @@ def main():
                 raise SystemExit('FAIL: bootstrap differs from immutable release identity')
         else:
             path.write_bytes(body.encode())
-        print(f'VD_RC29_BOOTSTRAP_SHA256={hashlib.sha256(body.encode()).hexdigest()}')
+        print(f'VD_RC31_BOOTSTRAP_SHA256={hashlib.sha256(body.encode()).hexdigest()}')
 
 
 if __name__ == '__main__':
