@@ -524,6 +524,20 @@ clock=850.70 qHub.shieldSteer:step(clock)
 check(qData.writes==beforeStop and not qHub.shieldHoming:status().tracking,
     "server RushStop permanently revokes Q steering on stopped native constraint")
 qHub.scope:destroy()
+local processedHub,processedChar,processedRoot=makeHub()
+processedHub.S.Input.testKey=true
+processedHub.S.Input.InputBegan:Fire({KeyCode="Q"},true)
+check(not processedHub.shieldHoming.held,
+    "gameProcessed Q before a real shield rush is never intercepted")
+clock=870 processedHub.shieldCharge:onOutgoing("rush",{processedChar,72})
+processedHub.shieldCharge:onResult(true,50,processedChar,72,870.05)
+local nativeProcessed=constraint(processedRoot,12)
+clock=870.14 processedHub.shieldSteer:step(clock)
+processedHub.S.Input.InputBegan:Fire({KeyCode="Q"},true)
+check(processedHub.shieldHoming.held
+    and nativeProcessed.Parent==processedRoot,
+    "native-processed Q remains usable during the same accepted real rush")
+processedHub.scope:destroy()
 local qFocusHub,qFocusChar,qFocusRoot=makeHub()
 qFocusHub.S.Input.testKey=true
 qFocusHub.S.Input.InputBegan:Fire({KeyCode="Q"},false)
