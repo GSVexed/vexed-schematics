@@ -86,13 +86,13 @@ def main():
     print(f'VD_RC28_OFFICIAL_LUAU_COMPILE=PASS_{len(sources)}')
     run('core-input-crouch-integrity', [args.luau, str(ROOT/'tests/rc28_core.luau')])
     run('adaptive-hold-q', [sys.executable, str(ROOT/'tests/rc28_evade_test.py'), '--luau', args.luau])
-    run('archive-session-parser', [sys.executable, str(ROOT/'tests/rc28_archive_audit.py'), '--self-test'])
+    run('archive-session-parser', [sys.executable, str(ROOT/'tests/rc27_archive_audit.py'), '--self-test'])
     for filename, name in (
-        ('rc28_shield_tests.py', 'shield-lifecycle-timing'),
-        ('rc28_combat_test.py', 'combat-native-actions'),
-        ('rc28_shieldguide_test.py', 'shield-body-guide'),
-        ('rc28_lifecycle.py', 'delayed-character-input-lifecycle'),
-        ('rc28_ui_visuals.py', 'ui-settings-esp'),
+        ('rc27_shield_tests.py', 'shield-lifecycle-timing'),
+        ('rc27_combat_test.py', 'combat-native-actions'),
+        ('rc27_shieldguide_test.py', 'shield-body-guide'),
+        ('rc27_lifecycle.py', 'delayed-character-input-lifecycle'),
+        ('rc27_ui_visuals.py', 'ui-settings-esp'),
         ('rc28_integration.py', 'complete-bundle-lifecycle'),
     ):
         run(name, [sys.executable, str(ROOT/'tests'/filename), '--luau', args.luau])
