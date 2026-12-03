@@ -1,0 +1,165 @@
+-- Visual only: current KillerConfig threshold plus KillerProximity eligibility.
+-- killercarry identifies a pickup track, not a fixed animation/server duration.
+local ShieldGuide={}
+local function number(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
+local function flat(v) return Vector3.new(v.X,0,v.Z) end
+function ShieldGuide.bodyState(character,threshold)
+    if not character or not character.Parent or character:GetAttribute("IsHooked") then return nil end
+    local hum,root=character:FindFirstChildOfClass("Humanoid"),character:FindFirstChild("HumanoidRootPart")
+    local progress=character:GetAttribute("HookedProgress")
+    if not hum or not root or not root:IsA("BasePart") or not number(hum.Health) or hum.Health<=0
+        or (progress~=nil and (not number(progress) or progress<2)) then return nil end
+    if character:GetAttribute("IsCarried")==true then return "CARRIED",root end
+    if number(threshold) and threshold>0 and hum.Health<=threshold then return "BODY",root end
+end
+function ShieldGuide.carrier(body,killers)
+    local found=nil
+    for _,name in ipairs({"HumanoidRootPart","UpperTorso","LowerTorso","Torso"}) do
+        local part=body:FindFirstChild(name)
+        if part and part:IsA("BasePart") then
+            local ok,joints=pcall(part.GetJoints,part)
+            if ok then for index,joint in ipairs(joints) do
+                if index>24 then break end
+                if joint:IsA("JointInstance") or joint:IsA("WeldConstraint") then
+                    local other=joint.Part0==part and joint.Part1 or joint.Part1==part and joint.Part0
+                    if other then for _,candidate in ipairs(killers) do
+                        if candidate.character:GetAttribute("IsCarrying")==true
+                            and other:IsDescendantOf(candidate.character) then
+                            if found and found~=candidate then return nil end
+                            found=candidate
+                        end
+                    end end
+                end
+            end end
+        end
+    end
+    return found
+end
+function ShieldGuide.pickup(character)
+    local raw=character:GetAttribute("killercarry")
+    local id=raw and tostring(raw):match("(%d+)$")
+    local hum=character:FindFirstChildOfClass("Humanoid")
+    local animator=hum and hum:FindFirstChildOfClass("Animator")
+    if not id or not animator then return false end
+    for index,track in ipairs(animator:GetPlayingAnimationTracks()) do
+        if index>16 then break end
+        if track.IsPlaying and number(track.Speed) and track.Speed>0 and track.Animation
+            and tostring(track.Animation.AnimationId):match("(%d+)$")==id then return true end
+    end
+    return false
+end
+function ShieldGuide.estimate(origin,target,relativeVelocity,blocked)
+    local delta=target-origin
+    local distance=flat(delta).Magnitude
+    if not number(distance) or not number(delta.Y) then return "PATH UNKNOWN" end
+    if math.abs(delta.Y)>3.5 then return "HEIGHT MISMATCH",nil,distance,delta.Y end
+    if blocked==nil then return "PATH UNKNOWN",nil,distance,delta.Y end
+    if blocked then return "ROUTE BLOCKED",nil,distance,delta.Y end
+    local closing=distance>.1 and flat(relativeVelocity):Dot(flat(delta)/distance) or 0
+    local eta=number(closing) and closing>1 and closing<=65 and distance/closing<=10 and distance/closing or nil
+    return "STRAIGHT-LINE ESTIMATE",eta,distance,delta.Y
+end
+function ShieldGuide.mount(hub)
+    local scope,S=hub.scope:child(),hub.S
+    local self={next=0,nextLog=0,stage="waiting-shield",target=nil,scope=scope,config=nil,serverConfirmed=false}
+    local params=RaycastParams.new()
+    params.FilterType,params.IgnoreWater,params.RespectCanCollide=Enum.RaycastFilterType.Exclude,true,true
+    function self:mountModule() self.config=hub:module("Killers.KillerConfig") end
+    function self:clear(stage)
+        if self.gui then self.gui:Destroy() self.gui,self.label=nil,nil end
+        self.stage,self.target,self.targetKind,self.route,self.eta,self.readiness=stage,nil,nil,nil,nil,nil
+    end
+    function self:status()
+        return {stage=self.stage,targetKind=self.targetKind,route=self.route,eta=self.eta,
+            readiness=self.readiness,serverConfirmed=false}
+    end
+    function self:step(now)
+        if not scope.alive or now<self.next then return end
+        self.next=now+.2 -- Five Hz; one selected route, no workspace/NPC scan.
+        local character=hub.player.Character
+        local root=character and character:FindFirstChild("HumanoidRootPart")
+        local shield=character and character:FindFirstChild("Riot Shield")
+        if not hub.cfg.assist.shieldGuide then self:clear("disabled") return end
+        if not root or not shield or not hub:roundActive() or Rules.role(hub.player)~="survivors" then
+            self:clear("waiting-shield") return
+        end
+        local rush=hub.shieldCharge and hub.shieldCharge.rush
+        local locked=rush and rush.character==character and rush.ackAt and not rush.ended
+            and now>=rush.ackAt and now-rush.ackAt<=37
+        local candidates,killers={},{}
+        local threshold=self.config and self.config.SURVIVOR_HEALTH_THRESHOLD
+        for _,player in ipairs(S.Players:GetPlayers()) do
+            local c=player.Character
+            if player~=hub.player and c and c.Parent and not player:GetAttribute("IsDead")
+                and not player:GetAttribute("HasEscaped") then
+                local role=Rules.role(player)
+                if role=="survivors" then
+                    local kind,anchor=ShieldGuide.bodyState(c,threshold)
+                    if kind and (anchor.Position-root.Position).Magnitude<=120 then
+                        candidates[#candidates+1]={character=c,root=anchor,kind=kind}
+                    end
+                elseif role=="killer" then
+                    local anchor=c:FindFirstChild("HumanoidRootPart")
+                    if anchor then killers[#killers+1]={character=c,root=anchor} end
+                end
+            end
+        end
+        local selected,nearest=nil,math.huge
+        for _,candidate in ipairs(candidates) do
+            if candidate.character==self.target then selected=candidate break end
+            local distance=(candidate.root.Position-root.Position).Magnitude
+            if (not locked or not self.target) and distance<nearest then selected,nearest=candidate,distance end
+        end
+        if not selected then
+            local previous=self.target
+            self:clear(locked and previous and "target-lost" or "waiting-body")
+            if locked then self.target=previous end -- Never jump bodies mid-rush.
+            return
+        end
+        self.target=selected.character
+        local carrier=selected.kind=="CARRIED" and ShieldGuide.carrier(selected.character,killers) or nil
+        local anchor=carrier and carrier.root or selected.root
+        self.targetKind=carrier and ShieldGuide.pickup(carrier.character) and "PICKUP OBSERVED" or selected.kind
+        self.stage=self.targetKind=="BODY" and "body" or self.targetKind=="CARRIED" and "carried" or "pickup-observed"
+        params.FilterDescendantsInstances={character,selected.character,carrier and carrier.character or selected.character}
+        local delta=flat(anchor.Position-root.Position)
+        local ok,hit=pcall(S.Workspace.Raycast,S.Workspace,root.Position,delta,params)
+        local blocked=ok and hit~=nil or not ok and nil
+        self.route,self.eta,self.distance,self.height=ShieldGuide.estimate(root.Position,anchor.Position,
+            root.AssemblyLinearVelocity-anchor.AssemblyLinearVelocity,blocked)
+        self.readiness="Stun timing unverified"
+        if hub.shieldCharge and hub.shieldCharge.profileVerified then
+            local age=locked and now-rush.ackAt or nil
+            self.readiness=age and (age<3 and string.format("~%.1fs to native reference",3-age)
+                or "3s reference elapsed; stun unverified") or "3s native reference; early stun unverified"
+        end
+        local parent=hub.player:FindFirstChildOfClass("PlayerGui")
+        if not parent then return end
+        if not self.gui then
+            local gui,label=Instance.new("BillboardGui"),Instance.new("TextLabel")
+            gui.Name,gui.AlwaysOnTop,gui.LightInfluence,gui.MaxDistance="VD_ShieldSaveGuide",true,0,120
+            gui.Size,gui.StudsOffsetWorldSpace=UDim2.fromOffset(360,64),Vector3.new(0,3.5,0)
+            label.Size,label.BackgroundTransparency,label.BorderSizePixel=UDim2.fromScale(1,1),1,0
+            label.Font,label.TextSize,label.TextStrokeTransparency=Enum.Font.GothamMedium,12,.35
+            label.TextColor3=Color3.fromRGB(242,204,132)
+            label.Parent,gui.Parent=gui,parent
+            self.gui,self.label=gui,label
+        end
+        self.gui.Adornee=anchor
+        local eta=self.eta and string.format(" | ~%.1fs approach",self.eta) or ""
+        local carry=self.targetKind=="CARRIED" and not carrier and " (carrier unknown)" or ""
+        self.label.Text=self.targetKind..carry..string.format(" | %.0f studs",self.distance or 0)
+            .."\n"..self.route..eta.."\n"..self.readiness
+        local key=self.stage..":"..self.route
+        if key~=self.lastLog and now>=self.nextLog then
+            self.lastLog,self.nextLog=key,now+1
+            hub:record("shield.guide",{state=self.stage,route=self.route,distance=self.distance,height=self.height,
+                approachEstimate=self.eta,carrierLinked=carrier~=nil,serverConfirmed=false},false)
+        end
+        hub:cover("shieldGuide",self.stage)
+    end
+    scope:connect(hub.player.CharacterRemoving,function() self:clear("waiting-shield") end)
+    scope:add(function() self:clear("disabled") end)
+    return self
+end
+return ShieldGuide

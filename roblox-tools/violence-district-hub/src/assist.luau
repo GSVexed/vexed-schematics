@@ -13,16 +13,38 @@ local function down(input, key)
     end)
     return ok and value == true
 end
-local function vkey(name)
-    if type(name) ~= "string" then return nil end
-    if #name == 1 then return string.byte(name:upper()) end
-    local f = name:match("^F(%d+)$")
-    if f then return 111 + tonumber(f) end
-    return ({Space = 32, LeftShift = 160, RightShift = 161, LeftControl = 162, RightControl = 163,
-        LeftAlt = 164, RightAlt = 165, Return = 13, Tab = 9, Backspace = 8,
-        Zero = 48, One = 49, Two = 50, Three = 51, Four = 52, Five = 53, Six = 54, Seven = 55, Eight = 56, Nine = 57,
-        Minus = 189, Equals = 187, LeftBracket = 219, RightBracket = 221, BackSlash = 220,
-        Semicolon = 186, Quote = 222, Comma = 188, Period = 190, Slash = 191, Backquote = 192})[name]
+local function finite(value)
+    return type(value) == "number" and value == value and math.abs(value) < math.huge
+end
+-- No shot IDs are echoed by these native receipts. Only a single outstanding
+-- shot for the same physical item/character may receive a temporal correlation.
+function Assist.matchShot(shots, item, character, now, window, flag)
+    local found, count = nil, 0
+    for _, shot in ipairs(shots) do
+        local age = now-shot.at
+        if shot.item == item and shot.character == character and age >= 0 and age <= window
+            and not shot[flag] and not shot.outcomeLogged then
+            found, count = shot, count+1
+        end
+    end
+    return count == 1 and found or nil, count
+end
+function Assist.skillKind(challenge, character, repairing, healing, now)
+    if not challenge or challenge.character ~= character or not finite(challenge.at)
+        or now-challenge.at < 0 or now-challenge.at > 15 then return nil end
+    if challenge.kind == "healing" and healing == true then return "healing" end
+    if challenge.kind == "generator" and repairing == true then return "generator" end
+    if challenge.kind == "special" and repairing == true then return "special" end
+    return nil
+end
+function Assist.vaultEligible(snapshot, shiftHeld)
+    if type(snapshot) ~= "table" or not shiftHeld or snapshot.sprinting ~= true or snapshot.blocked
+        or not finite(snapshot.allowedSpeed) or snapshot.allowedSpeed < 15.3 then return false end
+    if typeof(snapshot.axis) ~= "Vector3" or typeof(snapshot.intent) ~= "Vector3"
+        or typeof(snapshot.facing) ~= "Vector3" then return false end
+    local axis, intent, facing = snapshot.axis*Vector3.new(1,0,1), snapshot.intent*Vector3.new(1,0,1), snapshot.facing*Vector3.new(1,0,1)
+    return axis.Magnitude > .001 and intent.Magnitude >= .05 and facing.Magnitude > .001
+        and facing.Unit:Dot(axis.Unit) >= .7071067811865476
 end
 function Assist.mount(hub)
     local S, scope = hub.S, hub.scope:child()
@@ -57,17 +79,12 @@ function Assist.mount(hub)
             local value = item:GetAttribute("tofHitAt")
             if value == prior then return end
             prior = value
-            local found, elapsed
-            for i = #self.gunShots, 1, -1 do
-                local candidate = self.gunShots[i]
-                local age = os.clock() - candidate.at
-                if candidate.item == item and age >= 0 and age <= 5 and not candidate.hitReceipt then
-                    found, elapsed = candidate, age
-                    candidate.hitReceipt = true
-                    break
-                end
-            end
+            local found, candidates = Assist.matchShot(self.gunShots,item,hub.player.Character,os.clock(),5,"hitReceipt")
+            local elapsed = found and os.clock()-found.at or nil
+            if found then found.hitReceipt = true end
             hub:record("aim.gun-hit-receipt",{attribute = "tofHitAt",value = value,
+                shotId = found and found.id or nil, candidates = candidates,
+                attribution = found and "unique-item-time-correlation" or "unassigned",
                 correlated = found ~= nil, elapsed = elapsed,
                 target = found and found.details.target or nil,
                 charge = found and found.details.charge or nil},true)
@@ -75,7 +92,8 @@ function Assist.mount(hub)
     end
     function self:newGunShot(item, charge)
         self:watchGun(item)
-        local shot = {item = item, at = os.clock(), details = {charge = charge,
+        self.shotSequence = (self.shotSequence or 0)+1
+        local shot = {id=self.shotSequence,item = item,character=hub.player.Character,at = os.clock(), details = {charge = charge,
             route = "native-unassisted"}, hitReceipt = false,
             fireAcknowledged = false, bulletVisualized = false}
         self.lastGunShot = shot
@@ -105,6 +123,53 @@ function Assist.mount(hub)
             hub:cover("noFall","available",{route="native-controller"})
         end
     end
+    -- Captured TwistoffateEffects.safeOrigin/piercingBlockcast use a 0.5-stud
+    -- cube, not a point ray. Matching that hull catches near-wall ghost paths.
+    function self:gunOrigin(character, root)
+        local shoulder = root.Position+Vector3.new(0,1.373,0)
+        local muzzle = (root.CFrame*CFrame.new(.7,1.373,-2.5)).Position
+        local delta = muzzle-shoulder
+        self.originParams = self.originParams or RaycastParams.new()
+        local params = self.originParams
+        params.FilterType,params.IgnoreWater = Enum.RaycastFilterType.Exclude,true
+        params.FilterDescendantsInstances = {character}
+        local hit = S.Workspace:Blockcast(CFrame.new(shoulder,muzzle),Vector3.new(.5,.5,.5),delta,params)
+        return hit and hit.Position-delta.Unit*.5 or muzzle
+    end
+    function self:gunCast(origin, delta, character)
+        if delta.Magnitude <= .001 then return nil end
+        self.gunParams = self.gunParams or RaycastParams.new()
+        local params = self.gunParams
+        params.FilterType,params.IgnoreWater = Enum.RaycastFilterType.Exclude,true
+        local ignore, start, remaining = {character}, origin, delta
+        for _ = 1,10 do
+            params.FilterDescendantsInstances = ignore
+            local hit = S.Workspace:Blockcast(CFrame.new(start,start+remaining),Vector3.new(.5,.5,.5),remaining,params)
+            if not hit then return nil end
+            local object, skipped = hit.Instance, nil
+            local model = object:FindFirstAncestorOfClass("Model")
+            while model do
+                local owner = S.Players:GetPlayerFromCharacter(model)
+                if model:HasTag("Survivor") or model:HasTag("SurvivorBot") or (owner and Rules.role(owner)=="survivors") then
+                    skipped = model break
+                end
+                model = model:FindFirstAncestorOfClass("Model")
+            end
+            skipped = skipped or object:FindFirstAncestorWhichIsA("Accessory")
+            if not skipped and (object.Transparency <= .01 or object.Name=="HumanoidRootPart") then return hit end
+            ignore[#ignore+1] = skipped or object
+            local left = remaining.Magnitude-hit.Distance-.01
+            if left <= 0 then return nil end
+            start,remaining = hit.Position+remaining.Unit*.01,remaining.Unit*left
+        end
+        -- A cluttered ray that exceeds the native penetration budget is not
+        -- sufficiently verified to redirect an automatic shot through it.
+        return {Instance=nil,budgetExceeded=true}
+    end
+    function self:gunDirectionClear(target, direction, character)
+        local hit = self:gunCast(target.origin,direction*(target.distance+3),character)
+        return hit == nil or (hit.Instance and hit.Instance:IsDescendantOf(target.character)),hit
+    end
     function self:target(kind, fresh)
         local camera, own = S.Workspace.CurrentCamera, validCharacter()
         local ownRoot = own and own:FindFirstChild("HumanoidRootPart")
@@ -126,7 +191,12 @@ function Assist.mount(hub)
             end
         end
         local audit, best, bestScore = self.targetAudit, nil, nil
-        for _, player in ipairs(S.Players:GetPlayers()) do
+        local players = S.Players:GetPlayers()
+        local origin = kind == "gun" and self:gunOrigin(own,ownRoot)
+            or (self.flashPart and self.flashPart.Parent and self.flashPart.Position)
+        if not origin then audit.reason="missing-item-origin" return nil end
+        self.flashParams = self.flashParams or RaycastParams.new()
+        for _, player in ipairs(players) do
             if player ~= hub.player and Rules.role(player) == "killer" and not player:GetAttribute("IsDead") then
                 local character = player.Character
                 local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -144,29 +214,28 @@ function Assist.mount(hub)
                             local point, onScreen = camera:WorldToViewportPoint(aim.Position)
                             local centre = camera.ViewportSize * .5
                             local score = (Vector2.new(point.X, point.Y) - centre).Magnitude
-                            local origin = kind == "flashlight" and self.flashPart and self.flashPart.Position
-                                or (ownRoot.CFrame * CFrame.new(.7, 1.373, -2.5)).Position
                             local delta = aim.Position - origin
                             local range = kind == "flashlight" and 80 or 1000
                             if not onScreen or point.Z <= 0 then audit.screen += 1
                             elseif score > hub.cfg.assist.radius then audit.radius += 1
                             elseif delta.Magnitude <= .01 or delta.Magnitude > range then audit.range += 1
                             else
-                                local params = RaycastParams.new()
-                                params.FilterType, params.IgnoreWater = Enum.RaycastFilterType.Exclude, true
-                                local ignore = {own}
-                                if kind ~= "gun" then
-                                    for _, other in ipairs(S.Players:GetPlayers()) do
-                                        if other ~= player and other.Character then ignore[#ignore + 1] = other.Character end
+                                local hit
+                                if kind == "gun" then hit = self:gunCast(origin,delta,own)
+                                else
+                                    local params, ignore = self.flashParams, {own}
+                                    params.FilterType,params.IgnoreWater = Enum.RaycastFilterType.Exclude,true
+                                    for _, other in ipairs(players) do
+                                        if other ~= player and other.Character then ignore[#ignore+1]=other.Character end
                                     end
+                                    params.FilterDescendantsInstances=ignore
+                                    hit = S.Workspace:Raycast(origin,delta,params)
                                 end
-                                params.FilterDescendantsInstances = ignore
-                                local hit = S.Workspace:Raycast(origin, delta, params)
-                                if hit and not hit.Instance:IsDescendantOf(character) then
+                                if hit and (not hit.Instance or not hit.Instance:IsDescendantOf(character)) then
                                     audit.blocked += 1
-                                    audit.blocker = hit.Instance.ClassName
-                                    for _, other in ipairs(S.Players:GetPlayers()) do
-                                        if other ~= player and other.Character and hit.Instance:IsDescendantOf(other.Character) then
+                                    audit.blocker = hit.Instance and hit.Instance.ClassName or "penetration-budget"
+                                    for _, other in ipairs(players) do
+                                        if hit.Instance and other ~= player and other.Character and hit.Instance:IsDescendantOf(other.Character) then
                                             audit.blocker = "another-player"
                                             break
                                         end
@@ -248,7 +317,7 @@ function Assist.mount(hub)
             if typeof(args[1]) == "Instance" and character and args[1]:IsDescendantOf(character) then
                 self.flashPart = args[2] == true and args[1] or nil
             end
-        elseif remote == self.remotes.gunFire and enabled("gun") and not hub.cfg.menuVisible then
+        elseif remote == self.remotes.gunFire and enabled("gun") and not hub.cfg.menuVisible and not hub.inputBlocked then
             local character = validCharacter()
             -- Track every physical firing attempt, including unassisted ones,
             -- using the game's own weapon hit-marker attribute.
@@ -256,15 +325,19 @@ function Assist.mount(hub)
                 and args[1]:IsDescendantOf(character) and typeof(args[2]) == "Vector3"
             local gunShot = validGun and self:newGunShot(args[1],args[3]) or nil
             if validGun then
-                local target = self:target("gun")
+                local prepared = self.preparedShot
+                self.preparedShot = nil
+                if prepared and (prepared.character~=character or os.clock()-prepared.at>.05
+                    or (args[2]-prepared.direction).Magnitude>.001) then prepared=nil end
+                local target = prepared and prepared.target or (not prepared and self:target("gun",true))
                 if target then
-                    local direction = target.direction
+                    local direction = prepared and prepared.direction or target.direction
                     local camera = S.Workspace.CurrentCamera
                     -- Call the captured ORIGINAL native direction function. The
                     -- patched function reselects a target; invoking it during
                     -- FireServer could silently change the target a second time.
                     local originalAim = self.native.aim
-                    if type(originalAim) == "function" and camera then
+                    if not prepared and type(originalAim) == "function" and camera then
                         local ok, result = pcall(originalAim, character, CFrame.lookAt(camera.CFrame.Position, target.part.Position))
                         if ok and typeof(result) == "Vector3" and result.Magnitude > .001
                             and result.Magnitude < math.huge then direction = result.Unit end
@@ -272,50 +345,53 @@ function Assist.mount(hub)
                     -- Recheck the exact native direction, not only the
                     -- preliminary origin-to-part line. Native compensation can
                     -- change the real flight path enough to strike nearby cover.
-                    local params = RaycastParams.new()
-                    params.FilterType, params.IgnoreWater = Enum.RaycastFilterType.Exclude, true
-                    params.FilterDescendantsInstances = {character}
-                    local actualHit = S.Workspace:Raycast(target.origin, direction * (target.distance + 3), params)
-                    if actualHit and not actualHit.Instance:IsDescendantOf(target.character) then
-                        hub:record("aim.shot-unassisted",{reason = "native-direction-blocked",
-                            blocker = actualHit.Instance.ClassName,part = target.part.Name,
-                            distance = target.distance,charge = args[3]},true)
+                    local clear,actualHit = self:gunDirectionClear(target,direction,character)
+                    if not clear then
+                        gunShot.details.route="native-unassisted-obstructed"
+                        hub:record("aim.shot-unassisted",{shotId=gunShot.id,reason = "native-direction-blocked",
+                            blocker = actualHit and actualHit.Instance and actualHit.Instance.ClassName or "penetration-budget",
+                            part = target.part.Name,distance = target.distance,charge = args[3]},true)
+                        if prepared and prepared.nativeDirection then args[2]=prepared.nativeDirection return false,true end
                         return false,false
                     end
                     args[2] = direction self.stats.gun = self.stats.gun + 1
                     self.observedTarget = {object = target.character,untilAt = os.clock()+5,nextAt = 0,kind = "gun"}
-                    local details = {target = target.character,part = target.part.Name,charge = args[3],
+                    local details = {shotId=gunShot.id,target = target.character,part = target.part.Name,charge = args[3],
                         direction = direction,origin = target.origin,distance = target.distance,
                         targetPosition = target.part.Position,targetVelocity = target.part.AssemblyLinearVelocity,
                         carrying = target.character:GetAttribute("IsCarrying"),
                         targetSize = target.part.Size,usedFallback = target.usedFallback == true,
                         estimatedOrigin = target.origin,selectedScore = target.selectedScore,
-                        route = "visible-bodypart-and-native-direction-verified"}
+                        route = "native-muzzle-and-blockcast-verified"}
                     gunShot.details = details
                     hub:record("aim.shot-submission",details,true)
                     return false, true
                 end
-                local audit = self.targetAudit or {}
-                hub:record("aim.shot-unassisted",{reason = audit.reason or "no-visible-unblocked-killer",
+                local audit = prepared and prepared.audit or self.targetAudit or {}
+                hub:record("aim.shot-unassisted",{shotId=gunShot.id,reason = audit.reason or "no-visible-unblocked-killer",
                     charge = args[3],seen = audit.seen,examined = audit.examined,offscreen = audit.screen,
                     outsideRadius = audit.radius,outsideRange = audit.range,blocked = audit.blocked,
                     blocker = audit.blocker},true)
             else
                 hub:record("aim.shot-unassisted",{reason = "invalid-weapon-or-character"},true)
             end
-        elseif remote == self.remotes.look and enabled("flashlight") and self.flashPart and self.flashPart.Parent then
+        elseif remote == self.remotes.look and enabled("flashlight") and not hub.inputBlocked and not hub.cfg.menuVisible and self.flashPart and self.flashPart.Parent then
             if (self.flashPart:GetAttribute("remaining") or 0) > 0 and typeof(args[6]) == "Vector3" then
                 local target = self:target("flashlight", true)
                 if target then
                     args[6] = target.direction
-                    self.observedTarget = self.observedTarget or {object = target.character,untilAt = os.clock()+5,nextAt = 0,kind = "flashlight"}
-                    self.observedTarget.untilAt = os.clock()+2
+                    if not self.observedTarget or self.observedTarget.kind~="flashlight" or self.observedTarget.object~=target.character then
+                        self.observedTarget = {object=target.character,untilAt=os.clock()+2,nextAt=0,kind="flashlight"}
+                    else self.observedTarget.untilAt=os.clock()+2 end
                     local _, pose = self:flashlightPose(target.direction)
                     if pose and typeof(args[5]) == "CFrame" then args[5] = pose end
                     self.stats.flashlight = self.stats.flashlight + 1
                     if os.clock() >= (self.nextFlashLog or 0) then
                         self.nextFlashLog = os.clock()+.5
-                        hub:record("aim.beam-submission",{target = target.character,direction = target.direction},false)
+                        hub:record("aim.beam-submission",{target = target.character,direction = target.direction,
+                            origin=target.origin,distance=target.distance,part=target.part.Name,
+                            carrying=target.character:GetAttribute("IsCarrying"),lineOfSight="client-clear",
+                            serverOutcome="unverified"},false)
                     end
                     return false, true
                 end
@@ -427,14 +503,14 @@ function Assist.mount(hub)
                 elseif key == "healing" then observer:connect(remote.OnClientEvent, function(_, token, character) challenge("healing", token, character) end)
                 elseif key == "scourge" then observer:connect(remote.OnClientEvent, function(_, _, _, token, character) challenge("special", token, character) end)
                 elseif key == "gunFire" then observer:connect(remote.OnClientEvent,function(...)
-                    local shot = self.lastGunShot
-                    local age = shot and (os.clock() - shot.at) or nil
-                    local associated = shot and age >= 0 and age <= 2
-                    if associated then shot.fireAcknowledged = true end
-                    hub:record("aim.gun-feedback",{arguments=table.pack(...),
-                        relatedShot = associated and {target = shot.details.target,
-                            part = shot.details.part,charge = shot.details.charge,elapsed = age} or nil,
-                        note = "Shoot acknowledges firing, not a confirmed hit"},true)
+                    local shot,candidates = Assist.matchShot(self.gunShots,self.trackedGun,hub.player.Character,os.clock(),2,"fireAcknowledged")
+                    local age = shot and os.clock()-shot.at or nil
+                    if shot then shot.fireAcknowledged = true end
+                    hub:record("aim.gun-feedback",{candidates=candidates,
+                        relatedShot = shot and {id=shot.id,target=shot.details.target,
+                            part=shot.details.part,charge=shot.details.charge,elapsed=age} or nil,
+                        attribution=shot and "unique-item-time-correlation" or "unassigned",
+                        note="Native Fire feedback has no shot ID; this is not a hit receipt"},true)
                 end)
                 elseif key == "gunVisualize" then observer:connect(remote.OnClientEvent,
                     function(startPos,endPos,speed,visualType,gunInstance)
@@ -442,9 +518,9 @@ function Assist.mount(hub)
                         if typeof(gunInstance) ~= "Instance" or not character
                             or not gunInstance:IsDescendantOf(character)
                             or typeof(startPos) ~= "Vector3" or typeof(endPos) ~= "Vector3" then return end
-                        local shot = self.lastGunShot
-                        local age = shot and os.clock() - shot.at or nil
-                        local associated = shot and age >= 0 and age <= 2
+                        local shot,candidates = Assist.matchShot(self.gunShots,gunInstance,character,os.clock(),2,"bulletVisualized")
+                        local age = shot and os.clock()-shot.at or nil
+                        local associated = shot~=nil
                         local distanceToTarget
                         if associated and typeof(shot.details.targetPosition) == "Vector3" then
                             local pathVector = endPos - startPos
@@ -457,6 +533,7 @@ function Assist.mount(hub)
                         if associated then shot.bulletVisualized = true end
                         hub:record("aim.bullet-visualized",{start = startPos,finish = endPos,
                             projectileSpeed = speed,visualType = visualType,
+                            shotId=shot and shot.id or nil,candidates=candidates,
                             correlated = associated == true, elapsed = age,
                             distanceToSnapshotTarget = distanceToTarget,
                             target = associated and shot.details.target or nil,
@@ -499,24 +576,38 @@ function Assist.mount(hub)
         self.native.aim=self.modules.effects and (self.native.aim or self.modules.effects.aimDirection)
         patch(self.modules.effects,"aimDirection",function(original)
             return function(character,cameraFrame,...)
+                local nativeDirection=original(character,cameraFrame,...)
                 if enabled("gun") and not hub.cfg.menuVisible and not hub.inputBlocked and character==validCharacter() then
                     local ok,target=pcall(self.target,self,"gun",true)
                     if ok and target then
                         local aimed=CFrame.lookAt(cameraFrame.Position,target.part.Position)
                         local direction=original(character,aimed,...)
-                        hub:cover("gun","direction-produced",{target=target.character,route="native-aim"})
-                        self.observedTarget={object=target.character,untilAt=os.clock()+5,nextAt=0,kind="gun"}
-                        return direction
+                        local checked,clear=pcall(self.gunDirectionClear,self,target,direction,character)
+                        if checked and clear then
+                            self.preparedShot={at=os.clock(),character=character,target=target,direction=direction,nativeDirection=nativeDirection}
+                            hub:cover("gun","direction-produced",{target=target.character,route="native-aim-and-hull"})
+                            self.observedTarget={object=target.character,untilAt=os.clock()+5,nextAt=0,kind="gun"}
+                            return direction
+                        end
+                        self.targetAudit={reason="native-direction-blocked"}
                     end
+                    self.preparedShot={at=os.clock(),character=character,direction=nativeDirection,audit=self.targetAudit}
                 end
-                return original(character,cameraFrame,...)
+                return nativeDirection
             end
         end)
         self.capabilities.haste = patch(animations, "_getSpeedBoost", function(original)
             return function(controller, ...)
                 local amount = original(controller, ...)
                 self:observeController(controller)
-                if enabled("haste") and controller.character == validCharacter() then return amount * 1.02 end
+                local root=controller.humanoidRootPart
+                local rush=hub.shieldCharge and hub.shieldCharge.rush
+                local shieldActive=(hub.shieldSteer and hub.shieldSteer.active)
+                    or (rush and rush.character==controller.character and rush.ackAt~=nil and not rush.ended)
+                local action=hub.actionOwner and hub.actionOwner.untilAt>os.clock()
+                if enabled("haste") and finite(amount) and amount>0 and controller.character == validCharacter()
+                    and not action and not shieldActive and not controller.isDroppingPallet and not controller.isVaulting
+                    and not (root and root:FindFirstChild("RushVelocity")) then return amount * 1.02 end
                 return amount
             end
         end)
@@ -535,7 +626,7 @@ function Assist.mount(hub)
         end)
         local validator = patch(vault, "evaluate", function(original)
             return function(samples, snapshot, ...)
-                if enabled("fastVault") and validCharacter() and type(snapshot) == "table" and snapshot.sprinting==true and not snapshot.blocked then
+                if enabled("fastVault") and not hub.inputBlocked and validCharacter() and Assist.vaultEligible(snapshot,down(S.Input,"LeftShift")) then
                     return true, "ready", 4
                 end
                 return original(samples, snapshot, ...)
@@ -551,7 +642,7 @@ function Assist.mount(hub)
         self.capabilities.fastVault = validator and action
         self.capabilities.flashFacing = patch(facing, "request", function(original)
             return function(root, direction, ...)
-                if enabled("flashlight") and self.flashPart and self.flashPart.Parent then
+                if enabled("flashlight") and not hub.cfg.menuVisible and not hub.inputBlocked and self.flashPart and self.flashPart.Parent then
                     local character = validCharacter()
                     if character and root == character:FindFirstChild("HumanoidRootPart") then
                         local target = self:target("flashlight")
@@ -565,16 +656,21 @@ function Assist.mount(hub)
         self.modulesReady = animations ~= nil and vault ~= nil and fov ~= nil and facing ~= nil
     end
     function self:observeOutcome(now)
-        for _, shot in ipairs(self.gunShots) do
+        if now < (self.nextOutcome or 0) then return end
+        self.nextOutcome=now+.1
+        for i=#self.gunShots,1,-1 do
+            local shot=self.gunShots[i]
             if not shot.outcomeLogged and now - shot.at >= 5 then
                 shot.outcomeLogged = true
-                hub:record("aim.shot-outcome",{charge=shot.details.charge,
+                hub:record("aim.shot-outcome",{shotId=shot.id,charge=shot.details.charge,
                     target=shot.details.target,route=shot.details.route,
                     fireAcknowledged=shot.fireAcknowledged,
                     bulletVisualized=shot.bulletVisualized,
                     hitReceipt=shot.hitReceipt,
-                    meaning="tofHitAt marks native hit feedback; no marker does not prove a miss"},true)
+                    classification=shot.hitReceipt and "native-hit-feedback-correlated" or "hit-receipt-unconfirmed",
+                    meaning="tofHitAt is native item hit feedback, not target-specific stun/save proof; absent or ambiguous feedback is unconfirmed"},true)
             end
+            if shot.outcomeLogged then table.remove(self.gunShots,i) end
         end
         local target = self.observedTarget
         if not target then return end
@@ -584,11 +680,12 @@ function Assist.mount(hub)
         local carrying,blind,stun,speed = object:GetAttribute("IsCarrying"),object:GetAttribute("Blindness"),object:GetAttribute("IsStunned"),object:GetAttribute("speedboost")
         if not target.sampled or carrying ~= target.carrying or blind ~= target.blind or stun ~= target.stun or speed ~= target.speed then
             target.sampled,target.carrying,target.blind,target.stun,target.speed = true,carrying,blind,stun,speed
-            hub:record("aim.observed-state",{kind = target.kind,target = object,carrying = carrying,blindness = blind,stunned = stun,speedboost = speed},true)
+            hub:record("aim.observed-state",{kind = target.kind,target = object,carrying = carrying,blindness = blind,stunned = stun,speedboost = speed,
+                attribution="observed-target-state-only",saveConfirmed=false},true)
         end
     end
     function self:flashlightStep()
-        local target = enabled("flashlight") and self.flashPart and self.flashPart.Parent
+        local target = enabled("flashlight") and not hub.inputBlocked and not hub.cfg.menuVisible and hub:isFocused() and self.flashPart and self.flashPart.Parent
             and (self.flashPart:GetAttribute("remaining") or 0) > 0 and self:target("flashlight")
         if target then
             local arm, pose = self:flashlightPose(target.direction)
@@ -601,43 +698,29 @@ function Assist.mount(hub)
         end
         if self.ownedArm then hub:restoreOwned(self.ownedArm, "C0") self.ownedArm = nil end
     end
-    function self:release()
-        for key, release in pairs(self.pressed) do pcall(release) self.pressed[key] = nil end
+    function self:release(owner)
+        if hub.inputs then
+            if owner then hub.inputs:releaseOwner(owner)
+            else hub.inputs:releaseOwner("skillCheck") hub.inputs:releaseOwner("parry") end
+        end
+        for key, press in pairs(self.pressed) do
+            if not owner or press.owner == owner then self.pressed[key] = nil end
+        end
     end
     scope:add(function() self:release() self.challenge, self.flashPart = nil, nil end)
-    function self:pulse(key)
-        if not hub:isFocused() or self.pressed[key] or down(S.Input, key) then return false end
-        local backends = {}
-        local function backend(press, release)
-            if press and release then backends[#backends + 1] = {press, release} end
-        end
-        if key == "MouseButton1" or key == "MouseButton2" then
-            local prefix = key == "MouseButton1" and "mouse1" or "mouse2"
-            backend(hub:api(prefix .. "press"), hub:api(prefix .. "release"))
-        else
-            local vk, kp, kr = vkey(key), hub:api("keypress"), hub:api("keyrelease")
-            if vk and kp and kr then backend(function() kp(vk) end, function() kr(vk) end) end
-            if S.VirtualInput then
-                local ok, enum = pcall(function() return Enum.KeyCode[key] end)
-                if ok and enum and enum ~= Enum.KeyCode.Unknown then
-                    backend(function() S.VirtualInput:SendKeyEvent(true, enum, false, game) end,
-                        function() S.VirtualInput:SendKeyEvent(false, enum, false, game) end)
-                end
-            end
-        end
-        for _, pair in ipairs(backends) do
-            local press, release = pair[1], pair[2]
-            local ok, result = pcall(press)
-            if ok and result ~= false then
-                self.pressed[key] = release
-                task.delay(.035, function()
-                    if self.pressed[key] == release then pcall(release) self.pressed[key] = nil end
-                end)
-                return true
-            end
-            pcall(release)
-        end
-        return false
+    function self:pulse(key, owner)
+        owner = owner or "skillCheck"
+        if not hub.inputs or not scope.alive or not hub:isFocused() or hub.inputBlocked
+            or hub.cfg.menuVisible or S.Input:GetFocusedTextBox() then return false end
+        local token = hub.inputs:acquire(owner,key)
+        if not token then return false end
+        local press = {owner=owner,token=token}
+        self.pressed[key] = press
+        task.delay(.035,function()
+            hub.inputs:release(owner,key,token)
+            if self.pressed[key] == press then self.pressed[key] = nil end
+        end)
+        return true
     end
     local function visible(object)
         local node = object
@@ -649,11 +732,12 @@ function Assist.mount(hub)
         return true
     end
     function self:skill(delta, now)
-        if not enabled("skillCheck") then self:release() return end
-        if hub.cfg.menuVisible or (hub.cursor and hub.cursor.nativeMenu()) then return end
-        if not hub:isFocused() then self:release() return end
+        if not enabled("skillCheck") then self:release("skillCheck") return end
+        if hub.inputBlocked or hub.cfg.menuVisible or (hub.cursor and hub.cursor.nativeMenu()) or not hub:isFocused() then
+            self:release("skillCheck") return
+        end
         local character = validCharacter()
-        if not character or S.Input:GetFocusedTextBox() then return end
+        if not character or S.Input:GetFocusedTextBox() then self:release("skillCheck") return end
         local pg = hub.player:FindFirstChildOfClass("PlayerGui")
         local gui = pg and pg:FindFirstChild("SkillCheckPromptGui")
         local check = gui and gui:FindFirstChild("Check")
@@ -667,10 +751,13 @@ function Assist.mount(hub)
         local repairing = context and context:GetAttribute("isRepairing")
         local healing = context and context:GetAttribute("isHealing")
         local current = self.challenge and self.challenge.character == character and self.challenge
-        if current then current.started = true end
-        local kind = healing and "healing" or (repairing and current and current.kind == "special" and "special")
-            or (repairing and "generator")
-        if not kind then return end
+        local kind = Assist.skillKind(current,character,repairing,healing,now)
+        if not kind then
+            self:release("skillCheck")
+            hub:cover("skillCheck","unsupported-or-unmatched-challenge")
+            return
+        end
+        current.started = true
         if self.lastGui ~= check or (kind == "special" and self.lastGoal ~= goal.Rotation) then
             self.attempted, self.previousOffset = false, nil
         end
@@ -696,7 +783,13 @@ function Assist.mount(hub)
         end
         self.previousOffset = offset
     end
-    scope:connect(hub.player.CharacterRemoving, function() self:release() self.challenge, self.flashPart, self.lastGui = nil, nil, nil end)
+    scope:connect(hub.player.CharacterRemoving, function()
+        self:release() self.challenge,self.flashPart,self.lastGui,self.preparedShot,self.controller=nil,nil,nil,nil,nil
+        self.observedTarget,self.pendingSkill=nil,nil
+        table.clear(self.targetCache)
+        if self.gunWatchScope then self.gunWatchScope:destroy() self.gunWatchScope=nil end
+        self.trackedGun=nil
+    end)
     return self
 end
 return Assist
