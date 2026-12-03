@@ -104,7 +104,9 @@ scenario("Q turns persist across the real native renderer",function()
 end)
 
 scenario("charged boost is separate from normal ram and never compounds native renderer resets",function()
-    local hub,character,root,velocity,data,render,u=rush()
+    -- Construct a charged native controller once, avoiding a stale normal
+    -- renderer competing for ownership of the same exact RushVelocity.
+    local hub,character,root,velocity,data=rush({renderer=false})
     -- The captured native charged phase has a real 22-stud/s speed, not
     -- an arbitrary speed value from a previous local constraint write.
     local base=22
