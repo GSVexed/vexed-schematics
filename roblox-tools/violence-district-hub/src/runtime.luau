@@ -11,7 +11,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.29", build="20261203-rc29.1", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.30", build="20261203-rc30.1", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 hub.metrics=Metrics.new()
 env.VEXED_VD_HUB = hub
@@ -83,9 +83,6 @@ function hub:set(keys, value, deferred)
     if self.inputs and (keys[1]=="menuVisible" or keys[1]=="assist") then
         if keys[1]=="menuVisible" then self.inputs:releaseAll("menu-transition")
         elseif value==false then self.inputs:releaseOwner(keys[2]) end
-    end
-    if keys[1]=="assist" and keys[2]=="adaptiveEvade" and value==false and self.evade then
-        self.evade:detach("disabled",true)
     end
     if not deferred then self:record("setting",{path = table.concat(keys,"."),value = value},false) end
     self.dirty = true
@@ -222,7 +219,7 @@ function hub:GetReport()
         shieldCharge=self.shieldCharge and self.shieldCharge:status(),
         shieldGuide=self.shieldGuide and self.shieldGuide:status(),
         abyssCrouch=self.abyssCrouch and self.abyssCrouch:status(),
-        evade=self.evade and self.evade:status(),coverage=self.coverage,
+        coverage=self.coverage,
         performance=self.metrics:snapshot(),input=self.inputs and self.inputs.stats,
         pallet = self.pallet and self.pallet.stats, palletSupported = self.pallet and self.pallet.capable == true, cameraInputSupported = self.camera and self.camera.ready == true, roundActive = self:roundActive(), uiHost = self.ui and self.ui.host.ClassName, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped,failures = self.recorder.failures,
             backoff = self.recorder.backoff,events = self.recorder.events,queue = #self.recorder.queue,
@@ -271,7 +268,6 @@ local ok, failure = xpcall(function()
     hub.shieldCharge=ShieldMotion.mount(hub)
     hub.shieldGuide=ShieldGuide.mount(hub)
     hub.abyssCrouch=AutoCrouch.mount(hub)
-    hub.evade=Evade.mount(hub)
     for name,on in pairs(hub.cfg.assist) do if type(on)=="boolean" then hub:cover(name,on and "not-yet-observed" or "disabled") end end
     for name,on in pairs(hub.cfg.camera) do if type(on)=="boolean" then hub:cover("camera."..name,on and "configured" or "disabled") end end
     hub.scope:connect(S.Input.WindowFocused, function() hub.focused = true end)
@@ -296,11 +292,6 @@ local ok, failure = xpcall(function()
         end
         return Enum.ContextActionResult.Sink
     end, false, 4500, Enum.UserInputType.Keyboard)
-    local evadeRenderName="VexedVD_EvadeInput"
-    S.Run:BindToRenderStep(evadeRenderName,Enum.RenderPriority.Input.Value-1,function()
-        if hub.active and hub.evade then hub:guard("adaptiveEvade",hub.evade.step,hub.evade,os.clock()) end
-    end)
-    hub.scope:add(function() S.Run:UnbindFromRenderStep(evadeRenderName) end)
     local renderName = "VexedVD_Render"
     local function prepareModules()
         if not hub:roundActive() then return end
@@ -376,7 +367,6 @@ local ok, failure = xpcall(function()
     end)
     hub.scope:connect(player.OnTeleport, function(state)
         if hub.inputs then hub.inputs:releaseAll("teleport") end
-        if hub.evade then hub.evade:detach("teleport",true) end
         hub:save()
         hub:record("teleport",{state = tostring(state)},true)
         hub.recorder:flush("teleport-checkpoint")
