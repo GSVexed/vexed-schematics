@@ -222,6 +222,36 @@ function Ui.mount(hub,Config)
     local unloadBtn=btn(footer,"UNLOAD",0,9,80,26,C.panel)
     unloadBtn.TextColor3=C.dim
     stroke(unloadBtn,C.line,.67)
+    -- Minimal in-match Q lock indicator independent of the menu's scroll
+    -- redraw. Only visible while the physical key is held in an active round.
+    local qHud=round(make("Frame",{Name="ShieldQStatusHud",
+        AnchorPoint=Vector2.new(.5,1),Position=UDim2.new(.5,0,1,-147),
+        Size=UDim2.fromOffset(306,34),BackgroundColor3=C.bg,
+        BackgroundTransparency=.13,BorderSizePixel=0,Visible=false,
+        Active=false,ZIndex=65},gui),9)
+    stroke(qHud,C.glow,.28)
+    local qHudMark=dot(qHud,12,13,C.accent,7)
+    qHudMark.ZIndex=66
+    local qHudText=text(qHud,"Q  /  SHIELD PURSUIT",27,0,267,34,10,C.text,true)
+    qHudText.ZIndex=66
+    self.homingHud,self.homingHudStatus=qHud,qHudText
+    function self:updateHomingHud()
+        local status=hub.shieldHoming and hub.shieldHoming:status()
+        local visible=hub.active and hub.cfg.assist.shieldHoming==true
+            and status and status.held and not window.Visible and hub:roundActive()
+        qHud.Visible=visible==true
+        if not visible then return end
+        if status.tracking then
+            local carrying=status.carrying==true
+            qHudText.Text=string.format("Q  /  %s  %s  %.0f studs",
+                carrying and "CARRY" or "LOCK",
+                tostring(status.target or "KILLER"):sub(1,13),status.distance or 0)
+            qHudMark.BackgroundColor3=carrying and Color3.fromRGB(255,194,101) or C.mint
+        else
+            qHudText.Text="Q  /  "..tostring(status.state or "ACQUIRING")
+            qHudMark.BackgroundColor3=C.accent
+        end
+    end
     local toast=round(make("TextLabel",{Name="Toast",Text="",
         BackgroundColor3=C.raised,BorderSizePixel=0,Font=Enum.Font.GothamMedium,
         TextSize=11,TextColor3=C.accent,TextXAlignment=Enum.TextXAlignment.Left,
