@@ -77,6 +77,12 @@ verify(fakeRightX>0 and spinLeftX<0,"mirror fake-right then spin-left")
 local fullX,fullZ=Evade.heading("feint-spin-right",{x=0,z=1},{x=0,z=1},.84)
 verify(math.abs(fullX)<.0001 and math.abs(fullZ-1)<.0001,
     "feint spin finishes pointing outward instead of spinning forever")
+local cooldown=frame(0,-7)
+cooldown.facing={x=0,z=1} cooldown.windup=true cooldown.closing=12
+cooldown.spinCooldown=.8
+local cooled=Evade.choose(cooldown,safe,ground)
+verify(cooled and cooled.mode:sub(1,4)~="spin" and cooled.mode:sub(1,10)~="feint-spin",
+    "shared cooldown excludes repetitive full spins and feint-spins")
 local c={GetMoveVector=function() return "W" end}
 local wrapper,method=Evade.attach(c,function() return "evade" end)
 verify(c:GetMoveVector()=="evade","wrapper feeds native consumer")
