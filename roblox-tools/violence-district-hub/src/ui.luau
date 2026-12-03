@@ -747,8 +747,9 @@ function Ui.mount(hub,Config)
                 or "Cooldown: awaiting native server result"
             local carry=report and report.lastCarryOutcome
             self.shieldImpactLabel.Text=carry and string.format(
-                "Carry check: %d released / %d tracked | %s",
-                carry.released or 0,carry.tracked or 0,tostring(carry.stopReason))
+                "Carry: %d drop flag, %d cleared / %d tracked | %s",
+                carry.released or 0,carry.clearedFlag or 0,carry.tracked or 0,
+                tostring(carry.stopReason))
                 or "Carry check: no verified post-stop transition yet"
         end
         if self.abyssStatusLabel then
