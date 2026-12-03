@@ -237,8 +237,11 @@ function Ui.mount(hub,Config)
     self.homingHud,self.homingHudStatus=qHud,qHudText
     function self:updateHomingHud()
         local status=hub.shieldHoming and hub.shieldHoming:status()
+        local rush=hub.shieldCharge and hub.shieldCharge.rush
+        local inRush=rush and rush.ackAt and not rush.ended
+            and hub.shieldSteer and hub.shieldSteer.active
         local visible=hub.active and hub.cfg.assist.shieldHoming==true
-            and status and status.held and not window.Visible and hub:roundActive()
+            and status and status.held and inRush and not window.Visible and hub:roundActive()
         qHud.Visible=visible==true
         if not visible then return end
         if status.tracking then
