@@ -57,6 +57,7 @@ case("custom boost input at 2.2s cannot shorten native three-second stun cue",fu
     F.motion.nextModule=0 F.motion:patch(clock)
     F:scan()
     local a=F:begin()
+    F:scan() -- guard binds to the actual newly accepted native rush clock
     check(a.indicatorLaunchMatched and near(a.indicatorLaunchSeconds,3),
         "Custom boost timing was allowed to shorten native stun indicator")
     local began=F.state.rushStarted.value
