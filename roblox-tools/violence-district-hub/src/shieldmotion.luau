@@ -281,6 +281,46 @@ function M.mount(hub)
             return
         end
         local tracks=a.nativeStartupTracks
+        -- Playback state is distinct from the hitbox acceleration clock.
+        -- Inspect exact native-linked tracks at most 11 times per rush; no
+        -- camera capture, unrelated animator scan or per-frame recorder spam.
+        if now>=(a.nextStartupProgress or 0)
+            and (a.startupProgressSamples or 0)<11 then
+            a.nextStartupProgress=now+.23
+            a.startupProgressSamples=(a.startupProgressSamples or 0)+1
+            local frames={}
+            for _,kind in ipairs({"startup","transition"}) do
+                local track=tracks[kind]
+                if track then
+                    local ok,playing,speed,timePos,length=pcall(function()
+                        return track.IsPlaying,track.Speed,track.TimePosition,track.Length
+                    end)
+                    if ok then
+                        frames[kind]={
+                            playing=playing==true,speed=validNumber(speed) and speed or nil,
+                            timePosition=validNumber(timePos) and timePos or nil,
+                            length=validNumber(length) and length or nil}
+                        a.lastStartupPlaying=a.lastStartupPlaying or {}
+                        if a.lastStartupPlaying[kind]==true and not playing
+                            and not (a.startupTransitionLogged and a.startupTransitionLogged[kind]) then
+                            a.startupTransitionLogged=a.startupTransitionLogged or {}
+                            a.startupTransitionLogged[kind]=true
+                            hub:record("shield.startup-track-ended",{
+                                attempt=a.id,track=kind,nativeRushAge=age,
+                                localPlaybackTime=timePos,originalStunCueSeconds=3,
+                                note="client track completed; server stun state remains unverified"},true)
+                        end
+                        a.lastStartupPlaying[kind]=playing==true
+                    end
+                end
+            end
+            hub:record("shield.startup-animation-progress",{
+                attempt=a.id,nativeRushAge=age,
+                activeRampTargetSeconds=a.rampTarget,
+                stockStunCueSeconds=3,tracks=frames,
+                nativeTrackTableVerified=true,
+                note="original animation tracks only; no server phase assumption"},false)
+        end
         for _,kind in ipairs({"startup","transition"}) do
             local track=tracks[kind]
             if track and not (a.startupTrackEdits and a.startupTrackEdits[track]) then
@@ -1129,6 +1169,9 @@ function M.mount(hub)
             networkPingSeconds=a.requestNetworkPing,
             sampledPathGaps=a.rampPathGaps or 0,
             sampledNetDisplacement=a.rampNetDisplacement,
+            startupTracksLocated=a.nativeStartupTracks~=nil,
+            startupTrackSpeedEdits=a.startupTrackEditCount or 0,
+            startupProgressSamples=a.startupProgressSamples or 0,
             observedPathDistance=a.rampTravelObserved or 0,
             nativeRushAge=state and state.rushAge,
             requestedCharge=a.burstRequestedAt~=nil,
