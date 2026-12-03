@@ -857,6 +857,17 @@ function M.mount(hub)
         -- This latch is synchronous and permanent for this accepted attempt.
         -- No constraint discovery, coast or delayed callback can reopen it.
         a.ended,a.endAt,a.endReason,a.serverStopped=true,now,reason,true
+        if reason=="wall" then
+            self.wallStopCount=(self.wallStopCount or 0)+1
+            a.nextWallSample=now+.2
+            a.wallSamples=0
+            hub:record("shield.wall-stop",{attempt=a.id,
+                nativeWallContactCount=a.wallContactCount or 0,
+                fromRequest=elapsed,
+                nativeConstraintMatched=state and state.constraintAttached or false,
+                physicalSpeedAtStop=state and state.physicalSpeed,
+                outcome="server-stop-wall-received-not-a-measured-self-stun"},true)
+        end
         self:restoreStopObserver(a)
         self.lastStopReason=reason
         self.stoppedRushes+=1
@@ -1261,6 +1272,33 @@ function M.mount(hub)
     -- native animation, action lock, slow debuff, or survivor state.
     function o:observePostStopSlow(now)
         local a=self.rush
+        if a and a.ended and a.serverStopped and a.endReason=="wall"
+            and a.character==hub.player.Character and a.endAt
+            and now>=(a.nextWallSample or math.huge)
+            and (a.wallSamples or 0)<7 and now-a.endAt<=2 then
+            a.wallSamples=(a.wallSamples or 0)+1
+            a.nextWallSample=now+.23
+            local root=a.character:FindFirstChild("HumanoidRootPart")
+            local hum=a.character:FindFirstChildOfClass("Humanoid")
+            local actions=a.character:FindFirstChild("CheckInterractable")
+            local controller=hub.assist and hub.assist.controller
+            local physical=root and root.AssemblyLinearVelocity
+            hub:record("shield.wall-recovery-sample",{
+                attempt=a.id,afterStop=now-a.endAt,
+                nativeConstraintAttached=root and root:FindFirstChild("RushVelocity")~=nil,
+                physicalSpeed=physical and
+                    Vector3.new(physical.X,0,physical.Z).Magnitude or nil,
+                walkSpeed=hum and hum.WalkSpeed or nil,
+                moving=hum and hum.MoveDirection.Magnitude>.35 or false,
+                rootAnchored=root and root.Anchored or false,
+                hitAnimation=controller and controller.isHitAnimating or false,
+                movementLocked=controller and controller.cantupdatespeed or false,
+                actionBusy=actions and (actions:GetAttribute("isDroppingPallet")
+                    or actions:GetAttribute("isVaulting")) or false,
+                explicitSlow=a.character:GetAttribute("Slow") or
+                    a.character:GetAttribute("Slowserver"),
+                note="passive-post-wall-observation-no-server-stun-timer-inference"},false)
+        end
         if not a or not a.ended or not a.serverStopped or not a.endAt
             or a.slowReported or a.character~=hub.player.Character then return end
         local function resetSample() a.slowFirstAt,a.slowLastAt=nil,nil end
@@ -1484,7 +1522,8 @@ function M.mount(hub)
             acceptedRushes=self.acceptedRushes,stoppedRushes=self.stoppedRushes,staleSignals=self.staleSignals,
             nativeCleanupCalls=self.nativeCleanupCalls,staleVelocityRemoved=self.staleVelocityRemoved,
              staleVelocityRemovalFailures=self.staleVelocityRemovalFailures,
-             serverStunCount=self.serverStunCount,earlyCarryDropsObserved=self.earlyCarryDropsObserved,
+             serverStunCount=self.serverStunCount,wallStopCount=self.wallStopCount or 0,
+            earlyCarryDropsObserved=self.earlyCarryDropsObserved,
               postStopSlowReports=self.postStopSlowReports,
               independentVelocityObservations=self.independentVelocityObservations,
              lastCarryOutcome=self.carryOutcomeSummary,maxIntrospectionSliceSeconds=self.scanMaxSeconds,
