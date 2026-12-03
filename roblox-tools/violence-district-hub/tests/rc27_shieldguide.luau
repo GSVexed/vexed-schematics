@@ -83,6 +83,10 @@ killerChar.attributes.killercarry=123 check(Guide.pickup(killerChar),"Native kil
 track.Speed=0 check(not Guide.pickup(killerChar),"Paused track called active pickup") track.Speed=1
 track.IsPlaying=false check(not Guide.pickup(killerChar),"Stopped track called pickup") track.IsPlaying=true
 track.Animation.AnimationId="rbxassetid://456" check(not Guide.pickup(killerChar),"Wrong pickup track accepted") track.Animation.AnimationId="rbxassetid://123"
+check(math.abs(Guide.rampTravel(3,4)-37.875)<.001,
+    "native 3s shield ramp travel estimate wrong")
+check(Guide.rampTravel(-1)==nil and Guide.rampTravel(0/0)==nil,
+    "invalid runup should not fabricate a save window")
 local route,eta,distance,height=Guide.estimate(vec(),vec(12,0,0),vec(6,0,0),false)
 check(route=="STRAIGHT-LINE ESTIMATE" and eta==2 and distance==12 and height==0,"Relative approach estimate incorrect")
 route,eta=Guide.estimate(vec(),vec(12,0,0),vec(-6,0,0),false) check(eta==nil,"Moving away has arrival ETA")
