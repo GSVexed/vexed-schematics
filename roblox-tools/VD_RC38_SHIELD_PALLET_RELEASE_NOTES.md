@@ -1,0 +1,24 @@
+# Violence District Hub v2.0.0-rc.38 — Riot Shield Speed, Wall Recovery and High-Ping Pallet Audit
+
+## Source of evidence
+Four recent owned Violence District sessions were retrieved read-only through private diagnostics workflow 47051866860. The newest long recorded session used **rc.36**, not rc.37. There were four accepted Riot Shield rushes, with three locally patched four-second charged phases stopped at **3.181s**, **3.165s** and **3.183s** after native Charge. The four-second readback was genuine client state, but an inbound stop occurred **before the local four-second expiry**. No matched wall-stop event was captured in this session. It also recorded one native pallet drop around **172ms** after request followed by a killer stun-state change around **418ms** after request; separate survivor damage occurred while the held-LMB pallet planner had not yet requested a drop. Logs reported zero dropped events or internal recorder errors.
+
+## Two separate mild speed adjustments
+- **Normal ram:** local forward speed correction increases from **+4% to +7%**, with an 18.9-stud/s cap (at a 17-stud/s native baseline, new requested speed is 18.19 rather than 17.68).
+- **Charged speed boost:** local forward speed correction increases separately from **+3% to +5%**, with a 23.4-stud/s phase cap (at a 22-stud/s native baseline, requested speed is 23.10 rather than 22.66).
+- Both changes operate **only on the exact, accepted native RushVelocity constraint**; they preserve native heading, player input, Q pursuit, wall collision, server RushStop, cooldown, ownership cleanup and the genuine native stop timer. Requested local velocity is not proof of server-approved physical speed.
+- Diagnostic turn samples distinguish requested and observed physical velocity and report the phase multiplier. Normal and charged boost rates are deliberately independent.
+
+## Charged duration and early stun: verified limitation
+The three captured charged stops at ~3.17 seconds show that the previous four-second **local** timer has not achieved a consistent four-second *actual charged run*. No local four-second expiry was observed before the incoming stop, so adding velocity after the server stops would create ghost travel, not a supported extension. The prior match used a 2.0-second readiness selection and did not prove a 1.5-second server killer stun. The existing charge-timing UI remains clearly labelled experimental; rc.38 does not claim server-accepted extended timing.
+
+## Wall collision self-stun and safe native recovery
+The most recent capture contains **no matched wall-impact stop**, so it cannot establish how long the true self-stun lasts. rc.38 shortens grace intervals **only after a verified native server stop with reason wall**: reattempt native stop cleanup at 0.18s instead of 0.25s; remove only the original matching stale local velocity after 0.50s instead of 0.65s if still present. A bounded native survivor-controller recovery check for unexplained persistent crawling may begin at 0.85s instead of 1.15s with a shorter sustained-stall gate, but **never** overrides an actual hit animation, Slow/Slowserver, stun, root action, server movement lock, crouch or fresh new rush. It calls the native controller's own smoothing function; no direct WalkSpeed change. Up to seven passive post-wall observations classify animation, speed, constraints and locks to distinguish true impact stun from client aftermath.
+
+## High-ping Auto Pallet
+- Previously the local ping term was capped at 250ms. It now uses bounded native-reported local ping up to 450ms plus up to 100ms of **measured** RTT jitter, capped at 550ms; samples are refreshed every 400ms during armed encounters.
+- A separate **latency-swing-prearm** path handles a genuine observed killer attack animation when batched movement replication makes velocity confidence unreliable. It still requires facing, a short plausible pallet-contact lane, a current drop point in native reach, the same floor and sensible attack distance. Distant bait, observed reversal, missing cues, unavailable actions and wall obstruction remain disallowed.
+- Even well-timed client requests cannot guarantee no damage against a high-ping opponent or server-side hit rewind. Actual native drop, stun and damage are logged separately.
+
+## Other features and release safety
+rc.37's parry ownership, aim feedback distinctions, teammate/awakened-zombie outline systems, camera/UI, saved settings, Q homing, shield guide, haste, skill checks, scoped input and recorder remain unchanged. Build uses the pinned official Luau compiler and the full released-package gate: immutable hub+loader checksum, prior-asset integrity, rollback, compilation, full-bundle integration, shield/pallet native regressions, and isolation from other games. PC installation is for **fresh joins only** and retains exact **rc.37 rollback**. Client fixture success does not establish live server efficacy.
