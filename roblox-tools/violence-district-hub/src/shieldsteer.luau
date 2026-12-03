@@ -53,11 +53,13 @@ function ShieldSteer.mount(hub)
         finish("new-server-accepted-attempt",false)
         self.ownerAttempt=attempt
         self.serverStopped,self.serverStopAt=false,nil
+        if hub.shieldHoming then hub.shieldHoming:onAccepted(attempt,now) end
         self.nextSearch,self.lastStep=0,now
     end
     function self:onServerStop(attempt,reason,now)
         if self.ownerAttempt~=attempt then return end
         self.serverStopped,self.serverStopAt=true,now
+        if hub.shieldHoming then hub.shieldHoming:onServerStop(attempt,reason,now) end
         if attempt.serverStopped then self.stats.serverStopGuards+=1 end
         local physical=self.root and flat(self.root.AssemblyLinearVelocity).Magnitude or nil
         hub:record("shield.server-stop-guard",{attempt=attempt.id,reason=reason,
@@ -150,7 +152,8 @@ function ShieldSteer.mount(hub)
                 source="server-accepted-attempt",stunReadyTime="server-unverified"},true)
         end
         self:observeChargeUi(now)
-        if not hub.cfg.assist.shieldSteer then
+        local qHeld=hub.shieldHoming and hub.shieldHoming.held and hub.cfg.assist.shieldHoming
+        if not hub.cfg.assist.shieldSteer and not qHeld then
             clearCorrection(true)
             hub:cover("shieldSteer","disabled") return
         end
@@ -210,6 +213,8 @@ function ShieldSteer.mount(hub)
             end
         end
         if desired.Magnitude<.05 then desired=horizontal end
+        local guided=hub.shieldHoming and hub.shieldHoming:direction(root,now,baseSpeed)
+        if guided then desired=guided end
         local current,target=horizontal.Unit,desired.Unit
         local dot=math.clamp(current:Dot(target),-1,1)
         local yaw=math.acos(dot)
@@ -217,8 +222,14 @@ function ShieldSteer.mount(hub)
         -- Bounded rotational velocity avoids instantaneous reversals and
         -- never uses physical wall proximity to reduce steering.
         local emergency=yaw>=math.rad(32)
-        local rate=math.rad(emergency and (charged and 36 or 32)
-            or (charged and 24 or 20))
+        local autoRate=hub.cfg.assist.shieldHomingTurnRate or 160
+        if guided and hub.shieldHoming and type(hub.shieldHoming.distance)=="number" then
+            local distance=hub.shieldHoming.distance
+            if distance<18 then autoRate=math.min(240,autoRate*1.25)
+            elseif distance>70 then autoRate=autoRate*.85 end
+        end
+        local rate=math.rad(guided and autoRate or
+            (emergency and (charged and 36 or 32) or (charged and 24 or 20)))
         local heading=current
         local turned=false
         if yaw>=math.rad(.75) and dt>0 then
@@ -244,11 +255,13 @@ function ShieldSteer.mount(hub)
         -- server may reject or reconcile this local-only movement request.
         local maxSpeed=charged and 23 or 18.2
         local rampCorrectedSpeed
-        local boosted=math.min(baseSpeed*(charged and 1.03 or 1.04),maxSpeed)
+        local boosted=hub.cfg.assist.shieldSteer
+            and math.min(baseSpeed*(charged and 1.03 or 1.04),maxSpeed)
+            or baseSpeed
         -- rc21: request the native 10 -> 17 stud/s normal rush ramp over
         -- 3 seconds, with the existing conservative 4% handling correction.
         -- This affects a local RushVelocity constraint, not server ownership.
-        if hub.cfg.assist.shieldMotion and not charged then
+        if hub.cfg.assist.shieldSteer and hub.cfg.assist.shieldMotion and not charged then
             local activeRush=hub.shieldCharge and hub.shieldCharge.rush
             -- A recovery/coast constraint can also be called RushVelocity.
             -- Do not accelerate it: only an acknowledged, ongoing native rush
@@ -281,13 +294,15 @@ function ShieldSteer.mount(hub)
         if turned then self.stats.turnCorrections+=1 end
         if math.abs(boosted-observedSpeed)>.025 then self.stats.speedCorrections+=1 end
         self.stats.lastErrorDegrees,self.stats.lastBaseSpeed,self.stats.lastRequestedSpeed=math.deg(yaw),baseSpeed,boosted
-        hub:cover("shieldSteer","manual-course-adjustment")
+        hub:cover("shieldSteer",guided and "q-homing-killer" or "manual-course-adjustment")
         if now>=self.nextLog then
             self.nextLog=now+1.75
             hub:record("shield.manual-turn",{nativeSpeed=baseSpeed,requestedSpeed=boosted,
                 errorDegrees=math.deg(yaw),addedDegrees=math.deg(math.min(yaw,rate*dt)),
                 physicalSpeed=flat(root.AssemblyLinearVelocity).Magnitude,
-                charged=charged,rampTarget=hub.cfg.assist.shieldMotion and 3 or 4,
+                charged=charged,qHoming=guided~=nil,
+                lockTarget=guided and hub.shieldHoming.targetName or nil,
+                rampTarget=hub.cfg.assist.shieldMotion and 3 or 4,
                 rampCorrectedSpeed=rampCorrectedSpeed,source="native-RushVelocity"},false)
         end
     end
