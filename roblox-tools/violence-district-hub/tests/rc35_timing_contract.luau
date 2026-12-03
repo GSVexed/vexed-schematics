@@ -408,8 +408,10 @@ case("native stun-ready indicator and callbacks remain three seconds despite ear
         fov=fov or cue.kind=="fov"
         animation=animation or cue.kind=="animation"
     end
-    check(indicator and fov and animation,
-        "Native stun indicator and callbacks must finish at stock three seconds")
+    check(indicator and animation,
+        "Native stun indicator and ready-animation callback must finish at stock three seconds")
+    check(not fov,
+        "FOV native callback must stay suppressed after the separate early Charge was activated")
     F.resumeAnims()
     check(F.cues[#F.cues].kind=="resume-ready","Native resume callback did not preserve three seconds")
     check(F.serverStuns==0,"Client UI manufactured server stun evidence")
