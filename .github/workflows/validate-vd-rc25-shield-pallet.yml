@@ -69,7 +69,7 @@ jobs:
             i=text.index('function Pallet.decide(s)')
             j=text.index('local attackIds = {',i)
             return text[i:j]
-          fixture="""local oldPallet={}
+          fixture="""math.clamp = math.clamp or function(v,lo,hi) return math.max(lo,math.min(hi,v)) end\nlocal oldPallet={}
           local Pallet=oldPallet
           """+rule(old)+"""
           local newPallet={}
