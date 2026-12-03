@@ -27,6 +27,13 @@ local function modeHeading(mode,manual,away,phase)
     if mode:sub(1,4)=="spin" then
         return rotate(ax,az,sign*TAU*math.min(math.max(phase,0)/.66,1))
     end
+    if mode:sub(1,5)=="feint" then
+        -- Sell one direction briefly, then rotate in the other direction.
+        -- Use a bounded 0.11s fake; aim commitment is observational only.
+        local t=math.max(0,phase)
+        if t<.11 then return rotate(ax,az,sign*(.55+t*8)) end
+        return rotate(ax,az,-sign*math.min(2.6,.70+(t-.11)*8))
+    end
     if mode:sub(1,7)=="reverse" then
         return rotate(ax,az,sign*(phase<.16 and 1.4 or -.85))
     end
@@ -34,7 +41,8 @@ local function modeHeading(mode,manual,away,phase)
 end
 Evade.heading=modeHeading
 local MODES={"escape","manual","step-left","step-right","arc-left","arc-right",
-    "reverse-left","reverse-right","spin-left","spin-right"}
+    "reverse-left","reverse-right","feint-left","feint-right",
+    "spin-left","spin-right"}
 -- Pure, deterministic route evaluator. Probe callbacks must never run inside
 -- the native GetMoveVector hook. All comparisons use bounded 2-D positions.
 function Evade.choose(ctx, blocked, grounded)
@@ -66,8 +74,12 @@ function Evade.choose(ctx, blocked, grounded)
     local close=distance<math.min(13,reach+4)
     local imminent=close and (ctx.windup==true or aimed or (ctx.closing or 0)>4)
     local lastResort=imminent and (ctx.openEscape~=true)
-    local committedSpin=type(ctx.previous)=="string" and ctx.previous:sub(1,4)=="spin"
-        and (ctx.phase or 0)<.62
+    local pastMode=type(ctx.previous)=="string" and ctx.previous or ""
+    local committedSpin=pastMode:sub(1,4)=="spin" and (ctx.phase or 0)<.62
+    local committedFeint=pastMode:sub(1,5)=="feint" and (ctx.phase or 0)<.31
+    -- A feint is not a magic button. Prefer it only when the killer is
+    -- tracking the survivor or has shown a consistent turn response.
+    local turnReaction=finite(ctx.turnReaction) and math.clamp(ctx.turnReaction,-1,1) or 0
 
     local continuing=ctx.previous
     for _,mode in ipairs(MODES) do
@@ -96,10 +108,20 @@ function Evade.choose(ctx, blocked, grounded)
                 if aimed and close and ctx.windup then score-=2.4 end
                 if not close and not committedSpin then score+=12 end
             end
+            if mode:sub(1,5)=="feint" then
+                score+=lastResort and (turnReaction>.20 and -4.0 or -1.2) or 8
+                if not aimed and not committedFeint then score+=3 end
+            end
             -- Facing matters most when an attack is committed. Its value
             -- remains heuristic; never pretend this is the server hitbox.
             if aimed and ctx.windup and mode=="escape" and close then score+=2 end
             if committedSpin and mode==continuing then score-=8 end
+            if committedFeint and mode==continuing then score-=7 end
+            -- Route changes too soon waste acceleration and can create a
+            -- repeated left/right oscillation during close-range pursuit.
+            if continuing and mode~=continuing and (ctx.phase or 0)<.14 then
+                score+=3.5
+            end
             if mode:sub(1,7)=="reverse" then score+=.75 end
             if continuing==mode then score-=.55 end
             candidates[#candidates+1]={mode=mode,score=score,segments=segments,
@@ -315,6 +337,15 @@ function Evade.mount(hub)
         if not nearest then self.track=nil return nil end
         local position=nearest.root.Position
         local last=self.track
+        local look=nearest.root.CFrame.LookVector
+        local facingX,facingZ=unit(look.X,look.Z)
+        local turnReaction=0
+        if last and last.root==nearest.root and now-last.at>.025 and now-last.at<.40 then
+            -- Angular change is smoothed and bounded; low confidence cannot
+            -- justify a prediction about an opponent's next mouse input.
+            local cross=last.lookX*facingZ-last.lookZ*facingX
+            if finite(cross) then turnReaction=math.clamp(math.abs(cross)*3,0,1) end
+        end
         local velocity=nearest.root.AssemblyLinearVelocity
         local vx,vz=velocity.X,velocity.Z
         if last and last.root==nearest.root and now-last.at>.025 and now-last.at<.4 then
@@ -324,7 +355,8 @@ function Evade.mount(hub)
                 vx,vz=(vx+sx)*.5,(vz+sz)*.5
             end
         end
-        self.track={root=nearest.root,x=position.X,z=position.Z,at=now}
+        self.track={root=nearest.root,x=position.X,z=position.Z,
+            lookX=facingX,lookZ=facingZ,at=now}
         if not finite(vx) or not finite(vz) then vx,vz=0,0 end
         local morph=nearest.character:GetAttribute("MorphedKiller")
         local windup=false
@@ -346,13 +378,11 @@ function Evade.mount(hub)
             end
         end
         windup=(self.cueUntil or 0)>now and morph=="Abysswalker"
-        local look=nearest.root.CFrame.LookVector
         local own=localRoot.Position
-        local facingX,facingZ=unit(look.X,look.Z)
         local directionX,directionZ=unit(own.X-position.X,own.Z-position.Z)
         local closing=vx*directionX+vz*directionZ
         return {x=position.X,z=position.Z,vx=vx,vz=vz,morph=morph,windup=windup,
-            facing={x=facingX,z=facingZ},closing=closing}
+            facing={x=facingX,z=facingZ},closing=closing,turnReaction=turnReaction}
     end
     basis=function()
         local camera=S.Workspace.CurrentCamera
@@ -438,7 +468,7 @@ function Evade.mount(hub)
             killer={x=obs.x,z=obs.z},velocity={x=obs.vx,z=obs.vz},
             manual=manual,hasManual=math.sqrt(manual.x^2+manual.z^2)>.1,
             speed=math.min(hum.WalkSpeed,18),windup=obs.windup,
-            facing=obs.facing,closing=obs.closing,
+            facing=obs.facing,closing=obs.closing,turnReaction=obs.turnReaction,
             previous=lastMode,phase=lastMode and previous or 0,
             spinCooldown=math.max(0,self.spinCooldownAt-now),latency=.075
         },block,ground)
@@ -460,7 +490,8 @@ function Evade.mount(hub)
         self.reason=name
         emit(self.statusText,{mode=name,observedMorph=type(obs.morph)=="string" and obs.morph or "unknown",
             windup=obs.windup,opponentFacing=obs.facing,
-            lastResort360=name:sub(1,4)=="spin",obstacleChecks=queries})
+            lastResort360=name:sub(1,4)=="spin",feint=name:sub(1,5)=="feint",
+            turnReaction=obs.turnReaction,obstacleChecks=queries})
     end
     function self:status()
         return {enabled=hub.cfg.assist.adaptiveEvade==true,held=self.down,mode=self.mode,
