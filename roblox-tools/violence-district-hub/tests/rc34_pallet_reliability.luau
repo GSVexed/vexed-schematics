@@ -208,6 +208,26 @@ case("processed input and native item locks remain authoritative",function()
     F:close()
 end)
 
+case("held camera RMB preserves an eligible LMB pallet action",function()
+    local F=fixture()
+    F.rmb=true
+    F:hold() F:step(.04)
+    check(#F.requests==1,"Camera RMB alone incorrectly suppressed the native pallet request")
+    F:close()
+end)
+
+case("native item override-look still blocks pallet until released",function()
+    local F=fixture()
+    F.rmb=true
+    F.own:SetAttribute("overridelookscript",true)
+    F:hold() F:step(.04)
+    check(#F.requests==0,"Native item aim was interrupted by auto pallet")
+    F.own:SetAttribute("overridelookscript",false)
+    F:step(.04)
+    check(#F.requests==1,"Native item release did not restore held pallet action")
+    F:close()
+end)
+
 case("native action completion frees the owner while outcome remains open",function()
     local F=fixture() F:hold() F:step(.04)
     local pending=F.pallet.pending check(pending and F.hub.actionOwner,"No native pallet request")

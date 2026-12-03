@@ -66,7 +66,9 @@ function Parry.mount(hub)
         hub:record("parry.outcome",{reason=reason,serverSuccess=a.result,lands=lands,damage=damage,
             damagePrevented="unverified-counterfactual",elapsed=os.clock()-a.at},true)
         if hub.inputs then hub.inputs:releaseOwner("parry") end
-        if hub.actionOwner and hub.actionOwner.kind=="parry" then hub.actionOwner=nil end
+        -- A completed attempt must never clear a newer action's ownership.
+        -- Match the same exact lease discipline used by auto pallet.
+        if a.owner and hub.actionOwner==a.owner then hub.actionOwner=nil end
     end
     function self:step(now)
         if now<self.next then return end self.next=now+(hub.cfg.assist.parry and self.tool and 1/45 or .2)
@@ -129,8 +131,10 @@ function Parry.mount(hub)
         params.RespectCanCollide=true
         if S.Workspace:Raycast(root.Position,enemy.root.Position-root.Position,params) then blocked("obstructed") return end
         self.attempts[cue.track]=true
-        hub.actionOwner={kind="parry",untilAt=now+1.4}
-        self.pending={at=now,character=character,humanoid=hum,tool=tool,health=hum.Health,lands=character:GetAttribute("ParryLands") or 0}
+        local owner={kind="parry",untilAt=now+1.4}
+        hub.actionOwner=owner
+        self.pending={at=now,character=character,humanoid=hum,tool=tool,health=hum.Health,
+            lands=character:GetAttribute("ParryLands") or 0,owner=owner}
         self.nextReady=now+1.4
         local ok,result
         if controller then

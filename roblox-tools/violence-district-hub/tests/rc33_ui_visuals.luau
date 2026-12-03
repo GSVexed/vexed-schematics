@@ -418,6 +418,25 @@ test("health colour option preserves custom team colours and carry priority",fun
     check(near(col.R,171/255) and near(col.G,205/255),"custom category colour not restored")
 end)
 
+test("teammate visibility transitions are diagnosed without per-frame spam",function()
+    local e=hub.visuals.entries[F.ally]
+    local function visibilityEvents()
+        local n=0
+        for _,ev in ipairs(hub.events) do if ev.kind=="visual.player-visibility" then n+=1 end end
+        return n
+    end
+    local before=visibilityEvents()
+    hub:set({"modes","survivors"},0)
+    advance()
+    local hidden=visibilityEvents()
+    check(hidden>before and not e.highlight,"Turning survivor outline OFF did not record a visibility change")
+    advance()
+    check(visibilityEvents()==hidden,"Unchanged hidden aura generated noisy repeated records")
+    hub:set({"modes","survivors"},2)
+    advance()
+    check(visibilityEvents()>hidden and e.highlight,"Teammate restoration produced no visibility transition")
+end)
+
 test("UI and visual lifecycle disposes all owned objects",function()
     hub:Destroy()
     check(not F.services.Workspace:FindFirstChild("VexedVD_Visuals"),"ESP folder survived unload")

@@ -250,6 +250,13 @@ check(parry.pending.result==nil and parry.nextReady==0,"Cooldown reset fabricate
 parryResult.OnClientEvent:Fire(true,50,false,false,own)
 check(parry.pending.result==true and parry.nextReady==160,"Native parry receipt/cooldown not preserved")
 parry:finish("test")
+local oldLease={kind="parry",untilAt=now+1.4}
+local newerLease={kind="parry",untilAt=now+4}
+parry.pending={at=now,character=own,humanoid=hum,tool=dagger,health=100,lands=0,owner=oldLease}
+hub.actionOwner=newerLease
+parry:finish("old-outcome")
+check(hub.actionOwner==newerLease,"Old parry outcome cleared a newer parry ownership token")
+hub.actionOwner=nil
 dagger.Parent=nil now=111 parry:step(now)
 dagger.Parent=own now=112 parry:step(now)
 check(parry.nextReady==160,"Unequip/re-equip reset known cooldown")

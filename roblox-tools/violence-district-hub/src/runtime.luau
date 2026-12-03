@@ -136,7 +136,10 @@ function hub:canEnable(keys, wanted)
         return name=="gun" and cap.gun==true or name=="noFall" and cap.haste==true, "Native item / movement support is still preparing."
     end
     if name == "flashlight" then
-        if not self:roundActive() then return cap.network == true,"The executor aim hook is unavailable." end
+        -- Users can preconfigure flashlight assistance before the match has
+        -- loaded native item modules. Live availability is still checked
+        -- below when a round is active; this only saves their preference.
+        if not self:roundActive() then return true end
         return cap.flashFacing == true, "Flashlight support is unavailable or still preparing."
     end
     if name == "haste" or name == "fastVault" then

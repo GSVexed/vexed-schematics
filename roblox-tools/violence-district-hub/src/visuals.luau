@@ -164,6 +164,12 @@ function Visuals.mount(hub)
     local function remove(object)
         local entry = self.entries[object]
         if entry then
+            if entry.player then
+                hub:record("visual.player-lifecycle",{stage="registry-removed",
+                    role=entry.category,team=entry.player.Team and entry.player.Team.Name,
+                    currentCharacter=entry.player.Character==object,
+                    wasRendered=entry.highlight~=nil},true)
+            end
             self.entries[object] = nil
             self.entryCount -= 1
             entry.scope:destroy()
@@ -525,6 +531,39 @@ function Visuals.mount(hub)
                 placeTag(entry,now)
             elseif entry.billboard then
                 entry.billboard:Destroy() entry.billboard, entry.label = nil, nil
+            end
+        end
+        -- Only player-view transitions are recorded, not a 5-Hz per-player
+        -- stream. This distinguishes real registry/role/distance dropouts from
+        -- Highlight objects which exist but may not be visible to the engine.
+        for object,entry in pairs(self.entries) do
+            if entry.player and entry.player~=hub.player then
+                local shown=entry.highlight~=nil
+                if shown~=entry.lastShown then
+                    local role=entry.category
+                    local mode=role and hub.cfg.modes[role] or 0
+                    local anchor=entry.anchor
+                    local human=object:FindFirstChildOfClass("Humanoid")
+                    local dist=anchor and anchor:IsA("BasePart")
+                        and (anchor.Position-camera.CFrame.Position).Magnitude or nil
+                    local limit=hub.cfg.style.playerDistance
+                    local reason=shown and "highlight-created"
+                        or entry.player.Character~=object and "character-replaced"
+                        or not role and "role-unresolved"
+                        or mode==0 and "mode-off"
+                        or not anchor and "anchor-unavailable"
+                        or human and human.Health<=0 and "humanoid-dead"
+                        or entry.player:GetAttribute("IsDead")==true and "player-dead"
+                        or entry.player:GetAttribute("HasEscaped")==true and "escaped"
+                        or dist and dist>limit and "outside-distance"
+                        or "not-rendered-other"
+                    entry.lastShown=shown
+                    hub:record("visual.player-visibility",{rendered=shown,reason=reason,
+                        role=role,mode=mode,team=entry.player.Team and entry.player.Team.Name,
+                        currentCharacter=entry.player.Character==object,
+                        distance=dist,maxDistance=limit,
+                        note=shown and "highlight-instance-created-not-pixel-proof" or nil},true)
+                end
             end
         end
         self.highlightCount = active

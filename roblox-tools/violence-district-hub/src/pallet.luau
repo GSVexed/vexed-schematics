@@ -221,8 +221,11 @@ function Pallet.mount(hub)
         if (ctx.character:GetAttribute("HookCount") or 0) >= 3 then return false end
         local ragdoll = ctx.character:FindFirstChild("RagdollTrigger") if ragdoll and ragdoll.Value then return false end
         if hub.player:GetAttribute("TofAimZoom") or (hub.assist and hub.assist.flashPart) then return false end
-        -- Item scripts explicitly yield interactions while aiming/using items.
-        if ctx.character:GetAttribute("overridelookscript") or S.Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return false end
+        -- Right mouse can be native camera-look while sprinting; it is not
+        -- proof an item is aiming. Actual native item locks (Aiming,
+        -- TofAimZoom, flashlight, override-look) already gate above.
+        -- Rejecting every held RMB silently prevented a held-LMB drop.
+        if ctx.character:GetAttribute("overridelookscript") then return false end
         return true
     end
     function self:armed()
