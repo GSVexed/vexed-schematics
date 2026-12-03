@@ -1,6 +1,8 @@
 local Recorder = {}
 Recorder.schema = "VD_HUB_DIAG_MANIFEST_V1"
 local function finite(value) return type(value) == "number" and value == value and math.abs(value) < math.huge end
+local privateKeys={token=true,password=true,secret=true,authorization=true,cookie=true,
+    script_key=true,api_key=true,apikey=true,access_token=true,refresh_token=true}
 local function boundedString(value,limit)
     local text = value:sub(1,limit)
     local ok,length = pcall(utf8.len,text)
@@ -18,8 +20,8 @@ function Recorder.clean(value, depth, seen)
     if kind == "string" then return boundedString(value,512) end
     if kind == "Vector3" then return {x = Recorder.clean(value.X),y = Recorder.clean(value.Y),z = Recorder.clean(value.Z)} end
     if kind == "Instance" then
-        local ok,name=pcall(function() return value:GetFullName() end)
-        return boundedString(ok and name or "<inaccessible-instance>",240)
+        local ok,name=pcall(function() return value.ClassName end)
+        return boundedString(ok and ("<instance:"..name..">") or "<inaccessible-instance>",80)
     end
     if kind ~= "table" then return boundedString(tostring(value),120) end
     if depth >= 5 or seen[value] then return "<bounded>" end
@@ -28,7 +30,11 @@ function Recorder.clean(value, depth, seen)
     -- String keys avoid Roblox JSON's ambiguous sparse/mixed numeric tables.
     for key,v in pairs(value) do
         count += 1 if count > 64 then out._omitted = true break end
-        if type(key) == "string" or type(key) == "number" then out[boundedString(tostring(key),64)] = Recorder.clean(v,depth+1,seen) end
+        if type(key) == "string" or type(key) == "number" then
+            local name=boundedString(tostring(key),64)
+            if privateKeys[name:lower()] then out[name]="<redacted>"
+            else out[name]=Recorder.clean(v,depth+1,seen) end
+        end
     end
     seen[value] = nil return out
 end
@@ -40,7 +46,7 @@ end
 function Recorder.mount(hub)
     local S,scope = hub.S,hub.scope:child()
     local self = {queue = {},ring = {},parts = {},bytes = 0,events = 0,dropped = 0,coalesced = 0,failures = 0,
-        start = os.clock(),nextSample = 0,nextFlush = 0,burstUntil = 0,nextBurst = 0,backoff = 1,cpu = 0,maxCpu = 0,
+        start = os.clock(),nextSample = 0,nextFlush = 0,burstUntil = 0,nextBurst = 0,backoff = 1,cpu = 0,maxCpu = 0,totalFailures=0,
         maxQueue = 0,recordCpu = 0,flushSeconds = 0,maxFlushSeconds = 0,busy = false,closed = false,storage = true,throttled = false,seq = 0}
     local write,read,list,delete = hub:api("writefile"),hub:api("readfile"),hub:api("listfiles"),hub:api("delfile")
     local encode = function(value) return S.Http:JSONEncode(value) end
@@ -61,6 +67,7 @@ function Recorder.mount(hub)
             end
             table.sort(manifests)
             for i=1,math.max(0,#manifests-3) do
+                if not scope.alive then return end
                 local name = manifests[i]
                 pcall(function()
                     local text = read(name) if #text > 1024*1024 then return end
@@ -107,7 +114,7 @@ function Recorder.mount(hub)
         return {schema = Recorder.schema,recordSchema = "VD_HUB_DIAG_EVENT_V1",prefix = self.prefix,universe = game.GameId,
             place = game.PlaceId,placeVersion = game.PlaceVersion,version = hub.version,build=hub.build,job = game.JobId,
             parts = self.parts,bytes = self.bytes,events = self.events,state = state or "checkpoint",duration = os.clock()-self.start,
-            dropped = self.dropped,coalesced = self.coalesced,failures = self.failures,backoff = self.backoff,
+            dropped = self.dropped,coalesced = self.coalesced,failures = self.failures,totalFailures=self.totalFailures,backoff = self.backoff,
             cpuSeconds = self.cpu,recordCpuSeconds = self.recordCpu,flushSeconds = self.flushSeconds,maxFlushSeconds = self.maxFlushSeconds,maxStepSeconds = self.maxCpu,maxQueue = self.maxQueue,
             coverage=hub.coverage,processingErrors=hub.errors,sampleErrors=self.sampleErrors,limits = {bytes = maxBytes,parts = maxParts,queue = 384,sessions = 4},
             retentionAvailable = list ~= nil and delete ~= nil,noDecompile = true}
@@ -164,7 +171,7 @@ function Recorder.mount(hub)
                         else self.dropped += 1 end
                     end
                 end
-                self.failures += 1
+                self.failures += 1 self.totalFailures+=1
                 if self.failures <= 2 then hub:report("diagnostic-storage",tostring(err)) end
                 self.backoff = math.min(8,math.max(self.backoff,self.failures))
                 if self.failures >= 4 then self.storage = false end
@@ -217,7 +224,8 @@ function Recorder.mount(hub)
         if self.closed then return end
         if delta and delta>.1 and now>=(self.nextGap or 0) then
             self.nextGap=now+3
-            self:record("performance.frame-gap",{seconds=delta,movement=hub.evidence and hub.evidence.snapshot},true)
+            self:record("performance.frame-gap",{seconds=delta,movement=hub.evidence and hub.evidence.snapshot,
+                recorderBusy=self.busy,queued=#self.queue,backoff=self.backoff},true)
         end
         if now >= self.nextSample then self.nextSample = now+.2*self.backoff self:sample(now) end
         if now >= self.nextFlush or #self.queue >= 300 then self:flush() end

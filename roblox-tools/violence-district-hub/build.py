@@ -1,27 +1,62 @@
-"""Build the self-contained Violence District Hub; no runtime downloads."""
+"""Deterministically build the complete rc27 hub and immutable verified bootstrap."""
 from pathlib import Path
 import argparse
+import hashlib
 import re
 
 ROOT = Path(__file__).resolve().parent
-parser = argparse.ArgumentParser()
-parser.add_argument('--bootstrap-ref', help='Publish a bootstrap pinned to this already verified hub commit')
-args = parser.parse_args()
-if args.bootstrap_ref and not re.fullmatch(r'[0-9a-f]{40}', args.bootstrap_ref):
-    parser.error('--bootstrap-ref must be an immutable commit SHA')
-names = ('config', 'scope', 'rules', 'bootstrap', 'recorder', 'cursor', 'camera', 'visuals', 'assist', 'pallet', 'evidence', 'parry', 'ui')
-parts = ['-- Violence District Hub 2.0.0-rc.14\n-- Generated from violence-district-hub/src.\n']
-for name in names:
-    parts.append('local ' + name.title() + ' = (function()\n' + (ROOT/'src'/f'{name}.luau').read_text() + '\nend)()\n')
-parts.append((ROOT/'src/runtime.luau').read_text())
-text = '\n'.join(parts)
-for name in ('violence-district-hub-v2.0.0-rc.14.lua', 'violence-district-hub.lua'):
-    (ROOT.parent/name).write_text(text)
-print(f'Built {len(text.encode()):,} bytes')
+VERSION = '2.0.0-rc.27'
+MODULES = (
+    ('config', 'Config'), ('scope', 'Scope'), ('rules', 'Rules'),
+    ('bootstrap', 'Bootstrap'), ('recorder', 'Recorder'), ('inputs', 'Inputs'),
+    ('metrics', 'Metrics'), ('cursor', 'Cursor'), ('camera', 'Camera'),
+    ('visuals', 'Visuals'), ('assist', 'Assist'), ('pallet', 'Pallet'),
+    ('evidence', 'Evidence'), ('parry', 'Parry'), ('shieldsteer', 'ShieldSteer'),
+    ('shieldmotion', 'ShieldMotion'), ('shieldguide', 'ShieldGuide'),
+    ('autocrouch', 'AutoCrouch'), ('ui', 'Ui'),
+)
 
-if args.bootstrap_ref:
-    source = (ROOT/'src/bootstrap.luau').read_text().split('[==[', 1)[1].split(']==]', 1)[0].lstrip('\n')
-    source = source.replace('vexed-schematics/main/', 'vexed-schematics/' + args.bootstrap_ref + '/')
-    path = ROOT.parent/'violence-district-autoexec-v2.0.0-rc.14.lua'
-    path.write_text(source)
-    print('Built pinned autoexec: ' + path.name)
+
+def build():
+    parts = [f'-- Violence District Hub {VERSION}\n-- Generated from violence-district-hub/src; helpers included.\n']
+    for name, symbol in MODULES:
+        body = (ROOT/'src'/f'{name}.luau').read_text()
+        parts.append(f'local {symbol} = (function()\n{body}\nend)()\n')
+    parts.append((ROOT/'src/runtime.luau').read_text())
+    return '\n'.join(parts)
+
+
+def bootstrap(ref, digest):
+    source = (ROOT/'src/bootstrap.luau').read_text().split('[====[\n', 1)[1].split(']====]', 1)[0]
+    return source.replace('@COMMIT@', ref).replace('@HASH@', digest)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--check', action='store_true', help='Validate committed bundle without writing')
+    parser.add_argument('--bootstrap-ref', help='Immutable commit containing the validated hub')
+    args = parser.parse_args()
+    if args.bootstrap_ref and not re.fullmatch(r'[0-9a-f]{40}', args.bootstrap_ref):
+        parser.error('--bootstrap-ref must be an immutable commit SHA')
+    text = build()
+    output = ROOT.parent/f'violence-district-hub-v{VERSION}.lua'
+    if args.check:
+        if not output.exists() or output.read_bytes() != text.encode():
+            raise SystemExit('FAIL: generated bundle differs from source')
+    else:
+        output.write_bytes(text.encode())
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    print(f'VD_RC27_BUNDLE_SHA256={digest} bytes={len(text.encode())}')
+    if args.bootstrap_ref:
+        body = bootstrap(args.bootstrap_ref, digest)
+        path = ROOT.parent/f'violence-district-autoexec-v{VERSION}.lua'
+        if args.check:
+            if path.read_bytes() != body.encode():
+                raise SystemExit('FAIL: bootstrap differs from immutable release identity')
+        else:
+            path.write_bytes(body.encode())
+        print(f'VD_RC27_BOOTSTRAP_SHA256={hashlib.sha256(body.encode()).hexdigest()}')
+
+
+if __name__ == '__main__':
+    main()

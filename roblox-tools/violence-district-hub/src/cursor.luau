@@ -4,6 +4,7 @@ function Cursor.mount(hub)
     local S, scope = hub.S, hub.scope:child()
     local self = {open = false, held = false, nativeEmote = false, nextScan = 0, nativeModal = false}
     local input = S.Input
+    self.baseBehavior,self.baseIcon=input.MouseBehavior,input.MouseIconEnabled
     local function gameplay()
         local camera=S.Workspace.CurrentCamera
         return hub:roundActive() and (not camera or camera.CameraType ~= Enum.CameraType.Scriptable)
@@ -50,14 +51,26 @@ function Cursor.mount(hub)
         if input.MouseIconEnabled ~= icon then input.MouseIconEnabled = icon end
         self.lastBehavior, self.lastIcon = behavior, icon
     end
-    function self:release()
+    function self:release(restoreOnly)
+        if restoreOnly then
+            self.held=false
+            local native=nativeMenu()
+            if self.lastBehavior and input.MouseBehavior==self.lastBehavior then
+                input.MouseBehavior=native and Enum.MouseBehavior.Default or self.baseBehavior
+            end
+            if self.lastIcon~=nil and input.MouseIconEnabled==self.lastIcon then
+                if native then input.MouseIconEnabled=true else input.MouseIconEnabled=self.baseIcon end
+            end
+            self.lastBehavior,self.lastIcon=nil,nil
+            return
+        end
         if not self.held then return end
         self.held = false
         if nativeMenu() then
             -- Native UI owns the pointer now. Never restore a game lock over it.
             if input.MouseBehavior == self.lastBehavior then input.MouseBehavior = Enum.MouseBehavior.Default end
             if input.MouseIconEnabled == self.lastIcon then input.MouseIconEnabled = true end
-        elseif gameplay() then
+        elseif not restoreOnly and hub.active and hub:isFocused() and gameplay() then
             write(Enum.MouseBehavior.LockCenter, false)
         else
             if input.MouseBehavior == self.lastBehavior then input.MouseBehavior = self.originalBehavior end
@@ -67,12 +80,16 @@ function Cursor.mount(hub)
     function self:cameraHold()
         local camera = S.Workspace.CurrentCamera
         return hub.active and hub.ui and hub.ui.window.Visible and hub:isFocused()
-            and camera and camera.CameraType ~= Enum.CameraType.Scriptable and not nativeMenu(true)
+            and camera and camera.CameraType ~= Enum.CameraType.Scriptable and not nativeMenu()
             and input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
     end
     function self:step()
         refreshModals(os.clock())
         local open = hub.active and hub.ui and hub.ui.window.Visible
+        if not hub:isFocused() then
+            if hub.ui and hub.ui.setCameraLooking then hub.ui:setCameraLooking(false) end
+            self:release(true) return
+        end
         if open then
             if not self.held then
                 self.originalBehavior, self.originalIcon = input.MouseBehavior, input.MouseIconEnabled
@@ -112,8 +129,8 @@ function Cursor.mount(hub)
         emote(object,false)
         if object.UserInputType == Enum.UserInputType.MouseButton2 then self:step() end
     end)
-    scope:connect(input.WindowFocusReleased, function() self.nativeEmote = false end)
-    scope:add(function() self:release() end)
+    scope:connect(input.WindowFocusReleased, function() self.nativeEmote = false self:release(true) end)
+    scope:add(function() self:release(true) end)
     return self
 end
 return Cursor

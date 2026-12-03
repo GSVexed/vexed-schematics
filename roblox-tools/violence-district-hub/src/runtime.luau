@@ -11,8 +11,9 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.26", build="20261203d", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.27", build="20261203-rc27.1", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
+hub.metrics=Metrics.new()
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
 if type(boot) ~= "table" or boot.job ~= game.JobId then boot = {job = game.JobId} env.VEXED_VD_BOOT = boot end
@@ -38,8 +39,9 @@ function hub:cover(feature,stage,data)
     end
 end
 function hub:guard(key,fn,...)
-    local args=table.pack(...)
-    local ok,err=xpcall(function() return fn(table.unpack(args,1,args.n)) end,function(e) return tostring(e).."\n"..debug.traceback() end)
+    local began=os.clock()
+    local ok,err=pcall(fn,...)
+    self.metrics:observe(key,os.clock()-began)
     if not ok then self:report(key,err) end
     return ok
 end
@@ -78,6 +80,10 @@ function hub:set(keys, value, deferred)
     for i = 1, #keys - 1 do cursor = cursor[keys[i]] end
     cursor[keys[#keys]] = value
     self.cfg = Config.sanitize(self.cfg)
+    if self.inputs and (keys[1]=="menuVisible" or keys[1]=="assist") then
+        if keys[1]=="menuVisible" then self.inputs:releaseAll("menu-transition")
+        elseif value==false then self.inputs:releaseOwner(keys[2]) end
+    end
     if not deferred then self:record("setting",{path = table.concat(keys,"."),value = value},false) end
     self.dirty = true
     if deferred then
@@ -99,6 +105,8 @@ function hub:roundActive()
     local character=self.player.Character
     if not character or not character.Parent or self.player:GetAttribute("spectate") or self.player:GetAttribute("IsDead")
         or self.player:GetAttribute("HasEscaped") or self.player:GetAttribute("RankedFinishOrder") then return false end
+    local humanoid=character:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health<=0 then return false end
     if not Rules.role(self.player) then return false end
     if S.Replicated:GetAttribute("RoundInProgress") == false then return false end
     return character:GetAttribute("RoundScriptsActive") == true or character:HasTag("PlayingRound")
@@ -106,10 +114,11 @@ end
 function hub:module(names,root)
     local object = root or S.Replicated:FindFirstChild("Modules")
     for name in names:gmatch("[^.]+") do object = object and object:FindFirstChild(name) end
-    if not object or not object:IsA("ModuleScript") then return nil end
+    if not self.active or not object or not object:IsA("ModuleScript") then return nil end
     local record = self.modules[names]
     if record and record.object == object then return record.value end
     local ok, value = pcall(require, object)
+    if not self.active then return nil end
     if ok and type(value) == "table" then self.modules[names] = {object = object, value = value} return value end
     self:report("module:" .. names, ok and "Unexpected module value" or value)
 end
@@ -172,7 +181,10 @@ function hub:cameraStep()
     local tweening = native and native.tween and native.tween(fovModule)
     local aiming = player:GetAttribute("TofAimZoom") == true or (self.assist and self.assist.flashPart ~= nil) or override
     if self.cfg.camera.fov then
-        if not self.cfg.camera.preserveAim or (not aiming and not tweening) then self:writeOwned(camera, "FieldOfView", self.cfg.camera.fovValue) self:cover("camera.fov","applied",{fov=camera.FieldOfView}) end
+        if not self.cfg.camera.preserveAim or (not aiming and not tweening) then
+            self:writeOwned(camera, "FieldOfView", self.cfg.camera.fovValue)
+            self:cover("camera.fov","applied",{fov=camera.FieldOfView})
+        else self:restoreOwned(camera,"FieldOfView") end
     else self:restoreOwned(camera, "FieldOfView") end
 end
 function hub:queueTeleport()
@@ -180,14 +192,16 @@ function hub:queueTeleport()
     local queue = self:api("queue_on_teleport") or self:api("queueonteleport")
     if not queue and type(env.syn) == "table" then queue = env.syn.queue_on_teleport end
     if not queue then return end
-    local ok = pcall(queue, Bootstrap.source)
+    local source=Bootstrap.make(env.VEXED_VD_RELEASE)
+    if not source then self:record("bootstrap.teleport-unavailable",{reason="immutable-release-metadata-missing"},true) return end
+    local ok = pcall(queue, source)
     if ok then self.teleportQueued = true end
 end
 local menuAction, captureAction = "VexedVD_MenuKey", "VexedVD_CaptureKey"
 function hub:bindMenuKey()
     S.Actions:UnbindAction(menuAction)
     local ok, key = pcall(function() return Enum.KeyCode[self.cfg.menuKey] end)
-    if not ok or not key or key == Enum.KeyCode.Unknown then
+    if not ok or not key or key == Enum.KeyCode.Unknown or key==Enum.KeyCode.LeftControl then
         key = Enum.KeyCode.RightShift
         self:set({"menuKey"}, "RightShift")
     end
@@ -203,7 +217,9 @@ function hub:GetReport()
         highlights = self.visuals and self.visuals.highlightCount, errors = self.errors, errorMessages = self.errorMessages,
         parry=self.parry and self.parry.stats,shieldSteer=self.shieldSteer and self.shieldSteer.stats,
         shieldCharge=self.shieldCharge and self.shieldCharge:status(),
+        shieldGuide=self.shieldGuide and self.shieldGuide:status(),
         abyssCrouch=self.abyssCrouch and self.abyssCrouch:status(),coverage=self.coverage,
+        performance=self.metrics:snapshot(),input=self.inputs and self.inputs.stats,
         pallet = self.pallet and self.pallet.stats, palletSupported = self.pallet and self.pallet.capable == true, cameraInputSupported = self.camera and self.camera.ready == true, roundActive = self:roundActive(), uiHost = self.ui and self.ui.host.ClassName, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped,failures = self.recorder.failures,
             backoff = self.recorder.backoff,events = self.recorder.events,queue = #self.recorder.queue,
             stepSeconds = self.recorder.cpu,recordSeconds = self.recorder.recordCpu,flushSeconds = self.recorder.flushSeconds,
@@ -211,25 +227,32 @@ function hub:GetReport()
 end
 function hub:Destroy(reason)
     if not self.active then return end
-    if self.ui then self.ui:finishInteractions() end
-    self:save()
-    if self.pallet then self.pallet:finishAttempt(reason or "unload") end
-    if self.recorder then self.recorder:finish(reason or "unload") end
-    self.active = false
-    if reason ~= "reexecute" then boot.unloaded = true end
+    self.active=false
+    reason=reason or "unload"
+    if reason~="reexecute" then boot.unloaded=true end
+    if self.inputs then self.inputs:releaseAll(reason) end
+    if self.ui then pcall(self.ui.finishInteractions,self.ui) end
+    pcall(self.save,self)
+    if self.pallet then pcall(self.pallet.finishAttempt,self.pallet,reason) end
     self.scope:destroy()
-    local objects = {}
-    for object in pairs(self.owned) do objects[#objects + 1] = object end
-    for _, object in ipairs(objects) do
-        local keys = {}
-        for key in pairs(self.owned[object]) do keys[#keys + 1] = key end
-        for _, key in ipairs(keys) do self:restoreOwned(object, key) end
+    local objects={}
+    for object in pairs(self.owned) do objects[#objects+1]=object end
+    for _,object in ipairs(objects) do
+        local keys={}
+        for key in pairs(self.owned[object]) do keys[#keys+1]=key end
+        for _,key in ipairs(keys) do self:restoreOwned(object,key) end
     end
-    self.ui, self.visuals, self.assist = nil, nil, nil
+    if self.recorder then
+        self:record("performance.final",self.metrics:snapshot(),true)
+        pcall(self.recorder.finish,self.recorder,reason)
+    end
+    table.clear(self.modules)
+    self.ui,self.visuals,self.assist=nil,nil,nil
 end
 hub.scope:add(function() S.Actions:UnbindAction(menuAction) S.Actions:UnbindAction(captureAction) end)
 local ok, failure = xpcall(function()
     hub.recorder = Recorder.mount(hub)
+    hub.inputs=Inputs.mount(hub)
     hub.ui = Ui.mount(hub,Config)
     hub.cursor = Cursor.mount(hub)
     hub.cursor:step()
@@ -240,41 +263,10 @@ local ok, failure = xpcall(function()
     hub.evidence=Evidence.mount(hub)
     hub.parry=Parry.mount(hub)
     hub.shieldSteer=ShieldSteer.mount(hub)
-    -- Isolated experimental module. If unavailable, retain every rc18 feature.
-    do
-        local okModule,moduleText=pcall(function()
-            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/69cd1a736ba46d5b7e1b0be18aa665b403cbcc3f/roblox-tools/violence-district-shield-motion-rc25-module.lua")
-        end)
-        if okModule and type(moduleText)=="string" then
-            local chunk,compileErr=loadstring(moduleText,"VD-shield-motion-rc25")
-            if chunk then
-                local loaded,ShieldCharge=pcall(chunk)
-                if loaded and type(ShieldCharge)=="table" and type(ShieldCharge.mount)=="function" then
-                    local ready,inst=pcall(ShieldCharge.mount,hub)
-                    if ready then hub.shieldCharge=inst
-                    else hub:report("shield-charge-module",inst) end
-                else hub:report("shield-charge-module",ShieldCharge) end
-            else hub:report("shield-charge-compile",compileErr) end
-        else hub:report("shield-charge-fetch",okModule and "Unexpected module body" or moduleText) end
-    end
-    -- Exact-asset, killer-only crouch assist. No generic dash guessing,
-    -- no hitbox/attribute writes and no server remotes.
-    do
-        local okModule,moduleText=pcall(function()
-            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/4e219abf744b09078e6724676e22b4e7ee59affa/roblox-tools/violence-district-abysswalker-crouch-rc24-leftctrl-module.lua")
-        end)
-        if okModule and type(moduleText)=="string" then
-            local chunk,compileError=loadstring(moduleText,"VD-Abysswalker-crouch-rc23")
-            if chunk then
-                local okPackage,AutoCrouch=pcall(chunk)
-                if okPackage and type(AutoCrouch)=="table" and type(AutoCrouch.mount)=="function" then
-                    local ready,inst=pcall(AutoCrouch.mount,hub)
-                    if ready then hub.abyssCrouch=inst
-                    else hub:report("abyss-crouch-mount",inst) end
-                else hub:report("abyss-crouch-module",AutoCrouch) end
-            else hub:report("abyss-crouch-compile",compileError) end
-        else hub:report("abyss-crouch-fetch",okModule and "Unexpected module body" or moduleText) end
-    end
+    -- Helpers share this compiled release and lifecycle; no runtime source downloads.
+    hub.shieldCharge=ShieldMotion.mount(hub)
+    hub.shieldGuide=ShieldGuide.mount(hub)
+    hub.abyssCrouch=AutoCrouch.mount(hub)
     for name,on in pairs(hub.cfg.assist) do if type(on)=="boolean" then hub:cover(name,on and "not-yet-observed" or "disabled") end end
     for name,on in pairs(hub.cfg.camera) do if type(on)=="boolean" then hub:cover("camera."..name,on and "configured" or "disabled") end end
     hub.scope:connect(S.Input.WindowFocused, function() hub.focused = true end)
@@ -290,7 +282,9 @@ local ok, failure = xpcall(function()
         if not hub.active or not hub.ui.capturing then return Enum.ContextActionResult.Pass end
         if state == Enum.UserInputState.Begin then
             hub.ui.capturing = false
-            if input.KeyCode ~= Enum.KeyCode.Unknown and input.KeyCode ~= Enum.KeyCode.Escape then
+            if input.KeyCode==Enum.KeyCode.LeftControl then
+                hub.ui.toast("Left Ctrl is reserved for crouch. The menu key is unchanged.")
+            elseif input.KeyCode ~= Enum.KeyCode.Unknown and input.KeyCode ~= Enum.KeyCode.Escape then
                 hub:set({"menuKey"}, input.KeyCode.Name) hub:bindMenuKey()
             end
             hub.ui:refresh()
@@ -300,93 +294,70 @@ local ok, failure = xpcall(function()
     local renderName = "VexedVD_Render"
     local function prepareModules()
         if not hub:roundActive() then return end
-        if hub.assist.moduleTask or (hub.assist.modulesReady and hub.pallet.capable and hub.camera.ready) then return end
+        if hub.assist.moduleTask or (hub.assist.modulesReady and hub.pallet.capable and hub.camera.ready and hub.shieldGuide.config) then return end
         hub.assist.moduleTask = true
+        local owner,camera,pallet,parry,guide=hub.assist,hub.camera,hub.pallet,hub.parry,hub.shieldGuide
         task.spawn(function()
-            local owner = hub.assist
-            if not owner then return end
-            local ready, err = pcall(owner.mountModules, owner)
-            local inputOk,inputErr = pcall(hub.camera.mountModule,hub.camera)
-            if not inputOk then hub:report("camera-input",inputErr) end
-            local palletOk,palletErr = pcall(hub.pallet.mountModules,hub.pallet)
-            if not palletOk then hub:report("pallet-modules",palletErr) end
-            hub:guard("parry-modules",hub.parry.mountModule,hub.parry)
-            owner.moduleTask = false
-            if not ready then hub:report("assistance-modules", err) end
+            if not hub.active or not hub.scope.alive then owner.moduleTask=false return end
+            hub:guard("assistance-modules",owner.mountModules,owner)
+            if not hub.active then owner.moduleTask=false return end
+            hub:guard("camera-input",camera.mountModule,camera)
+            if not hub.active then owner.moduleTask=false return end
+            hub:guard("pallet-modules",pallet.mountModules,pallet)
+            if hub.active then hub:guard("parry-modules",parry.mountModule,parry) end
+            if hub.active then hub:guard("shield-guide-module",guide.mountModule,guide) end
+            owner.moduleTask=false
         end)
     end
     S.Run:BindToRenderStep(renderName, Enum.RenderPriority.Last.Value + 5, function(delta)
         if not hub.active then return end
-        local mouseOk, mouseErr = pcall(hub.ui.updateMouse, hub.ui)
-        if not mouseOk then hub:report("menu-cursor", mouseErr) end
-        local cameraOk, err = pcall(hub.cameraStep, hub)
-        if not cameraOk then hub:report("camera", err) end
-        if hub.shieldCharge then
-            hub:guard("shield-charge-gui",hub.shieldCharge.draw,hub.shieldCharge,os.clock())
-            if hub.ui and hub.ui.shieldStatusLabel then
-                local report=hub.shieldCharge:status()
-                hub.ui.shieldStatusLabel.Text="Shield: "..tostring(report.lastOutcome or report.stage):sub(1,85)
-                hub.ui.shieldEvidenceLabel.Text=report.earlyServerFeedback
-                    and "SERVER: sub-3s killerstun signal; confirm survivor release"
-                    or ("SERVER: early stun unverified  |  client gate: "..(report.activeNativeGatePatched and "PATCHED" or "NOT CONFIRMED"))
-                if hub.ui.shieldMotionLabel then
-                    local observed=report.lastBurstFeedbackAge
-                    local feedback=observed and string.format("%.2fs",observed) or "not observed"
-                    hub.ui.shieldMotionLabel.Text=report.motionConfigured
-                        and ("Motion: 3s ramp / 4s burst target  |  native: "..
-                            tostring(report.nativeBurstConstantPatches or 0)..
-                            "  | observed stop: "..feedback..
-                            (report.burstVerifiedByServer and "  [4s OBSERVED]" or "  [UNVERIFIED]"))
-                        or "Motion boost disabled: standard 4s ramp / 3s burst"
-                end
-                if hub.ui.shieldCooldownLabel then
-                    local raw=report.serverCooldownValue
-                    hub.ui.shieldCooldownLabel.Text=type(raw)=="number"
-                        and ("Server Riot Shield cooldown: "..string.format("%.0f",raw).."s (native response)")
-                        or "Cooldown: 50s in-game description  |  server feedback pending"
-                end
-            end
+        local now=os.clock()
+        hub:guard("menu-cursor",hub.ui.updateMouse,hub.ui)
+        hub:guard("camera",hub.cameraStep,hub)
+        -- Tight controls stay frame-synchronous. Text/status redraw is throttled.
+        if hub.shieldCharge and now>=(hub.nextShieldDraw or 0) then
+            hub.nextShieldDraw=now+.05
+            hub:guard("shield-gui",hub.shieldCharge.draw,hub.shieldCharge,now)
         end
-        if hub.ui.abyssStatusLabel then
-            local crouch=hub.abyssCrouch and hub.abyssCrouch:status()
-            if crouch then
-                hub.ui.abyssStatusLabel.Text=crouch.correctMorph
-            and ("Abysswalker: "..tostring(crouch.state):sub(1,64)..
-                " | crouches: "..tostring(crouch.stats.crouched))
-            or "Auto-crouch dormant: no Abysswalker killer"
-            else
-                hub.ui.abyssStatusLabel.Text="Auto-crouch module unavailable (check hub errors)"
-            end
-        end
-        local skillOk, skillErr = pcall(hub.assist.skill, hub.assist, delta, os.clock())
-        if not skillOk then hub:report("skill", skillErr) end
-        local flashOk, flashErr = pcall(hub.assist.flashlightStep, hub.assist)
-        if not flashOk then hub:report("flashlight", flashErr) end
+        hub:guard("skill",hub.assist.skill,hub.assist,delta,now)
+        hub:guard("flashlight",hub.assist.flashlightStep,hub.assist)
     end)
     hub.scope:add(function() S.Run:UnbindFromRenderStep(renderName) end)
     hub.scope:connect(S.Run.Heartbeat, function(delta)
         local now = os.clock()
+        hub.metrics:frame(delta)
+        if hub.inputs then
+            hub.inputs:retryPending(now)
+            if (hub.inputBlocked or hub.cfg.menuVisible or not hub:isFocused() or not hub:roundActive()) and next(hub.inputs.slots) then
+                hub.inputs:releaseAll("input-unavailable",false)
+            end
+        end
         if hub.dirty and hub.saveDue and now >= hub.saveDue then hub:save() end
-        local good, err = pcall(hub.visuals.step, hub.visuals, now)
-        if not good then hub:report("visuals", err) end
-        pcall(hub.assist.observeOutcome,hub.assist,now)
+        hub:guard("visuals",hub.visuals.step,hub.visuals,now)
+        hub:guard("aim-outcome",hub.assist.observeOutcome,hub.assist,now)
         hub:guard("evidence",hub.evidence.step,hub.evidence,now)
         hub:guard("pallet",hub.pallet.step,hub.pallet,now)
         hub:guard("parry",hub.parry.step,hub.parry,now)
         hub:guard("shieldSteer",hub.shieldSteer.step,hub.shieldSteer,now)
         if hub.shieldCharge then hub:guard("shieldCharge",hub.shieldCharge.step,hub.shieldCharge,now) end
+        if hub.shieldGuide then hub:guard("shieldGuide",hub.shieldGuide.step,hub.shieldGuide,now) end
         if hub.abyssCrouch then hub:guard("abyssCrouch",hub.abyssCrouch.step,hub.abyssCrouch,now) end
         hub:guard("recorder",hub.recorder.step,hub.recorder,now,delta)
         if hub.ui and hub.ui.window.Visible and now>=(hub.ui.lastLive or 0) then
-            hub.ui.lastLive=now+.75
+            hub.ui.lastLive=now+.25
             hub:guard("ui-live",hub.ui.updateLive,hub.ui)
         end
         if now >= hub.nextMaintenance then
             hub.nextMaintenance = now + 1
-            hub.assist:refreshRemotes()
-            hub.assist:mountNetwork()
-            hub.pallet:refreshRemotes()
-            hub.evidence:observeSlows() hub.parry:remotes()
+            hub:guard("aim-remotes",hub.assist.refreshRemotes,hub.assist)
+            hub:guard("aim-network",hub.assist.mountNetwork,hub.assist)
+            hub:guard("pallet-remotes",hub.pallet.refreshRemotes,hub.pallet)
+            hub:guard("slow-events",hub.evidence.observeSlows,hub.evidence)
+            hub:guard("parry-remotes",hub.parry.remotes,hub.parry)
+            if now>=(hub.nextPerformance or 0) then
+                hub.nextPerformance=now+15
+                hub:record("performance.summary",hub.metrics:snapshot(),false)
+            end
             if not hub.parry.capable then hub:guard("parry-modules",hub.parry.mountModule,hub.parry) end
             prepareModules()
             local camera = S.Workspace.CurrentCamera
@@ -394,6 +365,7 @@ local ok, failure = xpcall(function()
         end
     end)
     hub.scope:connect(player.OnTeleport, function(state)
+        if hub.inputs then hub.inputs:releaseAll("teleport") end
         hub:save()
         hub:record("teleport",{state = tostring(state)},true)
         hub.recorder:flush("teleport-checkpoint")

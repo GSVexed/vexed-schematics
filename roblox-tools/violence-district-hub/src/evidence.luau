@@ -4,7 +4,7 @@ local actionNames={"isVaulting","isSliding","isDroppingPallet","isRepairing","is
 local lockNames={"Rooted","MovementLocked","IsBeingHealed","IsCarried","IsHooked","Trapped","Ragdolled","Immobile","Aiming","PaceCap","PullPace","Sprinting"}
 function Evidence.mount(hub)
     local S,scope=hub.S,hub.scope:child()
-    local self={next=0,phase=nil,match=0,flashCandidates={},observers={},lastSlow=nil}
+    local self={next=0,phase=nil,match=0,flashCandidates={},observers=setmetatable({},{__mode="k"}),lastSlow=nil}
     function self:gate()
         -- The UI publishes visibility into config as a plain boolean. Native
         -- callbacks cannot read a protected ScreenGui even when hidden.
@@ -12,7 +12,9 @@ function Evidence.mount(hub)
             return (S.Gui and S.Gui.MenuIsOpen==true) or S.Input:GetFocusedTextBox()~=nil
                 or (hub.cursor and hub.cursor.nativeMenu and hub.cursor.nativeMenu()==true)
         end)
+        local wasBlocked=hub.inputBlocked
         hub.inputBlocked=not ok or blocked==true
+        if hub.inputBlocked and not wasBlocked and hub.inputs then hub.inputs:releaseAll("native-ui") end
         if not ok then hub:report("input-state",blocked) end
     end
     local renderName="VexedVD_InputState"
@@ -24,18 +26,29 @@ function Evidence.mount(hub)
     end
     function self:attach(character)
         if self.charScope then self.charScope:destroy() end
-        self.charScope=scope:child() self.character=character self.flashCandidates={} self.previous=nil self.stall=nil self.lastDamage=nil
+        self.charScope=scope:child() self.character=character self.flashCandidates={} self.previous=nil self.stall=nil self.lastDamage=nil self.lastSlow=nil self.fallTop=nil self.snapshot=nil
+        if hub.assist.flashPart and (not character or not hub.assist.flashPart:IsDescendantOf(character)) then
+            hub.assist.flashPart=nil
+        end
         if not character then return end
         local function inspect(object)
             if flashlightPart(object) then self.flashCandidates[object]=true end
         end
         for _,object in ipairs(character:GetDescendants()) do inspect(object) end
         self.charScope:connect(character.DescendantAdded,inspect)
-        local humanoid=character:FindFirstChildOfClass("Humanoid")
-        if humanoid then
-            local health=humanoid.Health
-            self.charScope:connect(humanoid:GetPropertyChangedSignal("Health"),function()
-                local current=humanoid.Health
+        self.charScope:connect(character.DescendantRemoving,function(object)
+            self.flashCandidates[object]=nil
+            if hub.assist.flashPart==object then hub.assist.flashPart=nil end
+        end)
+        local humanoid,context,healthScope,contextScope
+        local function bindChild(object)
+            if object:IsA("Humanoid") and (not humanoid or humanoid.Parent~=character) then
+                if healthScope then healthScope:destroy() end
+                humanoid=object healthScope=self.charScope:child()
+                local health=object.Health
+                healthScope:connect(object:GetPropertyChangedSignal("Health"),function()
+                if object~=humanoid or object.Parent~=character then return end
+                local current=object.Health
                 if current<health then
                     self.lastDamage={at=os.clock(),amount=health-current,character=character}
                     local last=hub.pallet and hub.pallet.lastDecision
@@ -49,19 +62,28 @@ function Evidence.mount(hub)
                         parryToolEquipped=hub.parry and hub.parry.tool~=nil},true)
                 end
                 health=current
-            end)
+                end)
+            end
+            if object.Name=="CheckInterractable" and (not context or context.Parent~=character) then
+                if contextScope then contextScope:destroy() end
+                context=object contextScope=self.charScope:child()
+                contextScope:connect(object.AttributeChanged,function(name)
+                    if object~=context or object.Parent~=character then return end
+                    if table.find(actionNames,name) or name=="VaultTier" or name=="VaultReason" then
+                        hub:record("action.state",{name=name,value=object:GetAttribute(name)},true)
+                    end
+                end)
+            end
         end
+        -- CharacterAdded can precede both instances. Subscribe before inspecting
+        -- existing children so delayed replication cannot lose the whole life.
+        self.charScope:connect(character.ChildAdded,bindChild)
+        for _,object in ipairs(character:GetChildren()) do bindChild(object) end
         self.charScope:connect(character.AttributeChanged,function(name)
             if table.find(lockNames,name) or name=="speedboost" or name=="ParryLands" then
                 hub:record("movement.flag",{name=name,value=character:GetAttribute(name)},true)
             end
         end)
-        local context=character:FindFirstChild("CheckInterractable")
-        if context then self.charScope:connect(context.AttributeChanged,function(name)
-            if table.find(actionNames,name) or name=="VaultTier" or name=="VaultReason" then
-                hub:record("action.state",{name=name,value=context:GetAttribute(name)},true)
-            end
-        end) end
     end
     function self:observeSlows()
         local root=S.Replicated:FindFirstChild("Remotes") local mechanics=root and root:FindFirstChild("Mechanics")
@@ -88,8 +110,13 @@ function Evidence.mount(hub)
             if not hub.recorder.closed then hub.recorder:flush(active and "match-start" or "match-boundary") end
         end
         if hub.player.Character~=self.character then self:attach(hub.player.Character) end
+        if hub.assist.flashPart and (not self.character or not hub.assist.flashPart:IsDescendantOf(self.character)) then
+            hub.assist.flashPart=nil
+        end
         for part in pairs(self.flashCandidates) do
-            if not self.character or not part:IsDescendantOf(self.character) then self.flashCandidates[part]=nil
+            if not self.character or not part:IsDescendantOf(self.character) then
+                self.flashCandidates[part]=nil
+                if hub.assist.flashPart==part then hub.assist.flashPart=nil end
             else
                 local light=part:FindFirstChildWhichIsA("SpotLight",true)
                 if light then
@@ -99,7 +126,7 @@ function Evidence.mount(hub)
                 end
             end
         end
-        if not active then return end
+        if not active then self.snapshot=nil self.previous=nil self.stall=nil self.fallTop=nil return end
         local character=self.character local root=character and character:FindFirstChild("HumanoidRootPart")
         local hum=character and character:FindFirstChildOfClass("Humanoid")
         if not root or not hum then return end
@@ -127,7 +154,11 @@ function Evidence.mount(hub)
             -- Resume only a stranded native target when the native controller
             -- reports no lock. Do not override slows, actions or movement flags.
             local c=controller
-            local locked=flags.Rooted or flags.MovementLocked or flags.IsBeingHealed or flags.IsCarried or flags.IsHooked
+            local rush=hub.shieldCharge and hub.shieldCharge.rush
+            local shieldBusy=(hub.shieldSteer and hub.shieldSteer.active==true)
+                or root:FindFirstChild("RushVelocity")~=nil
+                or (rush and rush.ackAt~=nil and not rush.ended)
+            local locked=shieldBusy or flags.Rooted or flags.MovementLocked or flags.IsBeingHealed or flags.IsCarried or flags.IsHooked
                 or flags.Trapped or flags.Ragdolled or flags.Immobile or root.Anchored or root:HasTag("doing action")
                 or type(flags.PaceCap)=="number" and flags.PaceCap<=.1
             if c and now-self.stall.at>.4 and now>=(self.nextRecovery or 0) and hum.WalkSpeed<.1 and not locked
