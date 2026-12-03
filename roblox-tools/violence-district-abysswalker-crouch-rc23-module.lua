@@ -150,7 +150,7 @@ function M.mount(hub)
             if self.ownAck and not physicalDown() then
                 -- Covers native toggle-crouch mode. No second tap is sent unless
                 -- the real server crouch attribute remains asserted after release.
-                self.resetPulseAt=now+.13
+                self.resetPulseAt=now+.26
             end
         end
         self.startedByHub,self.ownAck=false,false
@@ -273,6 +273,7 @@ function M.mount(hub)
             record("input-unavailable",{backend=self.inputMode},true)
             return
         end
+        self.resetPulseAt=nil
         self.ownPress,self.startedByHub,self.ownAck=true,true,false
         self.startAt=now
         self.lastPhase=data.phase
@@ -288,7 +289,7 @@ function M.mount(hub)
         if self.resetPulseAt and now>=self.resetPulseAt then
             self.resetPulseAt=nil
             local char=getLocal()
-            if self.startedByHub==false and crouched(char) and not physicalDown()
+            if self.startedByHub==false and char and char:GetAttribute("Crouching")==true and not physicalDown()
                 and hub:roundActive() and hub:isFocused() and not hub.cfg.menuVisible then
                 if send("press") then
                     self.stats.keyRetries+=1
