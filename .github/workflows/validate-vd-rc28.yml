@@ -59,6 +59,58 @@ jobs:
           else
             echo 'release=false' >> "$GITHUB_OUTPUT"
           fi
+  stage:
+    needs: validate
+    if: needs.validate.outputs.release == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: true
+      - name: Freeze the tested bundle then create its immutable verified loader
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'VD Release Builder'
+          git config user.email 'vd-release@users.noreply.github.com'
+          test ! -f roblox-tools/violence-district-rc28-release.json
+          python3 roblox-tools/violence-district-hub/build.py
+          git add roblox-tools/violence-district-hub-v2.0.0-rc.28.lua
+          git commit -m 'Freeze compiled rc28 hub payload'
+          hub_commit=$(git rev-parse HEAD)
+          python3 roblox-tools/violence-district-hub/build.py --bootstrap-ref "$hub_commit"
+          python3 - "$hub_commit" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          root=Path('roblox-tools')
+          hub=root/'violence-district-hub-v2.0.0-rc.28.lua'
+          bootstrap=root/'violence-district-autoexec-v2.0.0-rc.28.lua'
+          def entry(path):
+              raw=path.read_bytes()
+              return dict(name=path.name,sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw))
+          manifest={
+              'schema':'VD_IMMUTABLE_RELEASE_V1',
+              'version':'2.0.0-rc.28',
+              'build':'20261203-rc28.1',
+              'universe':6739698191,
+              'hubCommit':sys.argv[1],
+              'files':{'hub':entry(hub),'bootstrap':entry(bootstrap)},
+              'compilerCommit':'97b2f4bf9cd935bed666f3e643a3b749b4d22f38',
+              'baselineCommit':'b61893b81d6fa48183cdedc08d53bd0bf0685f7e',
+              'freshJoinsOnly':True,
+              'rollback':{'file':'violence-district-autoexec-v2.0.0-rc.27.lua','commit':'b61893b81d6fa48183cdedc08d53bd0bf0685f7e','sha256':'fe788bb55b8441b7f9b447c753f3e3c5118b65053b9c157e685e1dd2b2570db8'},
+              'liveAcceptance':{'holdQServerDodge':False,'killerSpecificRouteVerified':False,'fourSecondBurst':False,'earlyStun':False},
+              'validation':'Pinned official Luau compilation and mounted deterministic regression fixtures; live evasion still experimental.'
+          }
+          (root/'violence-district-rc28-release.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
+          PY
+          git add roblox-tools/violence-district-autoexec-v2.0.0-rc.28.lua roblox-tools/violence-district-rc28-release.json
+          git commit -m 'Pin and checksum rc28 Violence District-only bootstrap'
+          git push origin HEAD:vd-rc28-adaptive-evade-20261203
+
   release:
     needs: validate
     if: needs.validate.outputs.release == 'true'
