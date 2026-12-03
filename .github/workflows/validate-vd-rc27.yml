@@ -1,0 +1,92 @@
+name: VD rc27 official Luau regression and versioned release
+on:
+  push:
+    branches: [vd-rc27-major-overhaul-20261203]
+    paths:
+      - 'roblox-tools/violence-district-hub/**'
+      - 'roblox-tools/violence-district-hub-v2.0.0-rc.27.lua'
+      - 'roblox-tools/violence-district-autoexec-v2.0.0-rc.27.lua'
+      - 'roblox-tools/violence-district-rc27-release.json'
+      - 'roblox-tools/VD_RC27_*'
+      - '.github/workflows/validate-vd-rc27.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vd-rc27-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    outputs:
+      release: ${{ steps.identity.outputs.release }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build the pinned official Luau compiler and runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/vd-rc27-luau"
+          git -C "$RUNNER_TEMP/vd-rc27-luau" remote add origin https://github.com/luau-lang/luau.git
+          git -C "$RUNNER_TEMP/vd-rc27-luau" fetch --depth 1 origin 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
+          git -C "$RUNNER_TEMP/vd-rc27-luau" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/vd-rc27-luau" -j4 config=release luau luau-compile >/dev/null
+      - name: Compile every module and run actual mounted regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth 1 origin 8fc775a5be7af452981a7040aacb8bdced264f4d
+          python3 roblox-tools/violence-district-hub/tests/validate_rc27.py \
+            --luau "$RUNNER_TEMP/vd-rc27-luau/build/release/luau" \
+            --compile "$RUNNER_TEMP/vd-rc27-luau/build/release/luau-compile" \
+            --check-git-isolation --output "$RUNNER_TEMP/rc27-validation.json"
+      - name: Retain the exact validation result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vd-rc27-validation
+          path: ${{ runner.temp }}/rc27-validation.json
+          if-no-files-found: error
+      - id: identity
+        name: Check whether the immutable bootstrap is ready to publish
+        shell: bash
+        run: |
+          if test -f roblox-tools/violence-district-rc27-release.json; then
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'release=false' >> "$GITHUB_OUTPUT"
+          fi
+  release:
+    needs: validate
+    if: needs.validate.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Publish the validated prerelease without replacing an existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name vd-rc27-validation --dir "$RUNNER_TEMP/validated"
+          tag=vd-v2.0.0-rc.27
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo 'Release already exists; immutable tag/assets will not be overwritten.'
+            exit 1
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+            --title 'Violence District Hub 2.0.0-rc.27' \
+            --notes-file roblox-tools/VD_RC27_RELEASE_NOTES.md \
+            roblox-tools/violence-district-hub-v2.0.0-rc.27.lua \
+            roblox-tools/violence-district-autoexec-v2.0.0-rc.27.lua \
+            roblox-tools/violence-district-rc27-release.json \
+            "$RUNNER_TEMP/validated/rc27-validation.json"

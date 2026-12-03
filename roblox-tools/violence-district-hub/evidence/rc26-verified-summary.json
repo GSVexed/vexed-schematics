@@ -1,0 +1,247 @@
+{
+  "integrity": {
+    "decoded_sha256_verified": true,
+    "gzip_sha256_verified": true,
+    "session_boundaries_verified": true,
+    "version_build_cross_checked": true
+  },
+  "interpretation": [
+    "All event times retain their own session-local origin; sessions are never stitched into a match.",
+    "Stop reasons come from received RushStop slot 1, correcting two legacy unknown-to-wall labels.",
+    "Receive-time intervals include client/network timing; a local constant readback does not prove a server timer change.",
+    "The fully observed charged stop occurred about 3.147 seconds after native Charge, so four seconds is not verified.",
+    "Pallet elapsed fields and event timestamps have different logging overhead; reported 74.3/161 ms values use the elapsed fields.",
+    "No damage was observed inside the pallet outcome window; this does not establish a counterfactual damage-prevention guarantee.",
+    "Sparse motion samples and absent exact impact geometry cannot establish the ghost-hit cause or post-stop motion causality."
+  ],
+  "schema": "VD_RC26_VERIFIED_SUMMARY_V1",
+  "scope": "Archived rc.26 evidence; not rc.27 live acceptance",
+  "sessions": [
+    {
+      "build": "20261203d",
+      "clock_origin": "independent session recorder creation; no shared cross-session clock",
+      "dropped": 0,
+      "duration_seconds": 12.52363,
+      "events": 112,
+      "failures": 0,
+      "ordinal": 1,
+      "pallet": {
+        "attempts": [],
+        "confirmed_drops": 0,
+        "observed_stuns": 0,
+        "requests": 0
+      },
+      "recording_state": "teleport-checkpoint",
+      "shield": {
+        "accepted_server_receipts": 0,
+        "attempts": [],
+        "client_constant_3_to_4_readbacks": 0,
+        "coincident_end_restart_pairs": 0,
+        "collision_guards": 0,
+        "early_stun_server_success_verified": false,
+        "four_second_server_burst_verified": false,
+        "ghost_hit_cause": "not-observed",
+        "guards_with_native_constraint_present": 0,
+        "reported_charge_to_stop_receive_seconds": [],
+        "requests": 0,
+        "server_stop_guards": 0,
+        "stop_reasons": {}
+      },
+      "start_event_seconds": 0.007265,
+      "version": "2.0.0-rc.26"
+    },
+    {
+      "build": "20261203d",
+      "clock_origin": "independent session recorder creation; no shared cross-session clock",
+      "dropped": 0,
+      "duration_seconds": 7.923976,
+      "events": 38,
+      "failures": 0,
+      "ordinal": 2,
+      "pallet": {
+        "attempts": [],
+        "confirmed_drops": 0,
+        "observed_stuns": 0,
+        "requests": 0
+      },
+      "recording_state": "teleport-checkpoint",
+      "shield": {
+        "accepted_server_receipts": 0,
+        "attempts": [],
+        "client_constant_3_to_4_readbacks": 0,
+        "coincident_end_restart_pairs": 0,
+        "collision_guards": 0,
+        "early_stun_server_success_verified": false,
+        "four_second_server_burst_verified": false,
+        "ghost_hit_cause": "not-observed",
+        "guards_with_native_constraint_present": 0,
+        "reported_charge_to_stop_receive_seconds": [],
+        "requests": 0,
+        "server_stop_guards": 0,
+        "stop_reasons": {}
+      },
+      "start_event_seconds": 0.040002,
+      "version": "2.0.0-rc.26"
+    },
+    {
+      "build": "20261203d",
+      "clock_origin": "independent session recorder creation; no shared cross-session clock",
+      "dropped": 0,
+      "duration_seconds": 594.241507,
+      "events": 1607,
+      "failures": 0,
+      "ordinal": 3,
+      "pallet": {
+        "attempts": [
+          {
+            "damage_events_in_window": 0,
+            "damage_prevention_proven": false,
+            "drop_event_seconds": 116.381214,
+            "lower_health_samples_in_window": 0,
+            "no_damage_observed": true,
+            "ordinal": 1,
+            "outcome_window_seconds": 1.677056,
+            "reported_drop_elapsed_ms": 74.2563,
+            "reported_stun_elapsed_ms": 160.9505,
+            "request_seconds": 116.306321,
+            "stun_event_seconds": 116.466288
+          }
+        ],
+        "confirmed_drops": 1,
+        "observed_stuns": 1,
+        "requests": 1
+      },
+      "recording_state": "teleport-checkpoint",
+      "shield": {
+        "accepted_server_receipts": 6,
+        "attempts": [
+          {
+            "accepted": true,
+            "charge_to_stop_receive_seconds": null,
+            "cooldown_feedback_seconds": 50,
+            "legacy_wall_normalization_corrected": false,
+            "ordinal": 1,
+            "request_seconds": 225.351956,
+            "request_to_stop_seconds": 3.146382,
+            "stop_reason": "killerstun",
+            "stop_seconds": 228.498339
+          },
+          {
+            "accepted": true,
+            "charge_to_stop_receive_seconds": null,
+            "cooldown_feedback_seconds": 50,
+            "legacy_wall_normalization_corrected": true,
+            "ordinal": 2,
+            "request_seconds": 296.380892,
+            "request_to_stop_seconds": 1.585159,
+            "stop_reason": "wall",
+            "stop_seconds": 297.966051
+          },
+          {
+            "accepted": true,
+            "charge_to_stop_receive_seconds": null,
+            "cooldown_feedback_seconds": 50,
+            "legacy_wall_normalization_corrected": false,
+            "ordinal": 3,
+            "request_seconds": 356.208178,
+            "request_to_stop_seconds": 4.457304,
+            "stop_reason": "killerstun",
+            "stop_seconds": 360.665482
+          },
+          {
+            "accepted": true,
+            "charge_to_stop_receive_seconds": 3.14662,
+            "cooldown_feedback_seconds": 50,
+            "legacy_wall_normalization_corrected": false,
+            "ordinal": 4,
+            "request_seconds": 428.084027,
+            "request_to_stop_seconds": 6.755338,
+            "stop_reason": "charged",
+            "stop_seconds": 434.839365
+          },
+          {
+            "accepted": true,
+            "charge_to_stop_receive_seconds": null,
+            "cooldown_feedback_seconds": 50,
+            "legacy_wall_normalization_corrected": true,
+            "ordinal": 5,
+            "request_seconds": 506.599247,
+            "request_to_stop_seconds": 2.937092,
+            "stop_reason": "wall",
+            "stop_seconds": 509.536339
+          },
+          {
+            "accepted": true,
+            "charge_to_stop_receive_seconds": null,
+            "cooldown_feedback_seconds": 50,
+            "legacy_wall_normalization_corrected": false,
+            "ordinal": 6,
+            "request_seconds": 562.60683,
+            "request_to_stop_seconds": 4.037021,
+            "stop_reason": "killerstun",
+            "stop_seconds": 566.643851
+          }
+        ],
+        "client_constant_3_to_4_readbacks": 1,
+        "coincident_end_restart_pairs": 2,
+        "collision_guards": 0,
+        "early_stun_server_success_verified": false,
+        "four_second_server_burst_verified": false,
+        "ghost_hit_cause": "unverified",
+        "guards_with_native_constraint_present": 6,
+        "reported_charge_to_stop_receive_seconds": [
+          3.146571
+        ],
+        "requests": 6,
+        "server_stop_guards": 6,
+        "stop_reasons": {
+          "charged": 1,
+          "killerstun": 3,
+          "wall": 2
+        }
+      },
+      "start_event_seconds": 0.004488,
+      "version": "2.0.0-rc.26"
+    },
+    {
+      "build": "20261203d",
+      "clock_origin": "independent session recorder creation; no shared cross-session clock",
+      "dropped": 0,
+      "duration_seconds": 160.821958,
+      "events": 112,
+      "failures": 0,
+      "ordinal": 4,
+      "pallet": {
+        "attempts": [],
+        "confirmed_drops": 0,
+        "observed_stuns": 0,
+        "requests": 0
+      },
+      "recording_state": "draining",
+      "shield": {
+        "accepted_server_receipts": 0,
+        "attempts": [],
+        "client_constant_3_to_4_readbacks": 0,
+        "coincident_end_restart_pairs": 0,
+        "collision_guards": 0,
+        "early_stun_server_success_verified": false,
+        "four_second_server_burst_verified": false,
+        "ghost_hit_cause": "not-observed",
+        "guards_with_native_constraint_present": 0,
+        "reported_charge_to_stop_receive_seconds": [],
+        "requests": 0,
+        "server_stop_guards": 0,
+        "stop_reasons": {}
+      },
+      "start_event_seconds": 0.008644,
+      "version": "2.0.0-rc.26"
+    }
+  ],
+  "totals": {
+    "dropped": 0,
+    "events": 1869,
+    "failures": 0,
+    "sessions": 4,
+    "sum_separate_session_durations_seconds": 775.511071
+  }
+}

@@ -93,7 +93,7 @@ def main():
         ('rc27_integration.py', 'complete-bundle-lifecycle'),
     ):
         run(name, [sys.executable, str(ROOT/'tests'/filename), '--luau', args.luau])
-    run('whitespace', ['git', 'diff', '--check'])
+    run('whitespace', ['git', 'diff', '--check', BASELINE])
     report = {'version': VERSION, 'status': 'passed', 'compilerCommit': LUAU_COMMIT,
               'compiledFiles': len(sources), 'hubSha256': sha(sources[-2] if manifest else sources[-1]),
               'checks': results, 'liveServerValidation': False,
