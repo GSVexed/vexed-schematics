@@ -147,7 +147,7 @@ function M.mount(hub)
             record("release",{reason=reason,after=duration,verified=self.ownAck,
                 phase=self.lastPhase,input=self.inputMode},true)
             self.stats.released+=1
-            if self.ownAck and not physicalDown() then
+            if self.ownAck then
                 -- Covers native toggle-crouch mode. No second tap is sent unless
                 -- the real server crouch attribute remains asserted after release.
                 self.resetPulseAt=now+.26
