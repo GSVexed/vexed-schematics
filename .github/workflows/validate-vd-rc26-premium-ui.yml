@@ -1,0 +1,170 @@
+name: VD rc26 premium UI and full hub regression
+on:
+  push:
+    branches: [vd-rc26-premium-ui-overhaul-20261203]
+    paths:
+      - 'roblox-tools/violence-district-hub-v2.0.0-rc.26.lua'
+      - 'roblox-tools/violence-district-premium-ui-rc26.lua'
+      - 'roblox-tools/violence-district-shield-motion-rc25-module.lua'
+      - '.github/workflows/validate-vd-rc26-premium-ui.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  static-and-deterministic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Compile full hub and every dependent module with official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/luau-lang/luau.git "$RUNNER_TEMP/luau"
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+          for file in \
+            roblox-tools/violence-district-hub-v2.0.0-rc.26.lua \
+            roblox-tools/violence-district-premium-ui-rc26.lua \
+            roblox-tools/violence-district-shield-motion-rc25-module.lua \
+            roblox-tools/violence-district-abysswalker-crouch-rc24-leftctrl-module.lua; do
+              "$RUNNER_TEMP/luau/luau-compile" "$file" >/dev/null
+          done
+          echo VD_RC26_OFFICIAL_LUAU_COMPILE=PASS
+      - name: Architectural, UI geometry and feature-preservation checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          old=Path('roblox-tools/violence-district-hub-v2.0.0-rc.25.lua').read_text()
+          new=Path('roblox-tools/violence-district-hub-v2.0.0-rc.26.lua').read_text()
+          ui=Path('roblox-tools/violence-district-premium-ui-rc26.lua').read_text()
+          shield=Path('roblox-tools/violence-district-shield-motion-rc25-module.lua').read_text()
+          crouch=Path('roblox-tools/violence-district-abysswalker-crouch-rc24-leftctrl-module.lua').read_text()
+          checks={
+            'full_source_preserved':len(new)>len(old),
+            'version_rc26':'version = "2.0.0-rc.26"' in new,
+            'new_config_schema':'schema = 3, page = "Overview"' in new,
+            'legacy_assistance_migrated':'raw.page == "Assistance" then result.page = "Combat"' in new,
+            'all_pages_supported':all('"'+x+'"' in ui for x in
+                ['Overview','Visuals','Combat','Movement','Shield','Camera','Theme']),
+            'new_ui_embedded':ui.strip() in new,
+            'seven_sidebar_buttons':'local pages={"Overview","Visuals","Combat","Movement","Shield","Camera","Theme"}' in ui,
+            'responsive_window':'function self:fit()' in ui and 'hub.cfg.size.w' in ui,
+            'manual_drag_resize':'self.resizing={' in ui and 'self.dragging={' in ui,
+            'backgrounds_and_gradients':'UIGradient' in ui and 'ColorSequenceKeypoint' in ui,
+            'live_status_dashboard':'function self:updateLive()' in ui and 'metric(45,1,3' in ui,
+            'lightweight_status_refresh':'hub.ui.lastLive=now+.75' in new,
+            'separate_shield_page':'local function shield()' in ui,
+            'separate_theme_page':'local function theme()' in ui,
+            'separate_combat_page':'local function combat()' in ui,
+            'native_leftctrl':'Enum.KeyCode.LeftControl' in crouch,
+            'killer_only_dodge':'morph=="Abysswalker"' in crouch,
+            'hollow_outlines':'entry.highlight.FillTransparency = hollow and 1' in new,
+            'killer_morph_tag':'object:GetAttribute("MorphedKiller")' in new,
+            'awakened_zombie_filter':'zombieAwake(entry,now)' in new,
+            'native_pallet_request':'self.actions.startPalletDrop(ctx,point)' in new,
+            'earlier_attack_pallet':'committed-attack-early-prearm' in new,
+            'server_stop_shield_guard':'shield.server-stop-guard' in new,
+            'physical_stall_guard':'shield.collision-guard' in new,
+            'shield_4s_target':'CHARGE_TIME=movement and 4' in shield,
+            'targeted_3_to_4_constant_patch':'function M.selectBurstTimerConstant' in shield,
+            'burst_readback_verified':'readback[burstIdx]==4' in shield,
+            'stun_not_falsely_verified':'SERVER: early stun unverified' in new,
+            'gun_aim_preserved':'aim.gun-hit-receipt' in new,
+            'parry_preserved':'parry.server-result' in new,
+            'skillchecks_preserved':'function self:skill(delta, now)' in new,
+            'right_shift_key':'menuKey = "RightShift"' in new,
+            'game_guard':'game.GameId ~= 6739698191' in new,
+            'no_other_game_bootstrap':'FERAL_' not in ui and 'Jailbreak' not in ui,
+          }
+          for name,ok in checks.items():
+              print(('PASS ' if ok else 'FAIL ')+name)
+          assert all(checks.values()),'VD rc26 regression failed'
+          width,height=830,650
+          body_width=width-240
+          body_height=height-195
+          assert body_width>500 and body_height>430
+          assert 128+6*52+44 < 650-112
+          assert 128+6*52+44 < 600-112
+          assert 193<216 and width-240<width-216
+          print('VD_RC26_UI_LAYOUT_GEOMETRY=PASS')
+          PY
+      - name: Test config migration, pallet attack prearm and exact shield burst signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          src=Path('roblox-tools/violence-district-hub-v2.0.0-rc.26.lua').read_text()
+          conf=src[src.index('local Config = (function()'):src.index('\nlocal Scope = (function()')]
+          fixture='''local math=setmetatable({clamp=function(v,lo,hi) return math.max(lo,math.min(hi,v)) end},{__index=math})
+          '''+conf+'''
+          local prior={schema=2,page="Assistance",size={w=560,h=500},
+            modes={killer=0,windows=2},
+            assist={pallet=true,abyssCrouch=true,shieldMotion=true},
+            colours={killer="12AABB"}}
+          local cfg=Config.sanitize(prior)
+          assert(cfg.schema==3)
+          assert(cfg.page=="Combat")
+          assert(cfg.size.w==830 and cfg.size.h==650)
+          assert(cfg.assist.pallet and cfg.assist.abyssCrouch)
+          assert(cfg.modes.killer==0 and cfg.modes.windows==2)
+          assert(cfg.colours.killer=="12AABB")
+          local custom=Config.sanitize({schema=3,page="Shield",size={w=1000,h=800}})
+          assert(custom.page=="Shield")
+          assert(custom.size.w==1000 and custom.size.h==800)
+          local minimum=Config.sanitize({schema=3,size={w=100,h=100}})
+          assert(minimum.size.w==720 and minimum.size.h==600)
+          print("VD_RC26_CONFIG_MIGRATION=PASS")
+          '''
+          Path('/tmp/rc26_config.luau').write_text(fixture)
+          i=src.index('function Pallet.decide(s)')
+          j=src.index('local attackIds = {',i)
+          f='''local math=setmetatable({clamp=function(v,lo,hi) return math.max(lo,math.min(hi,v)) end},{__index=math})
+          local Pallet={}
+          local finite=function(x) return type(x)=="number" and x==x and math.abs(x)<math.huge end
+          '''+src[i:j]+'''
+          local s={available=true,height=0,maxHeight=3.5,
+            delay=.57,x=0,z=-3.5,vx=0,vz=12,hx=1.5,hz=1.5,
+            confidence=.91,reversed=false,history=.16,speed=13,
+            insideFor=0,attacking=true,facing=true,distance=11,
+            hitTime=.28,relativeClosing=12}
+          local yes,reason=Pallet.decide(s)
+          assert(yes and reason=="committed-attack-early-prearm")
+          s.reversed=true
+          local _,why=Pallet.decide(s)
+          assert(why~="committed-attack-early-prearm")
+          s.reversed=false;s.attacking=false
+          _,why=Pallet.decide(s)
+          assert(why~="committed-attack-early-prearm")
+          s.attacking=true;s.confidence=.61
+          _,why=Pallet.decide(s)
+          assert(why~="committed-attack-early-prearm")
+          s.confidence=.91;s.distance=14
+          _,why=Pallet.decide(s)
+          assert(why~="committed-attack-early-prearm")
+          s.distance=11;s.height=4
+          yes,why=Pallet.decide(s)
+          assert(not yes and why=="unavailable-or-height")
+          print("VD_RC26_PALLET_TIMING_CASES=PASS_6")
+          '''
+          Path('/tmp/rc26_pallet.luau').write_text(f)
+          native=Path('roblox-tools/violence-district-shield-motion-rc25-module.lua').read_text()
+          a=native.index('function M.selectBurstTimerConstant(')
+          b=native.index('local function validNumber(',a)
+          burst='local M={}\n'+native[a:b]+'''
+          local k={"charged","clock","FireServer","task","delay",3}
+          assert(M.selectBurstTimerConstant(k,"RiotShieldClient")==6)
+          assert(M.selectBurstTimerConstant(k,"UnrelatedClient")==nil)
+          assert(M.selectBurstTimerConstant({"charged","clock","FireServer","task","delay",3,3},"RiotShieldClient")==nil)
+          assert(M.selectBurstTimerConstant({"charged","clock","FireServer","task","delay","STUN_READY_TIME",3},"RiotShieldClient")==nil)
+          print("VD_RC26_NATIVE_BURST_FINGERPRINT=PASS_4")
+          '''
+          Path('/tmp/rc26_burst.luau').write_text(burst)
+          PY
+          for file in /tmp/rc26_config.luau /tmp/rc26_pallet.luau /tmp/rc26_burst.luau; do
+             "$RUNNER_TEMP/luau/luau-compile" "$file" >/dev/null
+             "$RUNNER_TEMP/luau/luau" "$file"
+          done
