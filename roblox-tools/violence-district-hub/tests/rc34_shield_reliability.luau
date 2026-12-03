@@ -141,7 +141,7 @@ scenario("Q lead speed uses the exact independent normal and charged request",fu
         "Charged Q prediction still uses the old stock speed")
     check(ShieldSteer.requestedSpeed(22,true,false,false,.4)==22,
         "Disabled speed assistance cannot bias Q lead")
-    check(math.abs(ShieldSteer.requestedSpeed(12,false,true,true,2)-15.69)<.0001,
+    check(math.abs(ShieldSteer.requestedSpeed(12,false,true,true,2)-(10+7*2/3)*1.07)<.0001,
         "Normal motion ramp is not accounted for in Q lead")
 end)
 
