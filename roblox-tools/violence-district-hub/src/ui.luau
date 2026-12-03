@@ -621,32 +621,36 @@ function Ui.mount(hub,Config)
         setCanvas(514)
     end
     local function shield()
-        heading(0,"RIOT SHIELD TELEMETRY","Experimental buffs, native rush and server confirmation")
+        heading(0,"RIOT SHIELD","Real collision cleanup, server receipts and pickup saves")
         self.liveMetrics={
-            cooldown=metric(43,1,3,"Cooldown","--","Last rc26: 50s"),
-            ramp=metric(43,2,3,"Ramp target","3s","Client target"),
-            burst=metric(43,3,3,"Burst target","4s","Experimental")}
-        addToggle(149,"Shield motion target","Experimental: 3s ramp and 4s burst; server outcome tracked.",
-            {"assist","shieldMotion"},true)
-        addToggle(218,"Stun readiness target","Experimental: earlier local gate; early server stun unverified.",
-            {"assist","shieldCharge"},true)
-        slider(291,"Stun-ready target",{"assist","shieldChargeSeconds"},1,3,.1," s")
-        section(381,"Live verification")
-        self.shieldStatusLabel=text(body,"Rush: observing native state",5,Y(407),505,20,11,C.accent,true)
-        self.shieldRequestLabel=text(body,"Requested: 4s burst / 1.5s readiness",5,Y(432),505,18,10,C.dim)
-        self.shieldEvidenceLabel=text(body,"Native patch: waiting for evidence",5,Y(455),505,18,10,C.dim)
-        self.shieldMotionLabel=text(body,"Server: four-second burst unverified",5,Y(478),505,18,10,C.dim)
-        self.shieldCooldownLabel=text(body,"Cooldown: native response pending",5,Y(501),505,18,10,C.dim)
+            cooldown=metric(43,1,3,"Cooldown","--","Native reply"),
+            ramp=metric(43,2,3,"Ramp","4s","Native reference"),
+            burst=metric(43,3,3,"Burst","3s","Native reference")}
+        addToggle(148,"Wall-safe steering","Manual control only; yields before solid contact and on server stop.",
+            {"assist","shieldSteer"},true)
+        addToggle(218,"Pickup save guide","Uses actual downed body and carried survivor position.",
+            {"assist","shieldGuide"},false)
+        section(291,"Unverified client timing experiments")
+        addToggle(324,"Experimental 4s burst","Past server Charge-to-stop interval was 3.147s.",
+            {"assist","shieldMotion"},false)
+        addToggle(390,"Experimental early-ready gate","Local 1.5s gate has NOT proven an earlier server stun.",
+            {"assist","shieldCharge"},false)
+        slider(460,"Local target (not server stun)",{"assist","shieldChargeSeconds"},1,3,.1," s")
+        section(540,"Live server receipts")
+        self.shieldStatusLabel=text(body,"Rush: awaiting server acceptance",5,Y(565),505,20,11,C.accent,true)
+        self.shieldRequestLabel=text(body,"Stun: native 3s reference, not 1.5s verified",5,Y(588),505,18,10,C.dim)
+        self.shieldEvidenceLabel=text(body,"Server stuns: no current-session receipt",5,Y(611),505,18,10,C.dim)
+        self.shieldMotionLabel=text(body,"Last stop: waiting",5,Y(634),505,18,10,C.dim)
+        self.shieldCooldownLabel=text(body,"Cooldown: awaiting server result",5,Y(657),505,18,10,C.dim)
+        self.shieldImpactLabel=text(body,"Carry drop: none observed this session",5,Y(680),505,18,10,C.dim)
         bindLayout(function(w)
             for _,v in ipairs({self.shieldStatusLabel,self.shieldRequestLabel,self.shieldEvidenceLabel,
-                self.shieldMotionLabel,self.shieldCooldownLabel}) do
+                self.shieldMotionLabel,self.shieldCooldownLabel,self.shieldImpactLabel}) do
                 v.Size=UDim2.fromOffset(w-10,v.Size.Y.Offset)
             end
         end)
-        addToggle(536,"Pickup save guide","Body-based route estimate; pickup timing and save outcome remain unverified.",
-            {"assist","shieldGuide"},false)
-        note(605,"PRIOR MATCH EVIDENCE","rc.26 charged stop: 3.147s. The extra second is still unverified.",C.accent)
-        setCanvas(677)
+        note(719,"WHAT COUNTS","Server killerstun or observed carrier release; local animations are insufficient.",C.mint)
+        setCanvas(784)
     end
     local function camera()
         heading(0,"YOUR CAMERA","All changes are local and revert on unload")
@@ -691,7 +695,7 @@ function Ui.mount(hub,Config)
         table.clear(self.layouts)
         table.clear(self.rows)
         self.shieldStatusLabel,self.shieldEvidenceLabel,self.shieldRequestLabel=nil,nil,nil
-        self.shieldMotionLabel,self.shieldCooldownLabel,self.abyssStatusLabel=nil,nil,nil
+        self.shieldMotionLabel,self.shieldCooldownLabel,self.shieldImpactLabel,self.abyssStatusLabel=nil,nil,nil
         self.liveMetrics=nil
         for _,child in ipairs(body:GetChildren()) do child:Destroy() end
         body.CanvasPosition=Vector2.zero
@@ -727,17 +731,26 @@ function Ui.mount(hub,Config)
         if self.shieldStatusLabel then
             self.shieldStatusLabel.Text=report and ("Rush: "..tostring(report.lifecycleState or "observing")..
                 "  |  last stop: "..tostring(report.lastStopReason or "none")) or "Shield module unavailable"
-            self.shieldRequestLabel.Text=string.format("Requested: %.1fs burst / %.1fs stun-ready gate",
-                report and report.requestedBurstSeconds or 4,hub.cfg.assist.shieldChargeSeconds)
-            self.shieldEvidenceLabel.Text=report and ("Native patches: burst "..
-                (report.nativeBurstPatched and "YES" or "NO").." / readiness "..
-                (report.nativeReadyPatched and "YES" or "NO")) or "Native patches: not available"
+            self.shieldRequestLabel.Text=hub.cfg.assist.shieldCharge
+                and string.format("LOCAL %.1fs ready target | SERVER: unverified",hub.cfg.assist.shieldChargeSeconds)
+                or "Stun ready: native 3s reference, server receipt required"
+            local count=report and report.serverStunCount or 0
+            self.shieldEvidenceLabel.Text="Server killerstun receipts: "..tostring(count)..
+                (report and report.serverEarlyFeedback and " | early candidate (unverified)" or "")
             local observed=report and report.observedBurstSeconds
-            self.shieldMotionLabel.Text=observed and string.format("Charged stop: %.3fs observed / 4s server extension unverified",observed)
-                or "Server: 4s extension and early stun unverified this session"
+            self.shieldMotionLabel.Text=report and report.lastStopReason
+                and ("Last stop: "..tostring(report.lastStopReason)..
+                    (observed and string.format(" | charged %.3fs",observed) or ""))
+                or "Last stop: awaiting matched native server event"
             local cooldown=report and report.serverCooldownValue
-            self.shieldCooldownLabel.Text=type(cooldown)=="number" and string.format("Cooldown: %.0fs from native server response",cooldown)
-                or "Cooldown: awaiting current-session response (rc.26: 50s)"
+            self.shieldCooldownLabel.Text=type(cooldown)=="number"
+                and string.format("Cooldown: %.0fs native server reply",cooldown)
+                or "Cooldown: awaiting native server result"
+            local carry=report and report.lastCarryOutcome
+            self.shieldImpactLabel.Text=carry and string.format(
+                "Carry check: %d released / %d tracked | %s",
+                carry.released or 0,carry.tracked or 0,tostring(carry.stopReason))
+                or "Carry check: no verified post-stop transition yet"
         end
         if self.abyssStatusLabel then
             local crouch=hub.abyssCrouch and hub.abyssCrouch:status()
@@ -776,13 +789,13 @@ function Ui.mount(hub,Config)
         end
         if m.burst then
             local r=hub.shieldCharge and hub.shieldCharge:status()
-            m.burst.value.Text="4s"
-            m.burst.value.TextColor3=C.accent
-            m.burst.desc.Text=hub.cfg.assist.shieldMotion and "Requested / unverified" or "Target disabled"
+            m.burst.value.Text=hub.cfg.assist.shieldMotion and "4s?" or "3s"
+            m.burst.value.TextColor3=hub.cfg.assist.shieldMotion and C.accent or C.text
+            m.burst.desc.Text=hub.cfg.assist.shieldMotion and "Local / unverified" or "Native reference"
         end
         if m.ramp then
-            m.ramp.value.Text=hub.cfg.assist.shieldMotion and "3s" or "4s"
-            m.ramp.desc.Text="Client ramp target"
+            m.ramp.value.Text=hub.cfg.assist.shieldMotion and "3s?" or "4s"
+            m.ramp.desc.Text=hub.cfg.assist.shieldMotion and "Local only" or "Native reference"
         end
     end
     function self:refresh()
