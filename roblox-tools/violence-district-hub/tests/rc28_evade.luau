@@ -22,6 +22,18 @@ local alwaysWall=function() return true end
 verify(Evade.choose(frame(0,-9),alwaysWall,ground)==nil,"all walls fail closed")
 local headingX,headingZ=Evade.heading("spin-left",{x=0,z=1},{x=0,z=1},.66)
 verify(math.abs(headingX)<.0001 and math.abs(headingZ-1)<.0001,"spin completes direction cycle")
+local fakeX,fakeZ=Evade.heading("feint-left",{x=0,z=1},{x=0,z=1},.05)
+local counterX,counterZ=Evade.heading("feint-left",{x=0,z=1},{x=0,z=1},.23)
+verify(fakeX*counterX+fakeZ*counterZ<.8,"left feint reverses after the short fake")
+local otherFakeX=select(1,Evade.heading("feint-right",{x=0,z=1},{x=0,z=1},.05))
+verify(fakeX*otherFakeX<0,"mirror feints begin on opposite sides")
+local chase=frame(0,-8)
+chase.facing={x=0,z=1} chase.windup=true chase.closing=12 chase.turnReaction=.7
+local last=Evade.choose(chase,safe,ground)
+verify(last and last.queries<=20,"last-resort facing/windup decision stays bounded")
+chase.previous="feint-left" chase.phase=.12
+local heldRoute=Evade.choose(chase,safe,ground)
+verify(heldRoute~=nil,"short feint commitment remains evaluable")
 local c={GetMoveVector=function() return "W" end}
 local wrapper,method=Evade.attach(c,function() return "evade" end)
 verify(c:GetMoveVector()=="evade","wrapper feeds native consumer")
