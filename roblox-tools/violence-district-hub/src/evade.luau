@@ -66,7 +66,7 @@ function Evade.patternPenalty(mode,history,now)
     if type(mode)~="string" or type(history)~="table" or not finite(now)
         or mode=="escape" or mode=="manual" then return 0 end
     local family=mode:match("^[^-]+") or mode
-    local side=mode:match("%-(left|right)$")
+    local side=mode:sub(-4)=="left" and "left" or mode:sub(-5)=="right" and "right" or nil
     local penalty=0
     local recent={}
     for i=math.max(1,#history-7),#history do
@@ -78,7 +78,7 @@ function Evade.patternPenalty(mode,history,now)
                 local weight=math.clamp(1-age/12,0,1)
                 if entry.mode==mode then penalty+=1.4*weight
                 elseif entry.mode:match("^[^-]+")==family then penalty+=.4*weight end
-                if side and entry.mode:match("%-(left|right)$")==side then penalty+=.25*weight end
+                if side and (entry.mode:sub(-#side)==side) then penalty+=.25*weight end
             end
         end
     end
