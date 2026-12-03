@@ -447,6 +447,18 @@ carryHub.scope:destroy() carryNo.scope:destroy() staleHub.scope:destroy() safety
 
 -- Hold-Q killer pursuit: it cannot write a direction until a matching
 -- native RushResult is accepted *and* the original RushVelocity exists.
+local raceHub,raceChar,raceRoot=makeHub()
+clock=844 raceHub.shieldCharge:onOutgoing("rush",{raceChar,68})
+raceHub.shieldCharge:onResult(true,50,raceChar,68,844.05)
+local raceNative,raceNativeData=constraint(raceRoot,12)
+clock=844.09 raceHub.shieldCharge:observeConstraint(clock)
+check(raceHub.shieldCharge.rush.constraint==raceNative
+    and raceHub.shieldSteer.velocity==nil,
+    "native motion monitor can observe original rush before 45Hz steering")
+clock=844.15 raceHub.shieldSteer:step(clock)
+check(raceHub.shieldSteer.active and raceNativeData.writes>0,
+    "steering safely adopts original same-identity constraint after monitor first")
+raceHub.scope:destroy()
 local qHub,qChar,qRoot=makeHub()
 local killerChar=folder()
 killerChar.Parent={}
