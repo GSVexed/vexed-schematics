@@ -223,7 +223,8 @@ case("exact loaded native start prepares config and preserves call contract",fun
     local original=nativeClosure(constants,{[2]=F.hub.S.Players,[3]=F.nativeValues,[10]=F.hub.S.Tween,[13]=F.hub.S.Run,
         [14]=remotes:FindFirstChild("WallContact"),[15]=remotes:FindFirstChild("Charge")},function(_, ...)
         received=table.pack(...)
-        check(F.nativeValues.STUN_READY_TIME==2,"Native constructor saw stale configuration")
+        check(F.nativeValues.STUN_READY_TIME==3 and F.nativeValues.RAMP_TIME==2,
+            "Native constructor must see fast ramp but immutable stock three-second stun indicator")
         if throwError then error(sentinel,0) end
         return "start",nil,sentinel,4
     end)
