@@ -1,0 +1,34 @@
+{
+  "schema": "VD_IMMUTABLE_RELEASE_V1",
+  "version": "2.0.0-rc.30",
+  "build": "20261203-rc30.1",
+  "universe": 6739698191,
+  "hubCommit": "81181d19be186b63898c27888320caae636e00dc",
+  "files": {
+    "hub": {
+      "name": "violence-district-hub-v2.0.0-rc.30.lua",
+      "sha256": "68fe1b87be215fe1d7740d24617d93942a26256e4246282d53e86241876b44c7",
+      "bytes": 365548
+    },
+    "bootstrap": {
+      "name": "violence-district-autoexec-v2.0.0-rc.30.lua",
+      "sha256": "2c870853a7a49d4775b8e7c4995754e22ea23aad778a5cfec2723b3d949ec40f",
+      "bytes": 4557
+    }
+  },
+  "compilerCommit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "baselineCommit": "688e17158966e3279517f16ebc6ee05104f42b18",
+  "freshJoinsOnly": true,
+  "rollback": {
+    "file": "violence-district-autoexec-v2.0.0-rc.29.lua",
+    "commit": "688e17158966e3279517f16ebc6ee05104f42b18",
+    "sha256": "d7894066e54c40f2d2ec7090629a9de9acd661b59f5635b4585ae1398d4823cf"
+  },
+  "liveAcceptance": {
+    "earlyStun": false,
+    "subThreeSecondCarryDrop": false,
+    "fourSecondBurst": false,
+    "zeroGhostHits": false
+  },
+  "validation": "Official Luau compilation, shield wall/stop/carry behavior, migrated settings and full UI bundle fixtures; no live early stun proof."
+}
