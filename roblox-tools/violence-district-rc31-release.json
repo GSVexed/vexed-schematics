@@ -1,0 +1,34 @@
+{
+  "schema": "VD_IMMUTABLE_RELEASE_V1",
+  "version": "2.0.0-rc.31",
+  "build": "20261203-rc31.1",
+  "universe": 6739698191,
+  "hubCommit": "01020f46053f6dd2e01cee3b6cf8563c2939e57e",
+  "files": {
+    "hub": {
+      "name": "violence-district-hub-v2.0.0-rc.31.lua",
+      "sha256": "02d55e91da99c72ea17a9590c50f58af24b2949f6e7ef69f8f7bbdd8845e650a",
+      "bytes": 365797
+    },
+    "bootstrap": {
+      "name": "violence-district-autoexec-v2.0.0-rc.31.lua",
+      "sha256": "f835c79b5168b896de4567c74827c2af87deafee30ee9db0e1f09ea9f0ae6b8c",
+      "bytes": 4557
+    }
+  },
+  "compilerCommit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "baselineCommit": "77fa62ce90e6658e4976c9c899ac0ca60402ed07",
+  "freshJoinsOnly": true,
+  "rollback": {
+    "file": "violence-district-autoexec-v2.0.0-rc.30.lua",
+    "commit": "77fa62ce90e6658e4976c9c899ac0ca60402ed07",
+    "sha256": "2c870853a7a49d4775b8e7c4995754e22ea23aad778a5cfec2723b3d949ec40f"
+  },
+  "liveAcceptance": {
+    "earlyStun": false,
+    "subThreeSecondCarryDrop": false,
+    "fourSecondBurst": false,
+    "zeroGhostHits": false
+  },
+  "validation": "Official Luau compilation, full pre-impact boost and steering tests, post-stop recovery, timing patch receipts and bundle integration. Server timing remains unverified."
+}
