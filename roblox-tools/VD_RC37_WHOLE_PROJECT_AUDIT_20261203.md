@@ -1,6 +1,6 @@
 # Violence District — Full Project Reliability and Improvement Audit
-**Audit date:** 3 December 2026  
-**Baseline:** v2.0.0-rc.36 (published immutable release 68f66e9c39338aaf0ab5da9be1cc3cdc84b21f49)  
+**Audit date:** 3 December 2026
+**Baseline:** v2.0.0-rc.36 (published immutable release 68f66e9c39338aaf0ab5da9be1cc3cdc84b21f49)
 **Candidate:** rc.37 reliability pass, derived without changing other Roblox universes
 
 ## Scope and confidence
