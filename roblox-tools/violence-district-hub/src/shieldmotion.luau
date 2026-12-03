@@ -320,18 +320,20 @@ function M.mount(hub)
         if not a or not a.ended or not a.serverStopped or a.releaseChecked
             or not a.endAt or now-a.endAt<.8 then return end
         a.releaseChecked=true
-        local tracked,released,hooked,unknown=0,0,0,0
+        local tracked,released,cleared,hooked,unknown=0,0,0,0,0
         for char in pairs(a.carried) do
             tracked+=1
             if char.Parent then
                 if char:GetAttribute("IsHooked")==true then hooked+=1
                 elseif char:GetAttribute("IsCarried")==false then released+=1
+                elseif char:GetAttribute("IsCarried")==nil then cleared+=1
                 else unknown+=1 end
             else unknown+=1 end
         end
         local receiptAge=a.requestAt and a.endAt-a.requestAt
         local earlyContact=type(receiptAge)=="number" and receiptAge<2.90
-        local data={attempt=a.id,tracked=tracked,released=released,hooked=hooked,unknown=unknown,
+        local data={attempt=a.id,tracked=tracked,released=released,
+            clearedFlag=cleared,hooked=hooked,unknown=unknown,
             stopReason=a.endReason,elapsedFromRequest=receiptAge,
             nativeStunReceipt=a.endReason=="killerstun",
             subThreeSecondCandidate=earlyContact,attribution="timing-correlation-only"}
