@@ -129,7 +129,8 @@ check(guide.target==body and guide.gui==gui and #created==2,"Stable body selecti
 hub.shieldCharge.rush={character=character,ackAt=2,ended=false,target=1.5}
 function hub.shieldCharge:readNativeTiming(_,_) return {rushAge=1.9} end
 guide:step(2.2)
-check(guide.readiness:find("native reference",1,true)~=nil,"Native timing reference missing")
+check(guide.readiness:find("STUN REF 3s",1,true)~=nil,
+    "Stock three-second stun reference missing from early boost guidance")
 check(guide.localCueReady==true and math.abs(guide.stockReferenceRemaining-1.1)<.001
     and guide.readiness:find("BOOST INPUT 1.5s local",1,true)~=nil,
     "Guide counted late server acknowledgement instead of the actual native 1.9s rush age")
