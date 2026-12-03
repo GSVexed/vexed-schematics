@@ -1,0 +1,74 @@
+{
+  "schema": "VD_IMMUTABLE_RELEASE_V1",
+  "version": "2.0.0-rc.35",
+  "build": "20261203-rc35.1",
+  "universe": 6739698191,
+  "hubCommit": "1b3bed764bbf1955c4d6ec6763b7bcbfc76a31d8",
+  "files": {
+    "hub": {
+      "name": "violence-district-hub-v2.0.0-rc.35.lua",
+      "sha256": "a6fbd8a0a2f2007e363dd7376fa1b04ac871bb0cb02976dae0ad55cf7b7761bb",
+      "bytes": 438285
+    },
+    "bootstrap": {
+      "name": "violence-district-autoexec-v2.0.0-rc.35.lua",
+      "sha256": "fc60eff5cf3b06d959b110d0b67a8ad04482b5a748b439287a20594f8276dbed",
+      "bytes": 4557
+    }
+  },
+  "compilerCommit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "baselineCommit": "32b2de13b285e160031bebbd955ebd243802974e",
+  "freshJoinsOnly": true,
+  "rollback": {
+    "file": "violence-district-autoexec-v2.0.0-rc.34.lua",
+    "commit": "32b2de13b285e160031bebbd955ebd243802974e",
+    "sha256": "52eb22c6186ece1b440c368c84e5d1856e53170169eb7cb50aaec6811f5da8ec"
+  },
+  "requestedSettings": {
+    "earlyChargeSeconds": 1.5,
+    "chargedPhaseSeconds": 4,
+    "phaseIncludesAccelerationSeconds": 0.5,
+    "preservesSavedSettings": true
+  },
+  "liveAcceptance": {
+    "earlyStun": false,
+    "subThreeSecondCarryDrop": false,
+    "fourSecondBurst": false,
+    "zeroGhostHits": false,
+    "nativeHeadingFix": false,
+    "palletReliabilityFix": false,
+    "rc35TimingFix": false
+  },
+  "nativeCapture": {
+    "placeVersion": 11007,
+    "capturedDate": "2026-12-02",
+    "currentFingerprintVerified": false,
+    "clientBytecodeSha256": "0d4d940be7de42564f4aa939fa02e7ba3b6e09800febf543efd3482bca4b4c11",
+    "hitboxBytecodeSha256": "93d3b3e9bb8ce5546c23ecc7b3e537ab664a56044d5ce55db5d5a9d7945bf99c"
+  },
+  "regressions": {
+    "timingContract": {
+      "scenarios": 13,
+      "assertions": 97,
+      "rc34Failures": 5
+    },
+    "timingOwnership": {
+      "scenarios": 15,
+      "assertions": 99,
+      "rc34Failures": 12
+    },
+    "releaseIdentity": {
+      "cases": 10
+    },
+    "preservedShield": {
+      "scenarios": 30,
+      "assertions": 84
+    },
+    "preservedPallet": {
+      "scenarios": 21,
+      "assertions": 76
+    },
+    "fullBundleAssertions": 368
+  },
+  "validation": "Pinned official Luau; deterministic artifact and source-pin verification; all retained regressions and two native timing suites paired with exact rc34. Local gate, captured durations, current clocks, physical-motion samples and stop-origin classification tested. No current-client or live-server acceptance claimed."
+}
