@@ -3455,7 +3455,7 @@ local ok, failure = xpcall(function()
     -- no hitbox/attribute writes and no server remotes.
     do
         local okModule,moduleText=pcall(function()
-            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/67b4a983d0c440153c1169012291187408bcacf5/roblox-tools/violence-district-abysswalker-crouch-rc23-module.lua")
+            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/a510a42e289df6459531a61d51805914757518f7/roblox-tools/violence-district-abysswalker-crouch-rc23-module.lua")
         end)
         if okModule and type(moduleText)=="string" then
             local chunk,compileError=loadstring(moduleText,"VD-Abysswalker-crouch-rc23")
@@ -3530,23 +3530,23 @@ local ok, failure = xpcall(function()
                             "  | live closures: "..tostring(report.liveRampPatches).."/"..tostring(report.liveBurstPatches))
                         or "Motion boost disabled: standard 4s ramp / 3s burst"
                 end
-                if hub.ui.abyssStatusLabel then
-                    local crouch=hub.abyssCrouch and hub.abyssCrouch:status()
-                    if crouch then
-                        hub.ui.abyssStatusLabel.Text=crouch.correctMorph
-                            and ("Abysswalker: "..tostring(crouch.state):sub(1,64)..
-                                " | crouches: "..tostring(crouch.stats.crouched))
-                            or "Auto-crouch dormant: no Abysswalker killer"
-                    else
-                        hub.ui.abyssStatusLabel.Text="Auto-crouch module unavailable (check hub errors)"
-                    end
-                end
                 if hub.ui.shieldCooldownLabel then
                     local raw=report.serverCooldownValue
                     hub.ui.shieldCooldownLabel.Text=type(raw)=="number"
                         and ("Server Riot Shield cooldown: "..string.format("%.0f",raw).."s (native response)")
                         or "Cooldown: 50s in-game description  |  server feedback pending"
                 end
+            end
+        end
+        if hub.ui.abyssStatusLabel then
+            local crouch=hub.abyssCrouch and hub.abyssCrouch:status()
+            if crouch then
+                hub.ui.abyssStatusLabel.Text=crouch.correctMorph
+            and ("Abysswalker: "..tostring(crouch.state):sub(1,64)..
+                " | crouches: "..tostring(crouch.stats.crouched))
+            or "Auto-crouch dormant: no Abysswalker killer"
+            else
+                hub.ui.abyssStatusLabel.Text="Auto-crouch module unavailable (check hub errors)"
             end
         end
         local skillOk, skillErr = pcall(hub.assist.skill, hub.assist, delta, os.clock())
