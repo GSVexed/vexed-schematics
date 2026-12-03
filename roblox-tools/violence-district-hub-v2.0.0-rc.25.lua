@@ -3143,8 +3143,8 @@ function Ui.mount(hub)
             local shieldEvidence=label(body,"Verified early stun: NO (requires server feedback)",3,722,510,19,10,C.dim)
             layout(function(w) shieldStatus.Size=UDim2.fromOffset(w-15,22) shieldEvidence.Size=UDim2.fromOffset(w-15,19) end)
             self.shieldStatusLabel,self.shieldEvidenceLabel=shieldStatus,shieldEvidence
-            toggle(752,"Faster shield motion","Normal top speed in 3s; server-controlled burst stays 3s for reliability.",{"assist","shieldMotion"},true)
-            local motionStatus=label(body,"Motion: 3.0s ramp / 3.0s server burst",3,811,510,18,10,C.accent)
+            toggle(752,"Faster shield motion","Normal top speed in 3s; attempt 4s native burst (server result monitored).",{"assist","shieldMotion"},true)
+            local motionStatus=label(body,"Motion: 3.0s ramp / 4.0s burst target (unverified)",3,811,510,18,10,C.accent)
             local cooldownStatus=label(body,"Cooldown: 50s listed; server feedback not yet observed",3,834,510,18,10,C.dim)
             layout(function(w)
                 motionStatus.Size=UDim2.fromOffset(w-15,18)
@@ -3520,7 +3520,7 @@ local ok, failure = xpcall(function()
     -- Isolated experimental module. If unavailable, retain every rc18 feature.
     do
         local okModule,moduleText=pcall(function()
-            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/b1459442a164c3950e88f69580e313170e67aa72/roblox-tools/violence-district-shield-motion-rc25-module.lua")
+            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/69cd1a736ba46d5b7e1b0be18aa665b403cbcc3f/roblox-tools/violence-district-shield-motion-rc25-module.lua")
         end)
         if okModule and type(moduleText)=="string" then
             local chunk,compileErr=loadstring(moduleText,"VD-shield-motion-rc25")
@@ -3607,10 +3607,13 @@ local ok, failure = xpcall(function()
                     and "SERVER: sub-3s killerstun signal; confirm survivor release"
                     or ("SERVER: early stun unverified  |  client gate: "..(report.activeNativeGatePatched and "PATCHED" or "NOT CONFIRMED"))
                 if hub.ui.shieldMotionLabel then
+                    local observed=report.lastBurstFeedbackAge
+                    local feedback=observed and string.format("%.2fs",observed) or "not observed"
                     hub.ui.shieldMotionLabel.Text=report.motionConfigured
-                        and ("Motion: 3s ramp / 3s server burst  |  config: "..
-                            (report.motionModulePatched and "YES" or "NOT CONFIRMED")..
-                            "  | live closures: "..tostring(report.liveRampPatches).."/"..tostring(report.liveBurstPatches))
+                        and ("Motion: 3s ramp / 4s burst target  |  native: "..
+                            tostring(report.nativeBurstConstantPatches or 0)..
+                            "  | observed stop: "..feedback..
+                            (report.burstVerifiedByServer and "  [4s OBSERVED]" or "  [UNVERIFIED]"))
                         or "Motion boost disabled: standard 4s ramp / 3s burst"
                 end
                 if hub.ui.shieldCooldownLabel then
