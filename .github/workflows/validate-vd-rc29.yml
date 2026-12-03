@@ -126,7 +126,7 @@ jobs:
           PY
           git add roblox-tools/violence-district-autoexec-v2.0.0-rc.29.lua roblox-tools/violence-district-rc29-release.json
           git commit -m 'Pin and checksum rc29 Violence District-only bootstrap'
-          git push origin HEAD:vd-rc29-adaptive-evade-20261203
+          git push origin HEAD:vd-rc29-compact-ui-20261203
 
   release:
     needs: validate
