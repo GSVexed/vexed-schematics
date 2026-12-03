@@ -206,13 +206,6 @@ function M.mount(hub)
         burstConstants=setmetatable({},{__mode="k"}),
         nativeBurstConstantPatches=0,nativeBurstConstantCandidates=0,
         burstConstantAPIAvailable=false,introspectionError=nil}
-    local function settings()
-        return hub.cfg.assist.shieldCharge==true, math.clamp(hub.cfg.assist.shieldChargeSeconds or 1.5,1,3)
-    end
-    local function motionEnabled()
-        -- Only charged duration; normal ramp has its own independent toggle.
-        return hub.cfg.assist.shieldMotion==true
-    end
     local function rampEnabled()
         return hub.cfg.assist.shieldFastRamp==true
     end
@@ -220,9 +213,23 @@ function M.mount(hub)
         local v=hub.cfg.assist.shieldRampSeconds
         return validNumber(v) and math.clamp(v,1.5,4) or 2
     end
+    local function settings()
+        -- The real native stun-ready indicator remains three seconds. Only
+        -- the separate manual Charge/boost gate can become locally available
+        -- when normal acceleration finishes; no generated remote is sent.
+        local linked=hub.cfg.assist.shieldBoostAfterRamp==true and rampEnabled()
+        local manual=hub.cfg.assist.shieldCharge==true
+        local target=linked and math.clamp(rampSeconds(),1.5,3)
+            or manual and math.clamp(hub.cfg.assist.shieldChargeSeconds or 1.5,1,3) or 3
+        return linked or manual,target
+    end
+    local function motionEnabled()
+        return hub.cfg.assist.shieldMotion==true
+    end
     local function readyKind(kind)
-        return kind=="guard" or kind=="cue" or kind=="factory-ready"
-            or kind=="animation-ready" or kind=="resume-ready"
+        -- Never accelerate cue, animation-ready or factory-ready timers.
+        -- Those belong to the actual 3-second stun readiness indicator.
+        return kind=="guard"
     end
     local function rampKind(kind) return kind=="ramp" or kind=="factory-ramp" end
     local function burstKind(kind) return kind=="burst" or kind=="factory-burst" end
@@ -322,7 +329,7 @@ function M.mount(hub)
         -- Isolate stun, acceleration and optional burst timers. These are
         -- distinct client-side fields; server timing is not modified here.
         local wanted={
-            STUN_READY_TIME=on and seconds or self.original.STUN_READY_TIME,
+            STUN_READY_TIME=self.original.STUN_READY_TIME, -- immutable 3s stun cue
             RAMP_TIME=fastRamp and rampTarget or self.original.RAMP_TIME,
             CHARGE_TIME=movement and 4 or self.original.CHARGE_TIME -- requested native burst target; verify server result
         }
@@ -571,6 +578,8 @@ function M.mount(hub)
         return {id=self.epoch,character=character,sequence=sequence,requestAt=now,
             ackAt=nil,ended=false,source=source,target=enabled and target or 3,
             readyEnabled=enabled,motion=motionEnabled(),burstTarget=motionEnabled() and 4 or 3,
+            boostLinkedToRamp=hub.cfg.assist.shieldBoostAfterRamp==true and fastRamp,
+            nativeStunReadySeconds=3,
             fastRamp=fastRamp,rampTarget=fastRamp and targetRamp or 4,
             contactSamples=0,carried={},preexistingVelocity=existing}
     end
@@ -877,6 +886,8 @@ function M.mount(hub)
             hub:record("shield.early-native-charge",{attempt=a and a.id,sameSequence=matched,
                 nativeIndicatorLaunchSeen=a and a.indicatorLaunchAt~=nil,
                 nativeIndicatorCueSeconds=a and a.indicatorLaunchSeconds,
+                stockStunIndicatorSeconds=3,
+                nativeBoostReadinessSeconds=a and a.target,
                 nativeIndicatorLaunchMatched=a and a.indicatorLaunchMatched==true,
                 nativeIndicatorVisualSamples=a and a.indicatorGradientSamples or 0,
                 nativeIndicatorPreAck=a and a.indicatorLaunchPreAck==true,
@@ -1066,6 +1077,7 @@ function M.mount(hub)
             indicatorNativeFunctionLocated=a.indicatorOriginal~=nil,
             indicatorLaunched=a.indicatorLaunchAt~=nil,
             indicatorCueSeconds=a.indicatorLaunchSeconds,
+            stockStunIndicatorSeconds=3,boostInputTargetSeconds=a.target,
             indicatorLaunchMatched=a.indicatorLaunchMatched==true,
             indicatorVisualSamples=a.indicatorSamples or 0,
             nativeUIGradientFound=(a.indicatorGradientSamples or 0)>0,
@@ -1190,28 +1202,17 @@ function M.mount(hub)
             -- request. The actual native call remains untouched.
             local a=self.rush
             if not a or a.ended then a=self.pending end
-            local selectedValid=on and selected<3 and self.profileVerified
-                and not self.disposed and self.indicatorFactories[factory]==owner
+            local trusted=self.profileVerified and not self.disposed
+                and self.indicatorFactories[factory]==owner
                 and owner.character==hub.player.Character
+            -- Observe the exact original UIGradient callback, never write its
+            -- duration. A green 3-second native indicator must stay truthful.
             local readback
-            if selectedValid then
-                pcall(function()
-                    local ok,ups=pcall(d.getupvalues,original)
-                    if ok and type(ups)=="table" and ups[4]==
-                        (character and character:FindFirstChild("HumanoidRootPart"))
-                        and ups[6]==tween and validNumber(ups[5])
-                        and ups[5]>=1 and ups[5]<=3 then
-                        self:applyNativeRules(original,ups,
-                            {{kind="cue",index=5,original=3}},
-                            character,now,on,selected,motion,a,fastRamp,rampTarget)
-                    end
-                end)
-            end
             local read,value=pcall(d.getupvalue,original,5)
             if read and validNumber(value) then readback=value end
-            local synchronized=selectedValid and readback==selected
+            local synchronized=trusted and readback==3
             self.nativeIndicatorInvocations+=1
-            if selectedValid and not synchronized then self.nativeIndicatorLaunchMismatches+=1 end
+            if trusted and not synchronized then self.nativeIndicatorLaunchMismatches+=1 end
             local attemptOwned=a and a.character==character and not a.ended
                 and a.sequence~=nil and validNumber(a.requestAt)
                 and now>=a.requestAt and now-a.requestAt<=2.5
@@ -1227,7 +1228,7 @@ function M.mount(hub)
                 attempt=attemptOwned and a.id or nil,
                 beforeServerAck=attemptOwned and a.indicatorLaunchPreAck or nil,
                 attemptOwned=attemptOwned==true,
-                selected=on and selected or 3,
+                boostInputSeconds=on and selected or 3,stockStunIndicatorSeconds=3,
                 nativeCueSeconds=readback,matched=synchronized==true,
                 factoryOwned=self.indicatorFactories[factory]==owner,
                 source="exact-native-RiotShieldClient-UIGradient",
@@ -1316,11 +1317,11 @@ function M.mount(hub)
         local matchingGate=state and state.gateClockMatched and gateSeconds==a.target or false
         local launched=a.indicatorLaunchAt~=nil
         local nativeCueMatched=a.indicatorLaunchMatched==true
-        local reached=age>=a.target
+        local reached=age>=3
         if reached and not a.indicatorTargetLogged then
             a.indicatorTargetLogged=true
             hub:record("shield.native-indicator-selected-boundary",{
-                attempt=a.id,age=age,target=a.target,
+                attempt=a.id,age=age,target=3,boostInputTarget=a.target,
                 actualNativeCueLaunch=launched,
                 nativeCueMatched=nativeCueMatched,
                 nativeGateMatched=matchingGate,
@@ -1328,7 +1329,7 @@ function M.mount(hub)
                 note="selected client boundary; NOT a server killer-stun receipt"},true)
         end
         hub:record("shield.native-indicator-visual-sample",{
-            attempt=a.id,age=age,target=a.target,
+            attempt=a.id,age=age,target=3,boostInputTarget=a.target,
             exactFactoryReady=self.nativeIndicatorPrepared>0,
             launchSeen=launched,launchDuration=a.indicatorLaunchSeconds,
             launchMatched=nativeCueMatched,
@@ -1876,6 +1877,8 @@ function M.mount(hub)
             rampObservedSamples=a and a.rampSamples or 0,
             rampPhysicalPeak=a and a.rampPhysicalPeak or nil,
             boostPhysicalSamples=a and a.boostSamples or 0,
+            stockStunIndicatorSeconds=3,
+            nativeBoostTargetSeconds=a and a.target or 3,
             burstDurationTarget=motionEnabled() and 4 or 3,
             requestedBurstSeconds=motionEnabled() and 4 or 3,requestedReadySeconds=seconds,
             nativeStunReferenceSeconds=3,stunReferenceAge=age,
