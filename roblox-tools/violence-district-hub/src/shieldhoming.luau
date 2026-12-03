@@ -62,6 +62,16 @@ function ShieldHoming.mount(hub)
                 self.lastManualHandoffAt,self.lastManualHandoffAttempt=nil,nil
             end
         end
+        if self.held then
+            local rush=hub.shieldCharge and hub.shieldCharge.rush
+            hub:record("shield.pursuit-key",{
+                inputKey="LeftAlt",phase="end",reason=why or "RELEASED",
+                holdSeconds=self.holdStartedAt and os.clock()-self.holdStartedAt,
+                rushAttempt=rush and rush.id,
+                nativeRushAccepted=rush and rush.ackAt~=nil and not rush.ended or false,
+                handoffArmed=self.lastManualHandoffAt~=nil},true)
+        end
+        self.holdStartedAt=nil
         self.held=false
         resetTarget(why or "RELEASED")
     end
@@ -75,18 +85,34 @@ function ShieldHoming.mount(hub)
     end
     scope:connect(S.Input.InputBegan,function(input,processed)
         if input.KeyCode~=holdKey then return end
-        if not inputAllowed() then return end
-        if processed then
-            -- Some native item action bindings report gameProcessed=true.
-            -- Permit Left Alt only if our own native shield is already rushing;
-            -- still exclude chat, text focus and unrelated game actions.
-            local attempt=hub.shieldCharge and hub.shieldCharge.rush
-            local steer=hub.shieldSteer
-            if not (attempt and attempt.ackAt and not attempt.ended
-                and steer and steer.active and steer.ownerAttempt==attempt
-                and steer.velocity and steer.velocity==attempt.constraint) then return end
+        local allowed=inputAllowed()
+        local attempt=hub.shieldCharge and hub.shieldCharge.rush
+        local steer=hub.shieldSteer
+        local nativeOwned=attempt and attempt.ackAt and not attempt.ended
+            and steer and steer.active and steer.ownerAttempt==attempt
+            and steer.velocity and steer.velocity==attempt.constraint or false
+        -- Some native shield bindings mark input as processed. Accept such
+        -- input only when we own the accepted shield's exact constraint.
+        if not allowed or (processed and not nativeOwned) then
+            if os.clock()>=(self.nextRejectedInputLog or 0) then
+                self.nextRejectedInputLog=os.clock()+2
+                hub:record("shield.pursuit-key",{
+                    inputKey="LeftAlt",phase="blocked",processed=processed==true,
+                    cause=not allowed and "ui-focus-or-disabled" or "processed-without-owned-rush",
+                    rushAttempt=attempt and attempt.id,
+                    nativeRushAccepted=nativeOwned==true},false)
+            end
+            return
         end
-        if not self.held then self.stats.holds+=1 end
+        if not self.held then
+            self.stats.holds+=1
+            self.holdStartedAt=os.clock()
+            hub:record("shield.pursuit-key",{
+                inputKey="LeftAlt",phase="begin",processed=processed==true,
+                nativeRushAccepted=nativeOwned==true,
+                rushAttempt=attempt and attempt.id,
+                stockStunCueSeconds=3},true)
+        end
         self.held=true self.state="WAITING FOR RUSH"
     end)
     scope:connect(S.Input.InputEnded,function(input)
