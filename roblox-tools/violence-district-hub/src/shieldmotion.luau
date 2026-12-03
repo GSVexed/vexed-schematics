@@ -1872,6 +1872,7 @@ function M.mount(hub)
             normalRampTarget=a and not a.ended and a.rampTarget
                 or rampEnabled() and rampSeconds() or 4,
             observedNativeRampSeconds=state and state.rampSeconds,
+            observedPhysicalSpeed=state and state.physicalSpeed,
             rampObservedSamples=a and a.rampSamples or 0,
             rampPhysicalPeak=a and a.rampPhysicalPeak or nil,
             boostPhysicalSamples=a and a.boostSamples or 0,

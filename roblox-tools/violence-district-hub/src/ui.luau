@@ -287,6 +287,7 @@ function Ui.mount(hub,Config)
         local a=module and module.rush
         local live=a and a.ackAt and not a.ended and a.character==hub.player.Character
         local wanted=hub.cfg.assist.shieldCharge==true or hub.cfg.assist.shieldMotion==true
+            or hub.cfg.assist.shieldFastRamp==true
         local show=hub.active and wanted and live and not window.Visible and hub:roundActive()
         timingHud.Visible=show==true
         if not show then return end
@@ -312,15 +313,26 @@ function Ui.mount(hub,Config)
             timingCaption.Text=string.format("STOCK 3s / LOCAL %.1fs PHASE%s",localTarget,
                 actualClock and " / ACTIVE CLOCK" or " / UNVERIFIED")
         else
-            timingTitle.Text=string.format("CHARGE INPUT  /  %.2fs %s",age,
-                actualClock and "elapsed" or "request age")
+            local targetRamp=report.normalRampTarget or 4
+            local speedMatched=type(report.observedNativeRampSeconds)=="number"
+                and math.abs(report.observedNativeRampSeconds-targetRamp)<.01
+            local fullRamp=hub.cfg.assist.shieldFastRamp
+                and speedMatched and age>=targetRamp
+                and type(report.observedPhysicalSpeed)=="number"
+                and report.observedPhysicalSpeed>=16.5
+            timingTitle.Text=string.format("SHIELD  /  %.2fs   %s",age,
+                hub.cfg.assist.shieldFastRamp and
+                    (fullRamp and "RAMP FULL" or speedMatched and "ACCELERATING"
+                        or "RAMP UNVERIFIED") or "STOCK RAMP")
             local patch=actualClock and report.nativeGateClockMatched
                 and type(report.currentNativeReadySeconds)=="number"
                 and math.abs(report.currentNativeReadySeconds-hub.cfg.assist.shieldChargeSeconds)<.001
             local suffix=hub.cfg.assist.shieldCharge
                 and (patch and " / APPLIED LOCALLY" or " / PENDING") or ""
-            timingCaption.Text=string.format("STOCK REF 3s / LOCAL %.1fs%s",
-                localTarget,suffix)
+            timingCaption.Text=hub.cfg.assist.shieldFastRamp
+                and string.format("RAMP %.1fs / STUN REF 3s / BOOST INPUT %.1fs",
+                    targetRamp,localTarget)
+                or string.format("STUN REF 3s / BOOST INPUT %.1fs%s",localTarget,suffix)
         end
     end
     local toast=round(make("TextLabel",{Name="Toast",Text="",
