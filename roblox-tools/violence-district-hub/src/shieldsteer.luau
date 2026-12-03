@@ -222,14 +222,17 @@ function ShieldSteer.mount(hub)
         local heading=current
         local turned=false
         if yaw>=math.rad(.75) and dt>0 then
-            local sign=current:Cross(target).Y
-            if math.abs(sign)>.0001 then
-                self.lastTurnSign=sign>0 and 1 or -1
+            local crossY=current.Z*target.X-current.X*target.Z
+            if math.abs(crossY)>.0001 then
+                self.lastTurnSign=crossY>0 and 1 or -1
             end
             local angle=math.min(yaw,rate*dt)
-            local rotation=CFrame.fromAxisAngle(Vector3.new(0,1,0),
-                (self.lastTurnSign or 1)*angle)
-            local rotated=flat(rotation:VectorToWorldSpace(current))
+            local theta=(self.lastTurnSign or 1)*angle
+            local cs,sn=math.cos(theta),math.sin(theta)
+            -- Horizontal-only yaw avoids changes to Y velocity and costs no
+            -- workspace query, CFrame allocation or camera manipulation.
+            local rotated=Vector3.new(current.X*cs+current.Z*sn,0,
+                current.Z*cs-current.X*sn)
             if rotated.Magnitude>.1 then
                 heading=rotated.Unit
                 turned=true
