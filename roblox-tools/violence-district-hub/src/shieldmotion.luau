@@ -197,6 +197,12 @@ function M.mount(hub)
         nativeHeadingBindings=0,nativeHeadingWrites=0,nativeHeadingFailures=0,
         bound=setmetatable({},{__mode="k"}),lastStopReason=nil,scanMaxSeconds=0,
         nativePatches=setmetatable({},{__mode="k"}),
+        -- One owner per exact native factory's indicator closure; restores
+        -- only our own slot on unload/disable. No synthetic indicator GUI.
+        indicatorFactories=setmetatable({},{__mode="k"}),
+        nativeIndicatorInvocations=0,nativeIndicatorPrepared=0,
+        nativeIndicatorSamples=0,nativeIndicatorGradientSamples=0,
+        nativeIndicatorLaunchMismatches=0,
         burstConstants=setmetatable({},{__mode="k"}),
         nativeBurstConstantPatches=0,nativeBurstConstantCandidates=0,
         burstConstantAPIAvailable=false,introspectionError=nil}
@@ -229,6 +235,18 @@ function M.mount(hub)
     end
     function o:restore()
         self:restoreStartPreparation()
+        -- Restore the exact native factory slot before restoring the cue's
+        -- captured duration. Never replace a foreign or new factory writer.
+        for factory,owned in pairs(self.indicatorFactories) do
+            local d=debug
+            if d and type(d.getupvalue)=="function" and type(d.setupvalue)=="function" then
+                local ok,current=pcall(d.getupvalue,factory,9)
+                if ok and current==owned.wrapper then
+                    pcall(d.setupvalue,factory,9,owned.original)
+                end
+            end
+            self.indicatorFactories[factory]=nil
+        end
         for a in pairs(self.stopObservers) do self:restoreStopObserver(a) end
         if self.config and self.original and self.lastWritten then
             for key,old in pairs(self.original) do
@@ -1009,6 +1027,159 @@ function M.mount(hub)
             end
         end
     end
+    -- Native RiotShieldClient's exact linked factory invokes its UIGradient
+    -- indicator function as soon as a rush starts. Updating only a captured
+    -- duration after that invocation cannot reschedule its existing tween.
+    -- This attempt-owned wrapper adjusts the ORIGINAL native cue's duration
+    -- immediately BEFORE that native function constructs its indicator.
+    -- It never creates GUI objects, sends remotes or fabricates stun receipts.
+    function o:prepareIndicatorFactory(factory,original,character)
+        local existing=self.indicatorFactories[factory]
+        if existing then return existing.original==original end
+        local d=debug
+        if not d or type(d.setupvalue)~="function" or type(d.getupvalue)~="function"
+            or type(original)~="function" then return false end
+        local owner={factory=factory,original=original,character=character}
+        owner.wrapper=function(...)
+            local now=os.clock()
+            local on,selected,motion=effectiveSettings()
+            local a=self.rush
+            local selectedValid=on and selected<3 and self.profileVerified
+                and not self.disposed and self.indicatorFactories[factory]==owner
+                and owner.character==hub.player.Character
+            local readback
+            if selectedValid then
+                pcall(function()
+                    local ok,ups=pcall(d.getupvalues,original)
+                    if ok and type(ups)=="table" and ups[4]==
+                        (character and character:FindFirstChild("HumanoidRootPart"))
+                        and ups[6]==tween and validNumber(ups[5])
+                        and ups[5]>=1 and ups[5]<=3 then
+                        self:applyNativeRules(original,ups,
+                            {{kind="cue",index=5,original=3}},
+                            character,now,on,selected,motion,a)
+                    end
+                end)
+            end
+            local read,value=pcall(d.getupvalue,original,5)
+            if read and validNumber(value) then readback=value end
+            local synchronized=selectedValid and readback==selected
+            self.nativeIndicatorInvocations+=1
+            if selectedValid and not synchronized then self.nativeIndicatorLaunchMismatches+=1 end
+            if a and a.character==character and a.ackAt and not a.ended then
+                a.indicatorLaunchAt=now
+                a.indicatorOriginal=original
+                a.indicatorLaunchSeconds=readback
+                a.indicatorLaunchMatched=synchronized==true
+                a.indicatorLaunchSource="exact-native-linked-factory"
+            end
+            hub:record("shield.native-indicator-launched",{
+                attempt=a and a.id,selected=on and selected or 3,
+                nativeCueSeconds=readback,matched=synchronized==true,
+                factoryOwned=self.indicatorFactories[factory]==owner,
+                source="exact-native-RiotShieldClient-UIGradient",
+                note="client native UI tween duration, not server stun eligibility"},true)
+            return original(...)
+        end
+        local wrote=pcall(d.setupvalue,factory,9,owner.wrapper)
+        local read,current=pcall(d.getupvalue,factory,9)
+        if not wrote or not read or current~=owner.wrapper then
+            -- Best-effort restore if the slot remains ours. Never clobber a
+            -- replacement callback introduced by the game.
+            if read and current==owner.wrapper then pcall(d.setupvalue,factory,9,original) end
+            return false
+        end
+        self.indicatorFactories[factory]=owner
+        self.nativeIndicatorPrepared+=1
+        hub:record("shield.native-indicator-factory-prepared",{
+            sequenceKnown=self.rush and self.rush.sequence~=nil or false,
+            source="verified-native-factory-slot-9",initialDuration=3},false)
+        return true
+    end
+    -- Passive, bounded inspection of the native UIGradient captured by its
+    -- OWN indicator function. Avoid unrelated PlayerGui scans or arbitrary
+    -- gradients: only objects reachable from exact native cue upvalues count.
+    local function indicatorVisualSnapshot(original)
+        local d=debug
+        if not original or not d or type(d.getupvalues)~="function" then
+            return nil,"native-cue-not-known" end
+        local ok,ups=pcall(d.getupvalues,original)
+        if not ok or type(ups)~="table" then return nil,"cue-upvalues-unavailable" end
+        local checked=0
+        local function visit(value)
+            if checked>=48 or typeof(value)~="Instance" then return nil end
+            checked+=1
+            if value:IsA("UIGradient") then
+                local parent=value.Parent
+                local visible=nil
+                if parent and parent:IsA("GuiObject") then visible=parent.Visible end
+                local offset=value.Offset
+                return {offsetX=offset.X,offsetY=offset.Y,
+                    enabled=value.Enabled,parentClass=parent and parent.ClassName,
+                    parentVisible=visible}
+            end
+            if not value:IsA("GuiObject") and not value:IsA("BillboardGui")
+                and not value:IsA("ScreenGui") then return nil end
+            local all=value:GetDescendants()
+            for i=1,math.min(#all,24) do
+                local candidate=visit(all[i])
+                if candidate then return candidate end
+            end
+            return nil
+        end
+        for index=1,3 do
+            local value=ups[index]
+            local found=visit(value)
+            if found then return found,"exact-native-cue-upvalue" end
+            if type(value)=="table" then
+                local n=0
+                for _,child in pairs(value) do
+                    n+=1 if n>8 then break end
+                    local sub=visit(child)
+                    if sub then return sub,"exact-native-cue-table" end
+                end
+            end
+        end
+        return nil,"native-indicator-gradient-not-exposed"
+    end
+    function o:observeNativeIndicator(now)
+        local a=self.rush
+        if not M.canApply(a,hub.player.Character,now) or not a.readyEnabled
+            or a.target>=3 or a.burstRequestedAt
+            or (a.indicatorSamples or 0)>=22 then return end
+        local state=self:readNativeTiming(a,now)
+        local age=state and state.rushAge
+            or a.ackAt and now-a.ackAt or 0
+        if age>4.15 or now<(a.nextIndicatorSample or 0) then return end
+        a.nextIndicatorSample=now+.16
+        a.indicatorSamples=(a.indicatorSamples or 0)+1
+        self.nativeIndicatorSamples+=1
+        local visual,source=indicatorVisualSnapshot(a.indicatorOriginal)
+        if visual then self.nativeIndicatorGradientSamples+=1 end
+        local gateSeconds=state and state.readySeconds or nil
+        local matchingGate=state and state.gateClockMatched and gateSeconds==a.target or false
+        local launched=a.indicatorLaunchAt~=nil
+        local nativeCueMatched=a.indicatorLaunchMatched==true
+        local reached=age>=a.target
+        if reached and not a.indicatorTargetLogged then
+            a.indicatorTargetLogged=true
+            hub:record("shield.native-indicator-selected-boundary",{
+                attempt=a.id,age=age,target=a.target,
+                actualNativeCueLaunch=launched,
+                nativeCueMatched=nativeCueMatched,
+                nativeGateMatched=matchingGate,
+                visualObservable=visual~=nil,source=source,
+                note="selected client boundary; NOT a server killer-stun receipt"},true)
+        end
+        hub:record("shield.native-indicator-visual-sample",{
+            attempt=a.id,age=age,target=a.target,
+            exactFactoryReady=self.nativeIndicatorPrepared>0,
+            launchSeen=launched,launchDuration=a.indicatorLaunchSeconds,
+            launchMatched=nativeCueMatched,
+            gateReadySeconds=gateSeconds,gateClockMatched=matchingGate,
+            nativeGui=visual,source=source,
+            note="passive gradient readback; pixel drawing and server stun unverified"},false)
+    end
     -- A heap snapshot is requested on controller/setting changes and acceptance,
     -- never at 1Hz for the entire round. Inspection is sliced into small budgets.
     -- Timer slots must match the disassembled layout and live native identities.
@@ -1182,6 +1353,10 @@ function M.mount(hub)
                                                 or M.selectNativeCaptures(constantsChild,childSource,childUps,childRefs)
                                             if childSlots then
                                                 self:applyNativeRules(linked[1],childUps,childSlots,character,now,enabled,selected,motion,a)
+                                                if linked[2]=="indicator" and childSlots[1].kind=="cue"
+                                                    and enabled and selected<3 then
+                                                    self:prepareIndicatorFactory(fn,linked[1],character)
+                                                end
                                             end
                                         end
                                     end
@@ -1441,6 +1616,7 @@ function M.mount(hub)
             self:cleanupStopped(now)
             self:observeRelease(now)
             self:observePostStopSlow(now)
+            self:observeNativeIndicator(now)
             if M.canApply(self.rush,hub.player.Character,now) then
                 self:captureContact(self.rush,"near-contact",now,false)
             end
@@ -1491,6 +1667,13 @@ function M.mount(hub)
             nativeHeadingFailures=self.nativeHeadingFailures,
             activeNativeHeadingBound=a~=nil and not a.ended and a.nativeController~=nil,
             nativeCuePatches=self.liveCueCount,
+            nativeIndicatorFactoriesPrepared=self.nativeIndicatorPrepared,
+            nativeIndicatorLaunches=self.nativeIndicatorInvocations,
+            nativeIndicatorLaunchMismatches=self.nativeIndicatorLaunchMismatches,
+            nativeIndicatorSamples=self.nativeIndicatorSamples,
+            nativeIndicatorGradientSamples=self.nativeIndicatorGradientSamples,
+            activeIndicatorLaunchMatched=a and a.indicatorLaunchMatched==true or false,
+            activeIndicatorLaunchSeconds=a and a.indicatorLaunchSeconds or nil,
             motionConfigured=motionEnabled(),motionModulePatched=self.motionTablePatched,
             normalRampTarget=motionEnabled() and 3 or 4,
             burstDurationTarget=motionEnabled() and 4 or 3,
