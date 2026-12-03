@@ -754,6 +754,59 @@ function M.mount(hub)
         a.nextNativeReadback=now+.05
         local state=self:readNativeTiming(a,now)
         if not state then return end
+        if state.active and state.constraintAttached and not state.paused and state.rushAge<=3.75
+            and not state.chargeAge and now>=(a.nextRampSample or 0)
+            and (a.rampSamples or 0)<16 then
+            a.nextRampSample=now+.21
+            a.rampSamples=(a.rampSamples or 0)+1
+            local root=a.character:FindFirstChild("HumanoidRootPart")
+            local pos=root and root.Position
+            local lastPos=a.lastRampPos
+            if lastPos and pos and (pos-lastPos).Magnitude<15 then
+                a.rampTravelObserved=(a.rampTravelObserved or 0)
+                    +(pos-lastPos).Magnitude
+            end
+            a.lastRampPos=pos
+            local desired=10+7*math.clamp(state.rushAge/math.max(a.rampTarget or 4,1.5),0,1)
+            a.rampPhysicalPeak=math.max(a.rampPhysicalPeak or 0,state.physicalSpeed or 0)
+            a.lastRampReadback=state.rampSeconds
+            hub:record("shield.ramp-speed-sample",{
+                attempt=a.id,rushAge=state.rushAge,
+                targetRampSeconds=a.rampTarget,
+                nativeRampReadback=state.rampSeconds,
+                nativeRampMatched=state.rampSeconds==a.rampTarget,
+                theoreticalNativeSpeed=desired,
+                physicalSpeed=state.physicalSpeed,
+                measuredPathDistance=a.rampTravelObserved or 0,
+                serverSpeedAcceptance="unknown",
+                source="exact-native-RushVelocity-and-physical-assembly"},false)
+            if state.rushAge>=a.rampTarget and not a.rampFinishLogged then
+                a.rampFinishLogged=true
+                hub:record("shield.ramp-target-reached",{
+                    attempt=a.id,rushAge=state.rushAge,target=a.rampTarget,
+                    nativeRampMatched=state.rampSeconds==a.rampTarget,
+                    physicalSpeed=state.physicalSpeed,
+                    speed17Reached=(state.physicalSpeed or 0)>=16.5,
+                    note="actual client physics; not independent server acceptance"},true)
+            end
+        end
+        if a.burstRequestedAt and not a.ended
+            and now-a.burstRequestedAt>=0 and now-a.burstRequestedAt<=1
+            and now>=(a.nextBoostSample or 0) and (a.boostSamples or 0)<5 then
+            a.boostSamples=(a.boostSamples or 0)+1
+            a.nextBoostSample=now+.2
+            hub:record("shield.early-boost-physical",{
+                attempt=a.id,chargeAge=state.chargeAge,
+                rushAge=state.rushAge,atOrAfterRamp=state.rushAge>=a.rampTarget,
+                insideStockStunWindow=state.rushAge<3,
+                nativeChargeFlagSeen=state.chargeAge~=nil,
+                measuredSpeed=state.physicalSpeed,
+                speed20Reached=(state.physicalSpeed or 0)>=20,
+                nativeRampSeconds=state.rampSeconds,
+                chargedDurationReadback=state.burstSeconds,
+                serverChargeAcknowledgement="not-exposed",
+                note="client physical boost is not an accepted server stun"},false)
+        end
         if state.active and state.constraintAttached and not state.paused and state.chargeAge
             and state.physicalSpeed and state.physicalSpeed>=20 then
             a.activeBurstObservedSeconds=math.max(a.activeBurstObservedSeconds or 0,state.chargeAge)
@@ -833,6 +886,9 @@ function M.mount(hub)
                 nativeRushAge=state and state.rushAge,gateClockMatched=state and state.gateClockMatched or false,
                 currentReadySeconds=state and state.readySeconds,constraintAttached=state and state.constraintAttached,
                 currentReadbackVerified=a and a.burstPatchWasReady==true or false,
+                rampTarget=a and a.rampTarget,
+                observedNativeRampSeconds=state and state.rampSeconds,
+                boostPressedAfterFastRamp=state and a and state.rushAge>=a.rampTarget or false,
                 intendedBurstSeconds=a and a.burstTarget or (motionEnabled() and 4 or 3)},true)
         end
     end
@@ -926,6 +982,17 @@ function M.mount(hub)
             hub.shieldSteer:onServerStop(a,reason,now)
         end
         self:captureContact(a,"server-stop",now,true)
+        hub:record("shield.ramp-outcome",{
+            attempt=a.id,configuredRamp=a.rampTarget,
+            lastNativeRampReadback=state and state.rampSeconds or a.lastRampReadback,
+            samples=a.rampSamples or 0,physicalPeak=a.rampPhysicalPeak,
+            observedPathDistance=a.rampTravelObserved or 0,
+            nativeRushAge=state and state.rushAge,
+            requestedCharge=a.burstRequestedAt~=nil,
+            chargeAtRushAge=a.burstAtChargeReadback and a.burstAtChargeReadback.rushAge,
+            actualEarlyBoostSamples=a.boostSamples or 0,
+            serverStopReason=reason,serverStunReceipt=reason=="killerstun",
+            note="native physics/readback and exact stop; server movement acceptance unproven"},true)
         if reason=="wall" and a.lastContact and a.lastContact.geometryAvailable
             and (state and state.rushAge and state.rushAge<3
                  or elapsed and elapsed<3) then
@@ -1805,6 +1872,9 @@ function M.mount(hub)
             normalRampTarget=a and not a.ended and a.rampTarget
                 or rampEnabled() and rampSeconds() or 4,
             observedNativeRampSeconds=state and state.rampSeconds,
+            rampObservedSamples=a and a.rampSamples or 0,
+            rampPhysicalPeak=a and a.rampPhysicalPeak or nil,
+            boostPhysicalSamples=a and a.boostSamples or 0,
             burstDurationTarget=motionEnabled() and 4 or 3,
             requestedBurstSeconds=motionEnabled() and 4 or 3,requestedReadySeconds=seconds,
             nativeStunReferenceSeconds=3,stunReferenceAge=age,
