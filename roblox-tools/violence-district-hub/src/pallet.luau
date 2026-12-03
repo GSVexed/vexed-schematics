@@ -28,6 +28,24 @@ function Pallet.decide(s)
     end
     local stable = s.confidence >= .72 and not s.reversed
     local deep = math.abs(s.x) < s.hx-.35 and math.abs(s.z) < s.hz-.35
+    -- A confirmed close and facing threat can demand a defensive pallet even
+    -- before a reliable killer animation or predicted pallet stun is visible.
+    -- This is a last-chance BLOCK request, not a promised stun. The rc34
+    -- recorded injury occurred while held-LMB was armed, the killer was ~3
+    -- studs away and a high-confidence estimate was vetoed as feint-reversal.
+    -- Only use it near the actual native drop side, inside a bounded pallet
+    -- neighborhood, and with a settled observed threat; it cannot turn an
+    -- outside or far-away bait into an automatic drop.
+    local closeDefence = finite(s.pointDistance) and s.pointDistance <= 4
+        and s.distance <= 4.25 and s.height <= 3 and s.delay <= .38
+        and s.confidence >= .68 and s.history >= .08
+        and (s.facing or s.attacking)
+        and math.abs(s.x) <= s.hx + 4.75 and math.abs(s.z) <= s.hz + 4.75
+        and (s.distance <= 3.5 or s.attacking or (finite(s.relativeClosing) and s.relativeClosing >= 1))
+    if closeDefence then
+        return true,"close-threat-defensive-block",{delay=s.delay,distance=s.distance,
+            pointDistance=s.pointDistance,reversed=s.reversed,confidence=s.confidence}
+    end
     -- A reversal invalidates the projected approach, but must not suppress a
     -- newly observed close swing after the killer has actually re-entered.
     -- Current deep occupancy, a settled heading and closing motion are required;
@@ -394,7 +412,8 @@ function Pallet.mount(hub)
             height = math.abs(enemy.root.Position.Y-ctx.humanoidRootPart.Position.Y),maxHeight = 3.5,delay = delay,
             confidence = enemy.confidence,reversed = enemy.reversed,history = enemy.history,steadyFor=enemy.steadyFor,speed = enemy.velocity.Magnitude,
             ownVelocity = ownVelocity,relativeClosing = closing,windupSpeed = speed,holding = enemy.holding,
-            insideFor = now-(self.insideAt or now),attacking = enemy.attacking,facing = facing,distance = enemy.distance,hitTime = hitTime}
+            insideFor = now-(self.insideAt or now),attacking = enemy.attacking,facing = facing,distance = enemy.distance,hitTime = hitTime,
+            pointDistance = (point.Position-ctx.humanoidRootPart.Position).Magnitude}
         local drop,reason,window = Pallet.decide(state)
         if drop then
             local clear,blockedReason=self:clearPaths(ctx,point,enemy,model,box)

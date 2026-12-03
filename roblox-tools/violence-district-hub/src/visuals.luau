@@ -185,9 +185,11 @@ function Visuals.mount(hub)
         local old = self.entries[object]
         if old then
             if old.player and not player then
-                old.category = Rules.role(old.player)
+                local role = Rules.role(old.player)
+                if role then old.category,old.lastRoleAt = role,os.clock() end
             else
                 old.category, old.player = category, player or old.player
+                if old.player and category then old.lastRoleAt=os.clock() end
             end
             return
         end
@@ -195,7 +197,8 @@ function Visuals.mount(hub)
             hub:cover("visuals", "registry-budget", {limit=768})
             return
         end
-        local entry = {object = object, category = category, player = player, scope = scope:child(), nextGeometry=0}
+        local entry = {object = object, category = category, player = player, scope = scope:child(), nextGeometry=0,
+            lastRoleAt = player and os.clock() or nil}
         self.entryCount += 1
         hub:record("visual.discovered", {target = object, category = category}, false)
         self.entries[object] = entry
@@ -245,7 +248,11 @@ function Visuals.mount(hub)
         playerNames[player.Name] = player
         local function attach(character)
             local category = Rules.role(player)
-            if category then add(character, category, player) else remove(character) end
+            -- CharacterAdded can arrive before Workspace parenting and ranked
+            -- role/team replication can briefly become unavailable. Do not
+            -- destroy an existing living teammate solely on that transition;
+            -- the periodic reconciliation below recovers the exact character.
+            if category then add(character, category, player) end
         end
         if player.Character then attach(player.Character) end
         own:connect(player.CharacterAdded, attach)
@@ -361,6 +368,18 @@ function Visuals.mount(hub)
         self.next = now + .2
         local camera = S.Workspace.CurrentCamera
         if not camera then return end
+        -- Reconcile the exact Player.Character every visual tick: a character
+        -- can be spawned before Workspace parenting or briefly reparented,
+        -- and neither event guarantees another CharacterAdded notification.
+        -- No NPC may be promoted unless it is the player's current character.
+        for player in pairs(players) do
+            local character = player.Character
+            if player.Parent and player ~= hub.player and character
+                and character:IsDescendantOf(S.Workspace) then
+                local category = Rules.role(player)
+                if category and not self.entries[character] then add(character,category,player) end
+            end
+        end
         local candidates = self.candidates
         table.clear(candidates)
         for object, entry in pairs(self.entries) do
@@ -374,7 +393,19 @@ function Visuals.mount(hub)
             end
             if not self.entries[object] or not object:IsDescendantOf(S.Workspace) then remove(object)
             else
-                if entry.player then entry.category = Rules.role(entry.player) end
+                if entry.player then
+                    local role=Rules.role(entry.player)
+                    if role then
+                        entry.category,entry.lastRoleAt=role,now
+                    elseif not (activeRound and entry.player.Character==object
+                        and entry.category and entry.lastRoleAt
+                        and now-entry.lastRoleAt <= 1.2) then
+                        -- Prevent stale classification indefinitely: only a
+                        -- short, current-character, in-round replication gap
+                        -- may retain the previous player outline.
+                        entry.category=nil
+                    end
+                end
                 local anchor=entry.anchor
                 if not anchor or not anchor:IsDescendantOf(object) and anchor ~= object then
                     anchor = entry.category == "windows" and object:FindFirstChild("Bottom", true) or part(object)
@@ -401,7 +432,7 @@ function Visuals.mount(hub)
                         entry.zombieLastWake=awake
                     end
                 end
-                if mode > 0 and not dead and not held and not sleeping and anchor and anchor:IsA("BasePart") then
+                if entry.category and mode > 0 and not dead and not held and not sleeping and anchor and anchor:IsA("BasePart") then
                     local distance = (anchor.Position - camera.CFrame.Position).Magnitude
                     entry.maxDistance = entry.player and hub.cfg.style.playerDistance or hub.cfg.style.distance
                     if distance <= entry.maxDistance then
@@ -414,7 +445,7 @@ function Visuals.mount(hub)
         table.sort(candidates, function(a, b)
             local ap,bp = a.player ~= nil,b.player ~= nil
             if ap ~= bp then return ap end
-            return a.distance + priority[a.category] * 2 < b.distance + priority[b.category] * 2
+            return a.distance + (priority[a.category] or 10) * 2 < b.distance + (priority[b.category] or 10) * 2
         end)
         local active, windowInstances = 0, 0
         for index, entry in ipairs(candidates) do
