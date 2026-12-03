@@ -68,6 +68,15 @@ novelty.history=pattern novelty.now=55
 local cautious=Evade.choose(novelty,safe,ground)
 verify(cautious and cautious.queries<=20,"adaptation preserves geometric query budget")
 verify(repeatPenalty>0,"repetition penalty actually registered")
+local fakeLeftX=select(1,Evade.heading("feint-spin-right",{x=0,z=1},{x=0,z=1},.07))
+local spinRightX=select(1,Evade.heading("feint-spin-right",{x=0,z=1},{x=0,z=1},.29))
+verify(fakeLeftX>0 and spinRightX<0,"fake-left then spin-right has opposite turn phases")
+local fakeRightX=select(1,Evade.heading("feint-spin-left",{x=0,z=1},{x=0,z=1},.07))
+local spinLeftX=select(1,Evade.heading("feint-spin-left",{x=0,z=1},{x=0,z=1},.29))
+verify(fakeRightX<0 and spinLeftX>0,"mirror fake-right then spin-left")
+local fullX,fullZ=Evade.heading("feint-spin-right",{x=0,z=1},{x=0,z=1},.84)
+verify(math.abs(fullX)<.0001 and math.abs(fullZ-1)<.0001,
+    "feint spin finishes pointing outward instead of spinning forever")
 local c={GetMoveVector=function() return "W" end}
 local wrapper,method=Evade.attach(c,function() return "evade" end)
 verify(c:GetMoveVector()=="evade","wrapper feeds native consumer")
