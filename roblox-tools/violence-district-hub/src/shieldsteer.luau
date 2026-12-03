@@ -3,16 +3,35 @@
 -- No generated input/remote, targeting, teleport or contact-volume changes.
 local ShieldSteer={}
 local function flat(v) return Vector3.new(v.X,0,v.Z) end
+-- Never turn a local physics correction into an apparent registered bash.
+-- The current server RushStop remains authoritative over every movement hint.
+function ShieldSteer.wallAhead(workspace,character,root,heading,speed)
+    if not workspace or type(workspace.Raycast)~="function" or not root or not heading
+        or not speed or speed<1 then return nil end
+    local direction=flat(heading)
+    if direction.Magnitude<.1 then return nil end
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={character}
+    params.IgnoreWater=true
+    params.RespectCanCollide=true
+    local origin=root.Position+Vector3.new(0,1.1,0)
+    local distance=math.clamp(speed*.17,2.3,4.5)
+    local ok,hit=pcall(workspace.Raycast,workspace,origin,direction.Unit*distance,params)
+    if not ok then return nil end
+    return hit~=nil,hit and hit.Distance or distance
+end
 function ShieldSteer.mount(hub)
     local S,scope=hub.S,hub.scope:child()
     local self={scope=scope,next=0,nextSearch=0,nextLog=0,nextRemote=0,nextChargeUi=0,root=nil,velocity=nil,rushSince=nil,
         bound=setmetatable({},{__mode="k"}),lastApplied=nil,nativeSpeed=nil,charge=false,
-        serverStopped=false,serverStopAt=nil,stallSince=nil,collisionHold=false,
+        serverStopped=false,serverStopAt=nil,stallSince=nil,collisionHold=false,nextWallProbe=0,wallProbe=nil,
         active=false,ownerAttempt=nil,
         stats={rushes=0,turnCorrections=0,speedCorrections=0,failedWrites=0,signals=0,
             serverStopGuards=0,collisionGuards=0,postStopWrites=0,coastSuppressed=0,
             barObservations=0,barFound=0,lastAge=0,lastBarScale=0,
-            lastErrorDegrees=0,lastBaseSpeed=0,lastRequestedSpeed=0}}
+            lastErrorDegrees=0,lastBaseSpeed=0,lastRequestedSpeed=0,
+             wallProbes=0,wallYield=0,postStopWrites=0}}
 
     -- Restore the original speed magnitude only when our last write is still
     -- the current vector. Never overwrite newer native velocity updates.
@@ -41,6 +60,7 @@ function ShieldSteer.mount(hub)
         end
         self.velocity,self.rushSince=nil,nil
         self.stallSince,self.collisionHold=nil,false
+        self.wallProbe,self.nextWallProbe=nil,0
         self.active=false
     end
     function self:onAccepted(attempt,now)
@@ -185,6 +205,28 @@ function ShieldSteer.mount(hub)
             hub:cover("shieldSteer","collision-hold-native-control-restored")
             return
         end
+        -- Guard the *approaching wall*, not only the stall after impact.
+        -- This is advisory and bounded to <= 12.5 queries/sec during an
+        -- acknowledged native rush. Physical collision remains game-owned.
+        if now>=self.nextWallProbe then
+            self.nextWallProbe=now+.08
+            local ahead,distance=ShieldSteer.wallAhead(S.Workspace,character,root,horizontal,observedSpeed)
+            self.wallProbe=ahead
+            if ahead~=nil then self.stats.wallProbes+=1 end
+            if ahead then
+                self.collisionHold=true
+                self.stats.wallYield+=1
+                self.stats.collisionGuards+=1
+                hub:record("shield.wall-ahead-yield",{attempt=a.id,rushAge=now-a.ackAt,
+                    distance=distance,observedSpeed=observedSpeed,
+                    note="native RushVelocity corrections disabled; server decides collision"},true)
+                clearCorrection(false)
+            end
+        end
+        if self.collisionHold then
+            hub:cover("shieldSteer","wall-ahead-native-control")
+            return
+        end
 
         -- Detect whether the game's controller supplied a fresh speed. If
         -- this is our own previously written vector, retain the original
@@ -248,6 +290,10 @@ function ShieldSteer.mount(hub)
                 boosted=math.min(math.max(baseSpeed,rampCorrectedSpeed)*1.04,maxSpeed)
             end
         end
+        -- Do not amplify the last few studs before a wall or enemy body
+        -- based on a local client-only hitbox. Acknowledged stun is a separate
+        -- server signal, and overspeed near impact can worsen desync.
+        if self.wallProbe==true then return end
         if not turned and math.abs(boosted-observedSpeed)<.025 then return end
         local proposed=heading*boosted+Vector3.new(0,native.Y,0)
         -- Revalidate at the final write site. A stopped attempt never writes,
