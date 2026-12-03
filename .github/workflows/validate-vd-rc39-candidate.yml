@@ -1,0 +1,42 @@
+name: VD rc39 Q/shield cohesion candidate
+on:
+  push:
+    branches: ['vd-rc39-q-shield-cohesion-20261203']
+    paths:
+      - 'roblox-tools/violence-district-hub/**'
+      - '.github/workflows/validate-vd-rc39-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'GSVexed/vexed-schematics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build pinned official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/luau"
+          git -C "$RUNNER_TEMP/luau" remote add origin https://github.com/luau-lang/luau.git
+          git -C "$RUNNER_TEMP/luau" fetch --depth 1 origin 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
+          git -C "$RUNNER_TEMP/luau" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+      - name: Execute original Q/steering and all shield, pallet and full-hub safety regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/violence-district-hub/build.py
+          python3 roblox-tools/violence-district-hub/tests/rc34_shield_reliability.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc34_pallet_reliability.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc27_combat_test.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc33_ui_visuals.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc38_integration.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          for f in roblox-tools/violence-district-hub/src/*.luau; do
+            "$RUNNER_TEMP/luau/build/release/luau-compile" "$f" >/dev/null
+          done
+          git diff --check
+          echo VD_RC39_Q_COHESION_CANDIDATE=PASS
