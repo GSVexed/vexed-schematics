@@ -1,4 +1,4 @@
--- rc.27 native shield timing and attempt ownership. All outcomes require the
+-- rc.35 native shield timing and attempt ownership. All outcomes require the
 -- matching character + sequence. No generated gameplay remote or synthetic input.
 local M={}
 local function validNumber(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
@@ -34,12 +34,23 @@ function M.referenceAge(attempt,now)
     if not began or now<began then return nil end
     return math.max(0,now-began)
 end
-function M.burstEvidence(elapsed)
+function M.burstEvidence(elapsed,activeAge,localExpiryAge,localExpiryDuration)
+    if validNumber(activeAge) and activeAge>=3.8 then return "active-burst-near-four-observed" end
+    if localExpiryDuration==4 and validNumber(localExpiryAge)
+        and localExpiryAge>=3.95 and localExpiryAge<=4.5 then
+        return "local-four-second-phase-expiry-observed"
+    end
     if not validNumber(elapsed) or elapsed<0 then return "unverified" end
-    if elapsed<3.8 then return "server-stop-too-early" end
-    -- Receive time includes transit delay. Without a server timestamp, even
-    -- >=3.8 seconds is an observed interval, not proof of a four-second server timer.
-    return "extended-client-duration-observed"
+    if elapsed<3.8 then return "receipt-before-requested-window" end
+    return "receipt-interval-only"
+end
+function M.readinessEvidence(age,target,patchTimely)
+    local underThree=validNumber(age) and age>=0 and age<3
+    local selected=underThree and validNumber(target) and target>=1 and target<3
+        and age<=target+.2 and patchTimely==true
+    return {underThree=underThree==true,withinSelectedWindow=selected==true,
+        receiptAllowance=.2,classification=selected and "selected-window-receipt-observed"
+            or underThree and "under-three-only" or "outside-early-window"}
 end
 function M.nativeProfile(config)
     return type(config)=="table" and config.STUN_READY_TIME==3 and config.RAMP_TIME==4
@@ -67,7 +78,8 @@ function M.selectNativeSlots(constants,source,upvalues,refs)
         and not f.charged and not f.Raycast
         and refs.charge and u[6]==refs.charge and u[7]==refs.character
         and type(u[1])=="boolean" and validNumber(u[5]) and u[5]>=1 and u[5]<=3
-        and validNumber(u[8]) and (refs.sequence==nil or (u[8]==refs.sequence and u[1]==true)) then
+        and validNumber(u[8]) and ((refs.sequence==nil and u[1]==false) or (u[8]==refs.sequence and u[1]==true
+            and validNumber(refs.rushStartedAt) and u[4]==refs.rushStartedAt)) then
         return {{kind="guard",index=5,original=3}}
     end
     if f.Clone and f.Frame and f.element and f.UIGradient and f.Offset and f.Create
@@ -85,6 +97,52 @@ function M.selectNativeSlots(constants,source,upvalues,refs)
         and validNumber(u[8]) and u[8]>=3 and u[8]<=4
         and validNumber(u[12]) and u[12]>=3 and u[12]<=4 then
         return {{kind="ramp",index=8,original=4},{kind="burst",index=12,original=3}}
+    end
+    return nil
+end
+-- Captured immutable numbers are copied into each new renderer. Patching the
+-- module table or an old renderer cannot repair this existing native factory.
+-- These slots are from proto74/36/40 in both identical captured client builds.
+function M.selectNativeCaptures(constants,source,u,refs)
+    if type(constants)~="table" or type(source)~="string"
+        or not source:find("RiotShieldClient",1,true) or type(u)~="table"
+        or type(refs)~="table" or not refs.character or not refs.root then return nil end
+    local f=flagsOf(constants)
+    local function ready(v) return validNumber(v) and v>=1 and v<=3 end
+    if refs.linkedKind=="start-anims" then
+        if f.startup and f.transition and f.loop and f.GetNetworkPing and f.delay
+            and f.Play and f.Stop and not f.FireServer and not f.Raycast
+            and u[2]==refs.tracks and u[4]==refs.specs and u[6]==refs.player
+            and type(u[7])=="function" and u[7]==refs.onStunReady and ready(u[5]) then
+            return {{kind="animation-ready",index=5,original=3}}
+        end
+        return nil
+    elseif refs.linkedKind=="resume-anims" then
+        if f.clock and f.delay and f.loop and f.charge and f.Set and f.GetAttribute
+            and not f.FireServer and not f.Raycast and u[12]==refs.character
+            and u[2]==refs.tracks and u[6]==refs.fov and u[13]==refs.specs
+            and u[14]==refs.onStunReady and ready(u[8])
+            and validNumber(u[7]) and (refs.rushStartedAt==nil or u[7]==refs.rushStartedAt) then
+            return {{kind="resume-ready",index=8,original=3}}
+        end
+        return nil
+    end
+    if f.resetImpactPrediction and f.RiotShieldWallProbe and f.COLLISION_SIZE
+        and f.collisionCFrame and f.RushVelocity and f.RushAttachment and f.BindToRenderStep
+        and f.AutoRotate and f.delay and f.overridelookscript and not f.charged and not f.FireServer
+        and refs.humanoid and u[17]==refs.humanoid and u[8]==refs.character and u[19]==refs.root
+        and refs.hitbox and u[20]==refs.hitbox and refs.wallContact and u[25]==refs.wallContact
+        and refs.run and u[27]==refs.run and refs.tween and u[33]==refs.tween
+        and type(u[1])=="boolean" and validNumber(u[2]) and validNumber(u[26])
+        and (refs.sequence==nil or u[26]==refs.sequence)
+        and type(u[9])=="function" and type(u[16])=="function"
+        and type(u[28])=="function" and type(u[29])=="function"
+        and type(u[36])=="table" and type(u[37])=="table" and type(u[13])=="table"
+        and u[30]==10 and u[31]==17 and u[35]==22 and u[34]==.5
+        and validNumber(u[10]) and u[10]>=3 and u[10]<=4 and ready(u[14])
+        and validNumber(u[32]) and u[32]>=3 and u[32]<=4 then
+        return {{kind="factory-ramp",index=10,original=4},
+            {kind="factory-ready",index=14,original=3},{kind="factory-burst",index=32,original=3}}
     end
     return nil
 end
@@ -129,7 +187,9 @@ function M.mount(hub)
         knownNative=setmetatable({},{__mode="k"}),
         constraintRetests=0,urgentSlices=0,cachedNativeChecks=0,
         acceptedRushes=0,stoppedRushes=0,staleSignals=0,nativeCleanupCalls=0,
-        eligibleEarlyStunReceipts=0,extendedBurstCandidates=0,
+        eligibleEarlyStunReceipts=0,extendedBurstCandidates=0,underThreeStunReceipts=0,
+        targetReceipts={},capturePatchCounts={},startPreparations=0,disposed=false,
+        stopObservers=setmetatable({},{__mode="k"}),
         lastTimingOutcome=nil,lastBurstPatchReady=false,
          staleVelocityRemoved=0,staleVelocityRemovalFailures=0,earlyCarryDropsObserved=0,
          carryOutcomeSummary=nil,serverStunCount=0,
@@ -146,6 +206,12 @@ function M.mount(hub)
     local function motionEnabled()
         return hub.cfg.assist.shieldMotion==true
     end
+    local function readyKind(kind)
+        return kind=="guard" or kind=="cue" or kind=="factory-ready"
+            or kind=="animation-ready" or kind=="resume-ready"
+    end
+    local function rampKind(kind) return kind=="ramp" or kind=="factory-ramp" end
+    local function motionKind(kind) return rampKind(kind) or kind=="burst" or kind=="factory-burst" end
     local function effectiveSettings()
         local a=o.rush
         if M.canApply(a,hub.player.Character,os.clock()) then
@@ -162,6 +228,8 @@ function M.mount(hub)
         return i and i:FindFirstChild("Riot Shield")
     end
     function o:restore()
+        self:restoreStartPreparation()
+        for a in pairs(self.stopObservers) do self:restoreStopObserver(a) end
         if self.config and self.original and self.lastWritten then
             for key,old in pairs(self.original) do
                 if self.lastWritten[key]~=nil and self.config[key]==self.lastWritten[key] then
@@ -184,6 +252,7 @@ function M.mount(hub)
         end
         self.nativeBurstConstantPatches=0
         self.liveGuardCount,self.liveCueCount,self.liveRampCount,self.liveBurstCount=0,0,0,0
+        self.capturePatchCounts={}
     end
     function o:patch(now)
         if now<self.nextModule then return end
@@ -250,6 +319,79 @@ function M.mount(hub)
         else
             self.stage="Client timing configured; active native values unverified"
         end
+        if self.profileVerified then self:prepareStart(riot,cfg,now) end
+    end
+    -- Preparation is only installed on the already-loaded, exact native module.
+    -- No require of an uninitialised client, no replacement controller, no RPC.
+    function o:restoreStartPreparation()
+        local owned=self.startPreparation
+        if not owned then return true end
+        local read,current=pcall(function() return owned.module.start end)
+        if not read then owned.restorePending=true return false end
+        if current==owned.wrapper then
+            pcall(function() owned.module.start=owned.original end)
+            local verified,value=pcall(function() return owned.module.start end)
+            if not verified or value==owned.wrapper then owned.restorePending=true return false end
+        end
+        self.startPreparation=nil
+        return true
+    end
+    function o:prepareStart(riot,cfg,now)
+        if self.startPreparation or self.disposed or now<(self.nextStartProbe or 0) then return end
+        self.nextStartProbe=now+2
+        local client=riot and riot:FindFirstChild("RiotShieldClient")
+        local loaded=hub:api("getloadedmodules")
+        local d=debug
+        if not client or not client:IsA("ModuleScript") or type(loaded)~="function"
+            or not d or type(d.getinfo)~="function" or type(d.getconstants)~="function"
+            or type(d.getupvalues)~="function" then return end
+        local listed,modules=pcall(loaded)
+        if not listed or type(modules)~="table" then return end
+        local found=false
+        for i,module in ipairs(modules) do
+            if i>4096 then break end
+            if module==client then found=true break end
+        end
+        if not found then return end
+        local ok,module=pcall(require,client)
+        if not ok or type(module)~="table" or type(module.start)~="function" then return end
+        local original=module.start
+        local si,info=pcall(d.getinfo,original)
+        local sc,constants=pcall(d.getconstants,original)
+        local su,u=pcall(d.getupvalues,original)
+        local source=si and type(info)=="table" and tostring(info.source or info.short_src or "") or ""
+        if not sc or not su or type(constants)~="table" or type(u)~="table"
+            or not source:find("RiotShieldClient",1,true) then return end
+        local f,r=flagsOf(constants),shieldRemotes()
+        if not r or not f.STUN_READY_TIME or not f.RAMP_TIME or not f.CHARGE_TIME
+            or not f.CHARGE_EASE_TIME or not f.CharacterAdded or not f.Silenced
+            or not f.Trapped or not f.GetPropertyChangedSignal or not f["Riot Shield"]
+            or u[2]~=S.Players or u[3]~=cfg or u[10]~=tween or u[13]~=S.Run
+            or u[14]~=r:FindFirstChild("WallContact") or u[15]~=r:FindFirstChild("Charge") then return end
+        local descriptor={module=module,original=original,config=cfg}
+        descriptor.wrapper=function(...)
+            -- Every preparatory operation is protected; the native call itself
+            -- remains outside pcall so its returns, yield and error are unchanged.
+            pcall(function()
+                if self.startPreparation==descriptor and (self.disposed or descriptor.restorePending) then
+                    self:restoreStartPreparation()
+                end
+                if not self.disposed and self.startPreparation==descriptor
+                    and module.start==descriptor.wrapper and self.config==cfg and self.profileVerified then
+                    self.nextModule=0
+                    self:patch(os.clock())
+                    self.startPreparations+=1
+                    self.scanRequested,self.nextGc,self.nextSlice=true,os.clock(),0
+                end
+            end)
+            return original(...)
+        end
+        self.startPreparation=descriptor
+        local wrote=pcall(function() module.start=descriptor.wrapper end)
+        local verified,current=pcall(function() return module.start end)
+        if wrote and verified and current==descriptor.wrapper then
+            hub:record("shield.native-start-prepared",{source="exact-loaded-native-start",remoteCalls=0},false)
+        else self:restoreStartPreparation() end
     end
     function o:captureContact(a,stage,now,force)
         if not a or a.character~=hub.player.Character then return end
@@ -452,12 +594,155 @@ function M.mount(hub)
         self.nativeHeadingFailures+=1
         return false,"native-heading-readback-failed"
     end
+    function o:readNativeTiming(a,now)
+        local controller=a and a.nativeController
+        local d=debug
+        if not a or not self.profileVerified or self.rush~=a or not a.ackAt or a.character~=hub.player.Character
+            or not controller or controller.character~=a.character
+            or controller.sequence~=a.sequence or controller.constraint~=a.constraint
+            or not d or type(d.getupvalues)~="function" then return nil end
+        local root=a.character:FindFirstChild("HumanoidRootPart")
+        if root~=controller.root or not root or root.Parent~=a.character then return nil end
+        local ok,u=pcall(d.getupvalues,controller.fn)
+        if not ok or type(u)~="table" or type(u[1])~="boolean" or u[2]~=root
+            or u[5]~=a.constraint or u[16]~=controller.humanoid
+            or u[29]~=a.character or u[30]~=a.sequence
+            or u[9]~=10 or u[10]~=17 or u[15]~=22
+            or not validNumber(u[7]) or u[7]<0 or now-u[7]<-.05 or now-u[7]>40
+            or not validNumber(u[8]) or u[8]<3 or u[8]>4
+            or not validNumber(u[12]) or u[12]<3 or u[12]>4
+            or (u[4]~=nil and not validNumber(u[4]))
+            or (u[11]~=nil and (not validNumber(u[11]) or u[11]<u[7]
+                or now-u[11]<-.05 or now-u[11]>40)) then return nil end
+        local attached=a.constraint~=nil and a.constraint.Parent==root
+            and root:FindFirstChild("RushVelocity")==a.constraint
+        local velocity=root.AssemblyLinearVelocity
+        local speed=velocity and validNumber(velocity.X) and validNumber(velocity.Z)
+            and math.sqrt(velocity.X*velocity.X+velocity.Z*velocity.Z) or nil
+        local state={at=now,active=u[1],paused=u[4]~=nil,constraintAttached=attached,
+            rushStartedAt=u[7],rushAge=math.max(0,now-u[7]),chargeStartedAt=u[11],
+            chargeAge=u[11] and math.max(0,now-u[11]) or nil,
+            rampSeconds=u[8],burstSeconds=u[12],physicalSpeed=speed,gateClockMatched=false}
+        local gate=a.nativeGate
+        if gate and gate.character==a.character and gate.sequence==a.sequence then
+            local gr,g=pcall(d.getupvalues,gate.fn)
+            if gr and type(g)=="table" and g[7]==a.character and g[8]==a.sequence
+                and g[6]==gate.remote and g[4]==u[7] and g[2]==u[11]
+                and g[1]==u[1] and validNumber(g[5]) and g[5]>=1 and g[5]<=3 then
+                state.gateClockMatched=true
+                state.readySeconds=g[5]
+            end
+        end
+        a.nativeRushStartedAt=u[7]
+        if u[11] then a.nativeChargeStartedAt=u[11] end
+        a.lastNativeReadback=state
+        return state
+    end
+    function o:restoreStopObserver(a)
+        local entry=a and a.stopObserver
+        if not entry then return true end
+        local d=debug
+        if not d or type(d.getupvalue)~="function" or type(d.setupvalue)~="function" then
+            entry.restorePending=true return false
+        end
+        local ok,current=pcall(d.getupvalue,entry.renderer,3)
+        if not ok then entry.restorePending=true return false end
+        if current==entry.wrapper then
+            pcall(d.setupvalue,entry.renderer,3,entry.original)
+            local verified,value=pcall(d.getupvalue,entry.renderer,3)
+            if not verified or value==entry.wrapper then entry.restorePending=true return false end
+        end
+        -- A successfully read foreign replacement is never overwritten.
+        a.stopObserver=nil
+        self.stopObservers[a]=nil
+        if not self.disposed and not a.ended and a.nativeController
+            and a.nativeController.fn~=entry.renderer then
+            self.scanRequested,self.nextGc,self.nextSlice=true,os.clock(),0
+        end
+        return true
+    end
+    function o:bindStopObserver(a,renderer,original)
+        if a.stopObserver or self.disposed or not a.nativeStop or a.nativeStop.fn~=original then return end
+        local d=debug
+        if not d or type(d.getupvalue)~="function" or type(d.setupvalue)~="function" then return end
+        local ok,current=pcall(d.getupvalue,renderer,3)
+        if not ok or current~=original then return end
+        local entry={renderer=renderer,original=original}
+        entry.wrapper=function(...)
+            local reason,localExpiry=...
+            -- Observation cannot suppress a native stop, change its arguments,
+            -- manufacture a return, or swallow an error from the original.
+            pcall(function()
+                if self.disposed and a.stopObserver==entry then self:restoreStopObserver(a) end
+                if self.disposed or self.rush~=a or a.ended or a.stopObserver~=entry
+                    or not a.nativeController or a.nativeController.fn~=renderer then return end
+                local owned,value=pcall(d.getupvalue,renderer,3)
+                if not owned or value~=entry.wrapper then return end
+                local now=os.clock()
+                local state=self:readNativeTiming(a,now)
+                if not state or not state.active then return end
+                if reason=="charged" and localExpiry==true and not a.localChargedExpiryAt then
+                    a.localChargedExpiryAt=now
+                    a.localChargedExpiryAge=state.chargeAge
+                    a.localExpiryReadback=state
+                end
+                if not a.nativeLocalStopObserved then
+                    a.nativeLocalStopObserved=true
+                    hub:record("shield.native-local-stop",{attempt=a.id,reason=M.stopReason(reason),
+                        localDurationExpiry=reason=="charged" and localExpiry==true,
+                        nativeRushAge=state.rushAge,nativeChargeAge=state.chargeAge,
+                        currentBurstSeconds=state.burstSeconds,constraintAttached=state.constraintAttached,
+                        physicalSpeed=state.physicalSpeed,origin="owned-renderer-stop-call"},true)
+                end
+            end)
+            return original(...)
+        end
+        -- Keep ownership even if an executor writes successfully and then its
+        -- readback errors. Failed rollback remains tracked for a bounded retry.
+        a.stopObserver=entry
+        self.stopObservers[a]=true
+        local wrote=pcall(d.setupvalue,renderer,3,entry.wrapper)
+        local read,value=pcall(d.getupvalue,renderer,3)
+        if not wrote or not read or value~=entry.wrapper then self:restoreStopObserver(a) end
+    end
+    function o:observeNativeTiming(now)
+        local a=self.rush
+        if not M.canApply(a,hub.player.Character,now) or now<(a.nextNativeReadback or 0) then return end
+        a.nextNativeReadback=now+.05
+        local state=self:readNativeTiming(a,now)
+        if not state then return end
+        if state.active and state.constraintAttached and not state.paused and state.chargeAge
+            and state.physicalSpeed and state.physicalSpeed>=20 then
+            a.activeBurstObservedSeconds=math.max(a.activeBurstObservedSeconds or 0,state.chargeAge)
+            if state.chargeAge>=3 and state.chargeAge<=4.2
+                and now>=(a.nextBurstSample or 0) and (a.activeBurstSamplesPast3 or 0)<14 then
+                a.nextBurstSample=now+.1
+                a.activeBurstSamplesPast3=(a.activeBurstSamplesPast3 or 0)+1
+                hub:record("shield.active-burst-sample",{attempt=a.id,nativeChargeAge=state.chargeAge,
+                    physicalSpeed=state.physicalSpeed,currentBurstSeconds=state.burstSeconds,
+                    nativeActive=true,constraintAttached=true,paused=false},false)
+            end
+        end
+    end
     function o:onOutgoing(kind,args)
         local character=hub.player.Character
-        if not character or args[1]~=character then return end
-        local now,sequence=os.clock(),basic(args[2])
+        local characterIndex=kind=="wall" and 2 or 1
+        if not character or args[characterIndex]~=character then return end
+        local now,sequence=os.clock(),basic(args[characterIndex+1])
         if sequence==nil then return end
-        if kind=="rush" then
+        if kind=="wall" then
+            local a=self.rush
+            if not M.matches(a,character,sequence) or not M.canApply(a,character,now) then return end
+            a.wallContactCount=(a.wallContactCount or 0)+1
+            a.wallContactAt=now
+            if a.wallContactCount<=4 then
+                local state=self:readNativeTiming(a,now)
+                hub:record("shield.native-wall-contact",{attempt=a.id,sequenceMatched=true,
+                    nativeRushAge=state and state.rushAge,nativeChargeAge=state and state.chargeAge,
+                    constraintAttached=state and state.constraintAttached,
+                    source="observed-original-WallContact"},true)
+            end
+        elseif kind=="rush" then
             if M.matches(self.rush,character,sequence) and not self.rush.ended then return end
             -- A new native rush can follow a UI-toggle / item spawn faster
             -- than the normal 650ms configuration sampling interval.
@@ -482,15 +767,22 @@ function M.mount(hub)
         elseif kind=="charge" then
             local a=self.rush
             local matched=M.matches(a,character,sequence) and M.canApply(a,character,now)
+            local state=matched and self:readNativeTiming(a,now) or nil
             if matched and not a.burstRequestedAt then
                 a.burstRequestedAt=now
-                a.burstPatchWasReady=a.burstPatched==true
-                    and a.burstPatchAt and a.burstPatchAt<=now or false
+                a.burstAtChargeReadback=state
+                a.burstPatchWasReady=state~=nil and state.active and state.constraintAttached
+                    and not state.paused and state.burstSeconds==a.burstTarget
+                    and state.chargeAge~=nil and state.chargeAge<=.25
                 self:captureContact(a,"native-charge",now,true)
             end
             hub:record("shield.early-native-charge",{attempt=a and a.id,sameSequence=matched,
                 ageFromRequest=a and a.requestAt and now-a.requestAt or nil,
                 ageFromAck=a and a.ackAt and now-a.ackAt or nil,
+                currentBurstSeconds=state and state.burstSeconds,nativeChargeAge=state and state.chargeAge,
+                nativeRushAge=state and state.rushAge,gateClockMatched=state and state.gateClockMatched or false,
+                currentReadySeconds=state and state.readySeconds,constraintAttached=state and state.constraintAttached,
+                currentReadbackVerified=a and a.burstPatchWasReady==true or false,
                 intendedBurstSeconds=a and a.burstTarget or (motionEnabled() and 4 or 3)},true)
         end
     end
@@ -557,10 +849,15 @@ function M.mount(hub)
         end
         reason=M.stopReason(reason)
         local elapsed=a.requestAt and now-a.requestAt
-        local candidate=reason=="killerstun" and elapsed~=nil and elapsed<2.90
+        local state=self:readNativeTiming(a,now)
+        a.stopReadback=state
+        a.stopOrigin=a.localChargedExpiryAt and a.localChargedExpiryAt<=now
+            and "observed-local-expiry-before-inbound" or "inbound-without-observed-local-expiry"
+        local candidate=reason=="killerstun" and validNumber(elapsed) and elapsed>=0 and elapsed<3
         -- This latch is synchronous and permanent for this accepted attempt.
         -- No constraint discovery, coast or delayed callback can reopen it.
         a.ended,a.endAt,a.endReason,a.serverStopped=true,now,reason,true
+        self:restoreStopObserver(a)
         self.lastStopReason=reason
         self.stoppedRushes+=1
         if reason=="killerstun" then self.serverStunCount+=1 end
@@ -572,16 +869,23 @@ function M.mount(hub)
             self.burstFinishedAge=now-a.burstRequestedAt
             self.lastBurstAttempt=a.id
             self.lastBurstPatchReady=a.burstPatchWasReady==true
-            if self.lastBurstPatchReady and self.burstFinishedAge>=3.8
-                and self.burstFinishedAge<=6 then
+            if self.lastBurstPatchReady and (a.activeBurstObservedSeconds or 0)>=3.8 then
                 self.extendedBurstCandidates+=1
             end
             hub:record("shield.burst-stop-feedback",{attempt=a.id,sinceNativeCharge=self.burstFinishedAge,
                 requestedDuration=a.burstTarget,sequenceMatched=true,
                 localBurstTimerPatched=a.burstPatched==true,
                 burstPatchBeforeNativeCharge=a.burstPatchWasReady==true,
-                evidence=M.burstEvidence(self.burstFinishedAge),
-                note="Matched native server stop receipt; elapsed includes transit latency"},true)
+                evidence=M.burstEvidence(self.burstFinishedAge,a.activeBurstObservedSeconds,a.localChargedExpiryAge,
+                    a.localExpiryReadback and a.localExpiryReadback.burstSeconds),
+                stopOrigin=a.stopOrigin,localChargedExpiryObserved=a.localChargedExpiryAt~=nil,
+                localChargedExpiryAge=a.localChargedExpiryAge,activeBurstObservedSeconds=a.activeBurstObservedSeconds,
+                activeBurstSamplesPast3=a.activeBurstSamplesPast3 or 0,
+                nativeActiveAtReceipt=state and state.active,
+                constraintAttachedAtReceipt=state and state.constraintAttached,
+                currentBurstSeconds=state and state.burstSeconds,
+                wallContactCount=a.wallContactCount or 0,
+                note="Inbound receipt interval is not an independent server timer or active-speed duration"},true)
         end
         if candidate then self.serverEarlyReceipt=true end
         -- A real, matched early killerstun is the only acceptable candidate
@@ -589,15 +893,26 @@ function M.mount(hub)
         -- upvalue write *alone* never qualifies, and a late patch cannot
         -- explain an early stun.
         local timelyReady=candidate and a.readyEnabled and a.target<3
-            and a.readyPatched==true and a.readyPatchAt and a.requestAt
-            and a.readyPatchAt<=now
-            and (a.readyPatchAt-a.requestAt)<=a.target
-        if timelyReady then self.eligibleEarlyStunReceipts+=1 end
+            and state~=nil and state.gateClockMatched and state.readySeconds==a.target
+            and a.readyPatchAt~=nil and a.readyPatchAt<=now
+            and a.readyPatchAt-state.rushStartedAt<=a.target
+        local evidence=M.readinessEvidence(reason=="killerstun" and elapsed or nil,a.target,timelyReady)
+        if evidence.underThree then self.underThreeStunReceipts+=1 end
+        if evidence.withinSelectedWindow then
+            local key=tostring(a.target)
+            self.targetReceipts[key]=(self.targetReceipts[key] or 0)+1
+        end
+        local _,selected=settings()
+        self.eligibleEarlyStunReceipts=self.targetReceipts[tostring(selected)] or 0
         self.lastTimingOutcome={
             attempt=a.id,earlyMatchedStun=candidate==true,
             patchedBeforeTarget=timelyReady==true,
             evidenceCount=self.eligibleEarlyStunReceipts,
-            sinceNativeRush=elapsed,stopReason=reason,
+            selectedWindowObserved=evidence.withinSelectedWindow,
+            underThreeObserved=evidence.underThree,classification=evidence.classification,
+            selectedSeconds=a.target,receiptAllowance=evidence.receiptAllowance,
+            sinceNativeRush=state and state.rushAge,sinceOutgoingRush=elapsed,stopReason=reason,
+            stopOrigin=a.stopOrigin,
             serverTimerProven=false
         }
         hub:record("shield.early-stun-evidence",self.lastTimingOutcome,true)
@@ -648,6 +963,41 @@ function M.mount(hub)
         end
     end
 
+    function o:applyNativeRules(fn,ups,slots,character,now,enabled,selected,motion,a)
+        local d=debug
+        for _,rule in ipairs(slots) do
+            local requested=readyKind(rule.kind) and selected or rampKind(rule.kind) and 3 or 4
+            local shouldPatch=readyKind(rule.kind) and enabled and selected<3 or motionKind(rule.kind) and motion
+            local entries=self.nativePatches[fn]
+            local prior=entries and entries[rule.index]
+            local current=ups[rule.index]
+            if shouldPatch and type(d.setupvalue)=="function" and (not prior or current==prior.last) then
+                local wrote=current==requested or pcall(d.setupvalue,fn,rule.index,requested)
+                local okRead,readback=pcall(d.getupvalue,fn,rule.index)
+                if wrote and okRead and readback==requested then
+                    entries=entries or {}
+                    self.nativePatches[fn]=entries
+                    entries[rule.index]={kind=rule.kind,original=prior and prior.original or rule.original,
+                        last=requested,character=character}
+                    if not prior or prior.last~=requested then
+                        hub:record("shield.native-timer-upvalue",{kind=rule.kind,
+                            slot=rule.index,from=current,to=requested,readbackVerified=true,
+                            valueChanged=current~=requested,alreadyDesired=current==requested,
+                            source="v11007 exact layout + current native identities"},true)
+                    end
+                    if M.canApply(a,character,now) and a.sequence~=nil then
+                        if rule.kind=="burst" then
+                            a.burstPatched=true
+                            a.burstPatchAt=a.burstPatchAt or now
+                        elseif rule.kind=="guard" then
+                            a.readyPatched=true
+                            a.readyPatchAt=a.readyPatchAt or now
+                        end
+                    end
+                else self.introspectionError="Native timer write failed readback" end
+            end
+        end
+    end
     -- A heap snapshot is requested on controller/setting changes and acceptance,
     -- never at 1Hz for the entire round. Inspection is sliced into small budgets.
     -- Timer slots must match the disassembled layout and live native identities.
@@ -668,8 +1018,7 @@ function M.mount(hub)
         for fn,entries in pairs(self.nativePatches) do
             for index,entry in pairs(entries) do
                 local keep=self.profileVerified and entry.character==character and
-                    ((entry.kind=="guard" or entry.kind=="cue") and enabled and selected<3
-                    or (entry.kind=="ramp" or entry.kind=="burst") and motion)
+                    (readyKind(entry.kind) and enabled and selected<3 or motionKind(entry.kind) and motion)
                 if not keep then
                     if d and type(d.getupvalue)=="function" and type(d.setupvalue)=="function" then
                         local ok,current=pcall(d.getupvalue,fn,index)
@@ -724,6 +1073,8 @@ function M.mount(hub)
         local refs={character=character,root=root,constraint=a and a.constraint,
             humanoid=character:FindFirstChildOfClass("Humanoid"),
             charge=r:FindFirstChild("Charge"),wallContact=r:FindFirstChild("WallContact"),tween=tween,
+            run=S.Run,hitbox=self.hitbox,player=hub.player,
+            rushStartedAt=eligible and a.nativeRushStartedAt or nil,
             sequence=a and a.character==character and not a.ended and a.sequence or nil}
         local began,inspected=os.clock(),0
         local budget=urgent and .0023 or .0015
@@ -750,17 +1101,29 @@ function M.mount(hub)
                     local okUps,ups=pcall(d.getupvalues,fn)
                     if okConstants and okUps and type(ups)=="table" then
                         local slots=M.selectNativeSlots(constants,source,ups,refs)
+                            or M.selectNativeCaptures(constants,source,ups,refs)
                         if slots then
                             self.scanCandidates+=1
                             if eligible and M.selectNativeHeading(constants,source,ups,refs) then
                                 if not a.nativeController or a.nativeController.fn~=fn then
+                                    self:restoreStopObserver(a)
                                     a.nativeController={fn=fn,character=character,root=root,
                                         constraint=refs.constraint,sequence=a.sequence,humanoid=refs.humanoid}
+                                    -- A guard visited before this renderer must be
+                                    -- revisited with the actual native start clock.
+                                    self.scanRequested,self.nextGc=true,now
                                     self.nativeHeadingBindings+=1
                                     hub:record("shield.native-heading-bound",{attempt=a.id,
                                         slot=17,source="native-facing-velocity-and-collision-heading",
                                         timersEnabled=enabled or motion},false)
                                 end
+                                if validNumber(ups[7]) then
+                                    a.nativeRushStartedAt=ups[7]
+                                    refs.rushStartedAt=ups[7]
+                                end
+                            end
+                            if eligible and slots[1].kind=="guard" then
+                                a.nativeGate={fn=fn,character=character,sequence=a.sequence,remote=refs.charge}
                             end
                             if slots[1].kind=="ramp" and type(ups[3])=="function"
                                 and M.canApply(a,character,now) then
@@ -768,6 +1131,9 @@ function M.mount(hub)
                                 -- stop function. Do not choose a stale same-character
                                 -- controller merely because its name matches.
                                 local stopFn=ups[3]
+                                if a.stopObserver and stopFn==a.stopObserver.wrapper then
+                                    stopFn=a.stopObserver.original
+                                end
                                 local si,infoStop=pcall(d.getinfo,stopFn)
                                 local sc,constantsStop=pcall(d.getconstants,stopFn)
                                 local su,upvaluesStop=pcall(d.getupvalues,stopFn)
@@ -776,42 +1142,37 @@ function M.mount(hub)
                                 if sc and su and M.selectNativeStop(constantsStop,sourceStop,upvaluesStop,refs) then
                                     a.nativeStop={fn=stopFn,character=character,root=root}
                                     self.nativeStop=a.nativeStop
+                                    self:bindStopObserver(a,fn,stopFn)
                                 end
                             end
-                            for _,rule in ipairs(slots) do
-                                local requested=(rule.kind=="guard" or rule.kind=="cue")
-                                    and (enabled and selected or 3) or (rule.kind=="ramp" and (motion and 3 or 4)
-                                    or (motion and 4 or 3))
-                                local shouldPatch=(rule.kind=="guard" or rule.kind=="cue")
-                                    and enabled and selected<3 or (rule.kind=="ramp" or rule.kind=="burst") and motion
-                                local entries=self.nativePatches[fn]
-                                local prior=entries and entries[rule.index]
-                                local current=ups[rule.index]
-                                if shouldPatch and type(d.setupvalue)=="function" and (not prior or current==prior.last) then
-                                    local wrote=current==requested or pcall(d.setupvalue,fn,rule.index,requested)
-                                    local okRead,readback=pcall(d.getupvalue,fn,rule.index)
-                                    if wrote and okRead and readback==requested then
-                                        entries=entries or {}
-                                        self.nativePatches[fn]=entries
-                                        entries[rule.index]={kind=rule.kind,original=prior and prior.original or rule.original,
-                                            last=requested,character=character}
-                                        if not prior or prior.last~=requested then
-                                            hub:record("shield.native-timer-upvalue",{kind=rule.kind,
-                                                slot=rule.index,from=current,to=requested,readbackVerified=true,
-                                                source="v11007 exact layout + current native identities"},true)
-                                        end
-                                        if a and a.character==character and not a.ended
-                                            and a.sequence~=nil then
-                                            if rule.kind=="burst" and M.canApply(a,character,now) then
-                                                a.burstPatched=true
-                                                a.burstPatchAt=a.burstPatchAt or now
-                                            elseif rule.kind=="guard" then
-                                                a.readyPatched=true
-                                                a.readyPatchAt=a.readyPatchAt or now
+                            self:applyNativeRules(fn,ups,slots,character,now,enabled,selected,motion,a)
+                            if slots[1].kind=="factory-ramp" then
+                                -- Follow only the exact native factory's own children;
+                                -- a same-character stale animation closure is not enough.
+                                local startFn,resumeFn=ups[16],ups[29]
+                                local sr,startUps=pcall(d.getupvalues,startFn)
+                                local rr,resumeUps=pcall(d.getupvalues,resumeFn)
+                                if sr and rr and type(startUps)=="table" and type(resumeUps)=="table"
+                                    and type(startUps[7])=="function" and startUps[7]==resumeUps[14] then
+                                    for _,linked in ipairs({{startFn,"start-anims",startUps},{resumeFn,"resume-anims",resumeUps},
+                                        {ups[9],"indicator"}}) do
+                                        local li,infoChild=pcall(d.getinfo,linked[1])
+                                        local lc,constantsChild=pcall(d.getconstants,linked[1])
+                                        local lu,childUps=true,linked[3]
+                                        if not childUps then lu,childUps=pcall(d.getupvalues,linked[1]) end
+                                        local childSource=li and type(infoChild)=="table"
+                                            and tostring(infoChild.source or infoChild.short_src or "") or ""
+                                        if lc and lu and type(childUps)=="table" then
+                                            local childRefs={character=character,root=root,tween=tween,
+                                                linkedKind=linked[2],tracks=ups[36],specs=ups[37],player=hub.player,
+                                                fov=ups[13],onStunReady=startUps[7],rushStartedAt=ups[2]}
+                                            local childSlots=linked[2]=="indicator"
+                                                and M.selectNativeSlots(constantsChild,childSource,childUps,childRefs)
+                                                or M.selectNativeCaptures(constantsChild,childSource,childUps,childRefs)
+                                            if childSlots then
+                                                self:applyNativeRules(linked[1],childUps,childSlots,character,now,enabled,selected,motion,a)
                                             end
                                         end
-                                    else
-                                        self.introspectionError="Native timer write failed readback"
                                     end
                                 end
                             end
@@ -824,10 +1185,11 @@ function M.mount(hub)
         local counts={guard=0,cue=0,ramp=0,burst=0}
         for _,entries in pairs(self.nativePatches) do
             for _,entry in pairs(entries) do
-                if entry.character==character then counts[entry.kind]+=1 end
+                if entry.character==character then counts[entry.kind]=(counts[entry.kind] or 0)+1 end
             end
         end
         self.liveGuardCount,self.liveCueCount,self.liveRampCount,self.liveBurstCount=counts.guard,counts.cue,counts.ramp,counts.burst
+        self.capturePatchCounts=counts
         if (self.scanPriorityIndex<=0 and self.scanIndex<=0) or self.scanChecked>=60500 then
             self.scanHeap,self.scanIndex=nil,0
             self.scanPriority,self.scanPriorityIndex=nil,0
@@ -993,6 +1355,7 @@ function M.mount(hub)
     function o:step(now)
         local a=self.rush
         if a and a.character~=hub.player.Character then
+            self:restoreStopObserver(a)
             a.ended,a.endAt,a.endReason=true,now,"character-changed"
             if hub.shieldSteer and hub.shieldSteer.onServerStop then
                 hub.shieldSteer:onServerStop(a,"character-changed",now)
@@ -1000,6 +1363,7 @@ function M.mount(hub)
             self.rush,self.pending=nil,nil
         elseif a and not a.ended and (not hub:roundActive() or (a.ackAt and now-a.ackAt>37)
             or (not a.ackAt and a.requestAt and now-a.requestAt>2)) then
+            self:restoreStopObserver(a)
             a.ended,a.endAt,a.endReason=true,now,hub:roundActive() and "observation-timeout" or "round-ended"
             if hub.shieldSteer and hub.shieldSteer.onServerStop then
                 hub.shieldSteer:onServerStop(a,a.endReason,now)
@@ -1007,6 +1371,13 @@ function M.mount(hub)
         end
         if now>=self.next then
             self.next=now+.1
+            if self.startPreparation and self.startPreparation.restorePending then self:restoreStartPreparation() end
+            for attempt in pairs(self.stopObservers) do
+                local entry=attempt.stopObserver
+                if entry and (entry.restorePending or attempt.ended or attempt.character~=hub.player.Character) then
+                    self:restoreStopObserver(attempt)
+                end
+            end
             self:bind(now)
             self:patch(now)
             self:observeCooldown(now)
@@ -1034,54 +1405,46 @@ function M.mount(hub)
             end
         end
         self:patchNativeClosures(now)
+        self:observeNativeTiming(now)
     end
-    -- Writes the real shield readiness UIGradient (NOT the item recharge bar).
-    -- Active native Tween can still compete; this is deliberately a client test.
-    function o:draw(now)
-        local enabled,seconds=settings()
-        -- Until the server actually acknowledges an early killerstun
-        -- in this session, never accelerate the native progress gradient
-        -- to suggest an unverified 1.5-second stun is available.
-        -- Two independent matched early killerstun receipts with a verified,
-        -- timely native readiness patch are required before changing the
-        -- actual native indicator. Even then the client/server rule itself
-        -- remains unproven; the HUD still labels a local request.
-        if self.eligibleEarlyStunReceipts<2 then return end
-        if not enabled or seconds>=3 or not self.configPatched or self.liveGuardCount==0 then return end
-        local a=self.rush
-        if not a or not a.ackAt or a.ended or a.character~=hub.player.Character then return end
-        if not a.readyPatched then return end
-        local root=a.character:FindFirstChild("HumanoidRootPart")
-        if not root then return end
-        if now>=(a.nextGuiSearch or 0) then
-            a.nextGuiSearch=now+.15
-            a.gradient=nil
-            for _,gui in ipairs(root:GetChildren()) do
-                if gui:IsA("BillboardGui") then
-                    local frame=gui:FindFirstChild("Frame")
-                    local element=frame and frame:FindFirstChild("element")
-                    local grad=element and element:FindFirstChildOfClass("UIGradient")
-                    if grad then a.gradient=grad break end
-                end
-            end
-        end
-        if not a.gradient or not a.gradient.Parent then return end
-        local t=a.target or seconds
-        if now<(a.nextDraw or 0) then return end
-        a.nextDraw=now+1/30
-        local progress=math.clamp((now-a.ackAt)/t,0,1)
-        local y=.95-.9*progress
-        if pcall(function() a.gradient.Offset=Vector2.new(0,y) end) then self.uiWrites+=1 end
-    end
+    -- The native indicator follows its captured local input gate. Never run a
+    -- competing gradient writer or turn receipt evidence into a visual promise.
+    function o:draw(_now) end
     function o:status()
         local enabled,seconds=settings()
         local a=self.rush
-        local age=M.referenceAge(a,os.clock())
+        local now=os.clock()
+        local age=M.referenceAge(a,now)
+        local state=M.canApply(a,hub.player.Character,now) and self:readNativeTiming(a,now) or nil
+        -- A prior attempt's receipt cannot be paired with the current stop reason.
+        local receiptAge=a and a.id==self.lastBurstAttempt and self.burstFinishedAge or nil
+        local selectedReceipts=self.targetReceipts[tostring(seconds)] or 0
+        local phase=not a and "idle" or a.ended and "stopped" or not a.ackAt and "awaiting-acceptance"
+            or not state and "unverified" or not state.active and "local-ended"
+            or state.paused and "paused" or state.chargeAge~=nil and "charged"
+            or state.readySeconds~=nil and state.rushAge>=state.readySeconds and "ready" or "rushing"
         local burstAge=a and a.burstRequestedAt and not a.ended
-            and math.max(0,os.clock()-a.burstRequestedAt) or nil
+            and math.max(0,now-a.burstRequestedAt) or nil
         return {enabled=enabled,selectedSeconds=seconds,stage=self.stage,
             clientModulePatched=self.configPatched,
-            activeNativeGatePatched=if a and not a.ended then a.readyPatched==true else self.liveGuardCount>0,
+            activeNativeGatePatched=state~=nil and state.gateClockMatched and state.readySeconds==a.target,
+            timingPhase=phase,observedNativeRushAge=state and state.active and state.rushAge or nil,
+            observedNativeChargeAge=state and state.active and state.chargeAge or nil,
+            currentNativeReadySeconds=state and state.readySeconds or nil,
+            currentNativeBurstSeconds=state and state.burstSeconds or nil,
+            nativeTimingReadAt=state and state.at or nil,nativeGateClockMatched=state and state.gateClockMatched or false,
+            nativeConstraintAttached=state and state.constraintAttached or false,
+            nativeReadinessCue=self.liveCueCount>0 and "local-gate-timing" or "native-or-unverified",
+            currentCapturePatchCounts=self.capturePatchCounts,
+            startPreparationInstalled=self.startPreparation~=nil
+                and self.startPreparation.module.start==self.startPreparation.wrapper,
+            startPreparations=self.startPreparations,
+            localChargedExpiryObserved=a~=nil and a.localChargedExpiryAt~=nil,
+            localChargedExpiryAge=a and a.localChargedExpiryAge or nil,
+            stopOrigin=a and a.stopOrigin or nil,
+            activeBurstObservedSeconds=a and a.activeBurstObservedSeconds or nil,
+            activeBurstSamplesPast3=a and a.activeBurstSamplesPast3 or 0,
+            selectedTargetStunReceipts=selectedReceipts,underThreeStunReceipts=self.underThreeStunReceipts,
             nativeProfileVerified=self.profileVerified,
             nativeHeadingBindings=self.nativeHeadingBindings,nativeHeadingWrites=self.nativeHeadingWrites,
             nativeHeadingFailures=self.nativeHeadingFailures,
@@ -1092,10 +1455,10 @@ function M.mount(hub)
             burstDurationTarget=motionEnabled() and 4 or 3,
             requestedBurstSeconds=motionEnabled() and 4 or 3,requestedReadySeconds=seconds,
             nativeStunReferenceSeconds=3,stunReferenceAge=age,
-            eligibleEarlyStunReceipts=self.eligibleEarlyStunReceipts,
-            nativeEarlyGradientEnabled=self.eligibleEarlyStunReceipts>=2,
+            eligibleEarlyStunReceipts=selectedReceipts,
+            nativeEarlyGradientEnabled=false,
             extendedBurstCandidates=self.extendedBurstCandidates,
-            lastBurstPatchReady=self.lastBurstPatchReady,
+            lastBurstPatchReady=receiptAge~=nil and self.lastBurstPatchReady or false,
             lastTimingOutcome=self.lastTimingOutcome,
             stunReferenceProgress=age and math.clamp(age/3,0,1) or nil,
             stunReferenceReached=age~=nil and age>=3 or false,
@@ -1105,8 +1468,12 @@ function M.mount(hub)
                 and a.requestAt and a.readyPatchAt-a.requestAt<=a.target or false,
             nativeBurstPatched=if a and not a.ended then a.burstPatched==true else self.liveBurstCount>0,
             nativeReadyPatched=if a and not a.ended then a.readyPatched==true else self.liveGuardCount>0,
-            observedBurstSeconds=self.burstFinishedAge,burstServerObservedSeconds=self.burstFinishedAge,
-            burstEvidence=M.burstEvidence(self.burstFinishedAge),burstVerifiedByServer=false,
+            observedBurstSeconds=receiptAge,
+            burstServerObservedSeconds=receiptAge, -- legacy name: client receipt interval, not server clock
+            burstReceiptAttempt=receiptAge~=nil and self.lastBurstAttempt or nil,
+            burstEvidence=M.burstEvidence(receiptAge,a and a.activeBurstObservedSeconds,
+                a and a.localChargedExpiryAge,a and a.localExpiryReadback and a.localExpiryReadback.burstSeconds),
+            burstVerifiedByServer=false,
             readyPatchElapsedFromAck=a and a.readyPatchAt and a.ackAt and a.readyPatchAt-a.ackAt or nil,
             burstPatchElapsedFromAck=a and a.burstPatchAt and a.ackAt and a.burstPatchAt-a.ackAt or nil,
             lastStopReason=self.lastStopReason,
@@ -1126,7 +1493,7 @@ function M.mount(hub)
             cooldownUiSamples=self.cooldownSamples,lastCooldownBarScale=self.lastCooldownBar,
             cooldownUiFilledAfterAck=self.firstBarFullAt,
             serverEarlyFeedback=self.serverEarlyReceipt,earlyServerFeedback=self.serverEarlyReceipt,
-            lastBurstFeedbackAge=self.burstFinishedAge,
+            lastBurstFeedbackAge=receiptAge,
             nativeGuiWrites=self.uiWrites,lastOutcome=self.last,lastStunAge=self.lastAge,
             scans=self.scanCount,candidates=self.scanCandidates,
             constraintRetests=self.constraintRetests,
@@ -1137,6 +1504,7 @@ function M.mount(hub)
                 target=a.target,sequenceKnown=a.sequence~=nil} or nil}
     end
     scope:add(function()
+        o.disposed=true
         if o.rush and not o.rush.ended then o.rush.ended=true o.rush.endReason="unload" end
         o.scanHeap,o.scanPriority=nil,nil
         o:restore()

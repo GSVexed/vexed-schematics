@@ -293,7 +293,8 @@ function Assist.mount(hub)
         if remote==self.remotes.parryRequest then hub:record("parry.native-request",{character=args[1]},true) end
         if hub.shieldCharge then
             if remote==self.remotes.shieldRush then hub.shieldCharge:onOutgoing("rush",args)
-            elseif remote==self.remotes.shieldCharge then hub.shieldCharge:onOutgoing("charge",args) end
+            elseif remote==self.remotes.shieldCharge then hub.shieldCharge:onOutgoing("charge",args)
+            elseif remote==self.remotes.shieldWall then hub.shieldCharge:onOutgoing("wall",args) end
         end
         if remote == self.remotes.genResult or remote == self.remotes.healResult or remote == self.remotes.scourgeHit then
             local special = remote == self.remotes.scourgeHit
@@ -478,7 +479,8 @@ function Assist.mount(hub)
         healing = "Healing.SkillCheckEvent", scourge = "KillerPerks.kingscourge.KingScourgeStart",
         scourgeEnd = "KillerPerks.kingscourge.KingScourgeEnd", genResult = "Generator.SkillCheckResultEvent",
         healResult = "Healing.SkillCheckResultEvent", scourgeHit = "KillerPerks.kingscourge.KingScourgeHit",parryRequest="Items.Parrying Dagger.parry",
-        shieldRush="Items.Riot Shield.Rush", shieldCharge="Items.Riot Shield.Charge"}
+        shieldRush="Items.Riot Shield.Rush", shieldCharge="Items.Riot Shield.Charge",
+        shieldWall="Items.Riot Shield.WallContact"}
     local function challenge(kind, token, character)
         if character ~= hub.player.Character then return end
         if self.challenge and self.challenge.kind == kind and self.challenge.token == token then return end

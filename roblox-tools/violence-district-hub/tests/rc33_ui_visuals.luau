@@ -129,19 +129,33 @@ test("native vs client timing bars stay separate and vanish after a server stop"
     hub.cfg.assist.shieldChargeSeconds=1.5
     hub.ui.window.Visible=false
     local a={ackAt=1,requestAt=.9,character=F.player.Character,ended=false}
-    local report={stunReferenceAge=1.2,activeNativeGatePatched=true}
+    local report={stunReferenceAge=1.1,observedNativeRushAge=1.2,
+        currentNativeReadySeconds=1.5,nativeGateClockMatched=true,
+        activeNativeGatePatched=true}
     hub.shieldCharge={rush=a,status=function() return report end}
     hub.ui:updateTimingHud()
-    check(hub.ui.timingHud.Visible and hub.ui.timingTitle.Text:find("STUN",1,true),
+    check(hub.ui.timingHud.Visible and hub.ui.timingTitle.Text:find("CHARGE INPUT",1,true),
         "dual reference indicator missing during native accepted shield rush")
     check(math.abs(hub.ui.timingNativeFill.Size.X.Scale-.4)<.001
         and math.abs(hub.ui.timingLocalFill.Size.X.Scale-.8)<.001,
         "native 3s and local 1.5s progress must never be represented as the same bar")
-    check(hub.ui.timingCaption.Text:find("PATCHED LOCALLY",1,true)
-        and hub.ui.timingCaption.Text:find("GAME REF 3s",1,true),
-        "stun UI must disclose reference and patch-only status")
+    check(hub.ui.timingCaption.Text:find("APPLIED LOCALLY",1,true)
+        and hub.ui.timingCaption.Text:find("STOCK REF 3s",1,true),
+        "input gate UI must disclose reference and local-only status")
+    report.currentNativeReadySeconds=3
+    hub.ui:updateTimingHud()
+    check(hub.ui.timingCaption.Text:find("PENDING",1,true),
+        "a native gate that still reads 3s must not claim the selected 1.5s is applied")
+    report.currentNativeReadySeconds=1.5
+    report.observedNativeRushAge=nil report.nativeGateClockMatched=false
+    hub.ui:updateTimingHud()
+    check(hub.ui.timingCaption.Text:find("PENDING",1,true)
+        and hub.ui.timingTitle.Text:find("request age",1,true),
+        "stale native clock must disclose fallback and never preserve a local-applied claim")
+    report.observedNativeRushAge=1.2 report.nativeGateClockMatched=true
     hub.cfg.assist.shieldMotion=true
-    report.activeBurstAge=2.1
+    report.activeBurstAge=2.0 report.observedNativeChargeAge=2.1
+    report.currentNativeBurstSeconds=4
     hub.ui:updateTimingHud()
     check(hub.ui.timingTitle.Text:find("CHARGED BURST",1,true)
         and math.abs(hub.ui.timingNativeFill.Size.X.Scale-.7)<.001
@@ -259,7 +273,8 @@ test("requested experimental settings never masquerade as confirmed",function()
         "duration mistaken for actual server stun")
     check(hub.ui.shieldImpactLabel.Text:find("no verified",1,true),
         "unknown carry release wrongly marked successful")
-    check(hub.ui.liveMetrics.burst.value.Text=="4s?" and hub.ui.liveMetrics.burst.desc.Text:find("unverified",1,true),"target metric falsely confirmed")
+    check(hub.ui.liveMetrics.burst.value.Text=="4s"
+        and hub.ui.liveMetrics.burst.desc.Text=="Local phase target", "target metric falsely confirmed")
 end)
 
 hub.visuals=Visuals.mount(hub)

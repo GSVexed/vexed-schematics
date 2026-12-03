@@ -255,15 +255,15 @@ function Ui.mount(hub,Config)
             qHudMark.BackgroundColor3=C.accent
         end
     end
-    -- Dual-reference timing HUD. The game's 3s requirement stays visible
-    -- alongside any local 1.5s request. Neither bar is a stun-success claim.
+    -- The captured stock 3s reference stays visible alongside the local
+    -- Charge gate / phase request. Neither bar establishes server stun eligibility.
     local timingHud=round(make("Frame",{Name="ShieldTimingTestHud",
         AnchorPoint=Vector2.new(.5,1),Position=UDim2.new(.5,0,1,-212),
         Size=UDim2.fromOffset(318,63),BackgroundColor3=C.bg,
         BackgroundTransparency=.08,BorderSizePixel=0,Visible=false,
         Active=false,ZIndex=65},gui),9)
     stroke(timingHud,C.line,.26)
-    local timingTitle=text(timingHud,"SHIELD  /  NATIVE 3.0s REF",11,3,293,19,10,C.text,true)
+    local timingTitle=text(timingHud,"SHIELD  /  STOCK 3.0s REF",11,3,293,19,10,C.text,true)
     timingTitle.ZIndex=66
     local nativeTrack=round(make("Frame",{Name="NativeReferenceTrack",
         Position=UDim2.fromOffset(11,26),Size=UDim2.fromOffset(296,5),
@@ -277,37 +277,49 @@ function Ui.mount(hub,Config)
     local localFill=round(make("Frame",{Name="LocalRequestFill",
         Size=UDim2.fromScale(0,1),BackgroundColor3=C.accent,
         BorderSizePixel=0,ZIndex=67},localTrack),4)
-    local timingCaption=text(timingHud,"TOP: GAME 3.0s  /  BELOW: LOCAL 1.5s TEST",
+    local timingCaption=text(timingHud,"TOP: STOCK 3.0s  /  BELOW: LOCAL INPUT GATE",
         11,44,294,15,8,C.dim)
     timingCaption.ZIndex=66
     self.timingHud,self.timingTitle,self.timingCaption=timingHud,timingTitle,timingCaption
     self.timingNativeFill,self.timingLocalFill=nativeFill,localFill
     function self:updateTimingHud()
         local module=hub.shieldCharge
-        local report=module and module:status()
         local a=module and module.rush
         local live=a and a.ackAt and not a.ended and a.character==hub.player.Character
         local wanted=hub.cfg.assist.shieldCharge==true or hub.cfg.assist.shieldMotion==true
         local show=hub.active and wanted and live and not window.Visible and hub:roundActive()
         timingHud.Visible=show==true
-        if not show or not report then return end
+        if not show then return end
+        local report=module:status()
+        if not report then return end
+        local nativeBurstAge=report.observedNativeChargeAge
+        local nativeRushAge=report.observedNativeRushAge
         local burst=hub.cfg.assist.shieldMotion==true and
-            report.activeBurstAge and report.activeBurstAge>=0
-        local age=burst and report.activeBurstAge or report.stunReferenceAge
+            (nativeBurstAge or report.activeBurstAge)~=nil
+        local actualClock=burst and type(nativeBurstAge)=="number"
+            or not burst and type(nativeRushAge)=="number"
+        local age=burst and (nativeBurstAge or report.activeBurstAge)
+            or (nativeRushAge or report.stunReferenceAge)
         if type(age)~="number" or age~=age then age=0 end
-        local localTarget=burst and 4 or
-            (hub.cfg.assist.shieldCharge and hub.cfg.assist.shieldChargeSeconds or 3)
+        local localTarget=burst and (report.currentNativeBurstSeconds or 4) or
+            (report.currentNativeReadySeconds or
+                (hub.cfg.assist.shieldCharge and hub.cfg.assist.shieldChargeSeconds or 3))
         localFill.Size=UDim2.fromScale(math.clamp(age/localTarget,0,1),1)
         nativeFill.Size=UDim2.fromScale(math.clamp(age/3,0,1),1)
         if burst then
-            timingTitle.Text=string.format("CHARGED BURST  /  %.2fs elapsed",age)
-            timingCaption.Text="TOP: NATIVE 3s  /  BELOW: LOCAL 4s REQUEST"
+            timingTitle.Text=string.format("CHARGED BURST  /  %.2fs %s",age,
+                actualClock and "elapsed" or "request age")
+            timingCaption.Text=string.format("STOCK 3s / LOCAL %.1fs PHASE%s",localTarget,
+                actualClock and " / ACTIVE CLOCK" or " / UNVERIFIED")
         else
-            timingTitle.Text=string.format("STUN READINESS  /  %.2fs elapsed",age)
-            local patch=report.activeNativeGatePatched
+            timingTitle.Text=string.format("CHARGE INPUT  /  %.2fs %s",age,
+                actualClock and "elapsed" or "request age")
+            local patch=actualClock and report.nativeGateClockMatched
+                and type(report.currentNativeReadySeconds)=="number"
+                and math.abs(report.currentNativeReadySeconds-hub.cfg.assist.shieldChargeSeconds)<.001
             local suffix=hub.cfg.assist.shieldCharge
-                and (patch and " / PATCHED LOCALLY" or " / PATCH PENDING") or ""
-            timingCaption.Text=string.format("GAME REF 3s / LOCAL %.1fs%s",
+                and (patch and " / APPLIED LOCALLY" or " / PENDING") or ""
+            timingCaption.Text=string.format("STOCK REF 3s / LOCAL %.1fs%s",
                 localTarget,suffix)
         end
     end
@@ -713,7 +725,7 @@ function Ui.mount(hub,Config)
     local function shield()
         local advanced=self.shieldAdvanced==true
         heading(0,advanced and "SHIELD TIMING" or "RIOT SHIELD",
-            advanced and "Local timing experiments; server outcomes remain authoritative"
+            advanced and "Charge readiness and burst duration; separate live stun feedback"
                 or "Hold Q during an active rush to steer toward the killer")
         self.liveMetrics={
             cooldown=metric(43,1,3,"Cooldown","--","Server receipt"),
@@ -732,7 +744,7 @@ function Ui.mount(hub,Config)
             slider(380,"Q turn rate",{"assist","shieldHomingTurnRate"},80,240,5,"",false,2,2)
             section(465,"Native rush / stun receipts")
             self.shieldStatusLabel=text(body,"Rush: awaiting server acceptance",5,Y(489),505,18,10,C.accent,true)
-            self.shieldRequestLabel=text(body,"Stun: native three-second reference",5,Y(513),505,18,10,C.dim)
+            self.shieldRequestLabel=text(body,"Charge input: stock three-second reference",5,Y(513),505,18,10,C.dim)
             self.shieldEvidenceLabel=text(body,"Server stuns: no current-session receipt",5,Y(537),505,18,10,C.dim)
             self.shieldMotionLabel=text(body,"Last stop: waiting",5,Y(561),505,18,10,C.dim)
             self.shieldCooldownLabel=text(body,"Cooldown: awaiting native server reply",5,Y(585),505,18,10,C.dim)
@@ -745,18 +757,18 @@ function Ui.mount(hub,Config)
                 end
             end)
         else
-            note(140,"SERVER IS AUTHORITATIVE",
-                "Local changes cannot prove an early killerstun or extended burst.",C.accent)
-            addToggle(216,"4-second burst experiment","Previously observed server stop at roughly 3.147s.",
+            note(140,"LOCAL TIMING / LIVE OUTCOMES",
+                "Charge input readiness and successful killer stuns are separate.",C.accent)
+            addToggle(216,"4-second charged burst","Extends the local phase timer; native stops still end the rush.",
                 {"assist","shieldMotion"},false)
-            addToggle(291,"Earlier stun-ready experiment","Native stun remains unverified below three seconds.",
+            addToggle(291,"Early charge readiness","Allows the native second activation at your selected time.",
                 {"assist","shieldCharge"},false)
-            slider(370,"Local stun readiness target",{"assist","shieldChargeSeconds"},1,3,.1," s")
+            slider(370,"Charge readiness target",{"assist","shieldChargeSeconds"},1,3,.1," s")
             section(465,"Testing boundaries")
             note(490,"TWO TIMING BARS IN MATCH",
-                "Top shows native 3s reference, lower is your client request.",C.mint)
-            note(565,"NO GHOST SUCCESS",
-                "Only matched native stun or carry-drop receipts count as outcomes.",C.accent)
+                "Top shows stock 3s; below shows the current local timing.",C.mint)
+            note(565,"STUN FEEDBACK IS SEPARATE",
+                "Early charge readiness does not confirm early server stuns.",C.accent)
         end
         local switch=btn(body,advanced and "BACK TO SHIELD PURSUIT" or "ADVANCED STUN / BURST SETTINGS",
             0,Y(659),self.width-5,30,C.raised)
@@ -870,13 +882,16 @@ function Ui.mount(hub,Config)
             self.shieldStatusLabel.Text=report and ("Rush: "..tostring(report.lifecycleState or "observing")..
                 "  |  last stop: "..tostring(report.lastStopReason or "none")) or "Shield module unavailable"
             self.shieldRequestLabel.Text=hub.cfg.assist.shieldCharge
-                and string.format("LOCAL %.1fs gate: %s | NATIVE: 3s ref",
+                and string.format("Charge input %.1fs: %s | stock 3s reference",
                     hub.cfg.assist.shieldChargeSeconds,
-                    report and report.activeNativeGatePatched and "PATCHED" or "PENDING")
-                or "Stun ready: native 3s reference, server receipt required"
+                    report and report.nativeGateClockMatched and report.currentNativeReadySeconds
+                        and math.abs(report.currentNativeReadySeconds-hub.cfg.assist.shieldChargeSeconds)<.001
+                        and "APPLIED LOCALLY" or "PENDING")
+                or "Charge input: stock 3s reference; stun receipt required"
             local count=report and report.serverStunCount or 0
             self.shieldEvidenceLabel.Text="Server stuns: "..tostring(count)..
-                " | timely early receipts: "..tostring(report and report.eligibleEarlyStunReceipts or 0)
+                " | under 3s: "..tostring(report and report.underThreeStunReceipts or 0)..
+                " | target window: "..tostring(report and report.selectedTargetStunReceipts or 0)
             local observed=report and report.observedBurstSeconds
             self.shieldMotionLabel.Text=report and report.lastStopReason
                 and ("Last stop: "..tostring(report.lastStopReason)..
@@ -923,16 +938,14 @@ function Ui.mount(hub,Config)
             m.errors.desc.Text=count==0 and "No recorded errors" or "Review diagnostics"
         end
         if m.cooldown then
-            local r=hub.shieldCharge and hub.shieldCharge:status()
-            local cd=r and r.serverCooldownValue
+            local cd=report and report.serverCooldownValue
             m.cooldown.value.Text=type(cd)=="number" and fmt(cd,"%.0fs") or "--"
-            m.cooldown.desc.Text=type(cd)=="number" and "Current server response" or "rc.26 response: 50s"
+            m.cooldown.desc.Text=type(cd)=="number" and "Current server response" or "Awaiting response"
         end
         if m.burst then
-            local r=hub.shieldCharge and hub.shieldCharge:status()
-            m.burst.value.Text=hub.cfg.assist.shieldMotion and "4s?" or "3s"
+            m.burst.value.Text=hub.cfg.assist.shieldMotion and "4s" or "3s"
             m.burst.value.TextColor3=hub.cfg.assist.shieldMotion and C.accent or C.text
-            m.burst.desc.Text=hub.cfg.assist.shieldMotion and "Local / unverified" or "Native reference"
+            m.burst.desc.Text=hub.cfg.assist.shieldMotion and "Local phase target" or "Stock reference"
         end
         if m.ramp then
             m.ramp.value.Text=hub.cfg.assist.shieldMotion and "3s?" or "4s"

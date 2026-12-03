@@ -147,7 +147,7 @@ local function copy(t) local c={} for k,v in pairs(t) do c[k]=v end return c end
 -- sideways drift or a correction overwritten by the next native render.
 local function nativeRenderer(hub,character,root,velocity,sequence,speed)
     local remotes=hub.S.Replicated.children.Remotes.children.Items.children["Riot Shield"]
-    local upvalues={[1]=true,[2]=root,[5]=velocity,[8]=4,[9]=10,[10]=17,[12]=3,[15]=22,
+    local upvalues={[1]=true,[2]=root,[5]=velocity,[7]=hub.shieldCharge.rush.ackAt,[8]=4,[9]=10,[10]=17,[12]=3,[15]=22,
         [16]=character.children.Humanoid,[17]=root.CFrame.LookVector,
         [28]=remotes.children.WallContact,[29]=character,[30]=sequence}
     local render=function()
@@ -173,8 +173,8 @@ check(ShieldMotion.cooldownSeconds(50)==50,"server cooldown retained")
 check(ShieldMotion.cooldownSeconds(0)==0,"zero cooldown valid")
 check(ShieldMotion.cooldownSeconds(-1)==nil and ShieldMotion.cooldownSeconds(601)==nil,"invalid cooldown rejected")
 check(ShieldMotion.cooldownSeconds(0/0)==nil and ShieldMotion.cooldownSeconds(math.huge)==nil,"nonfinite cooldown rejected")
-check(ShieldMotion.burstEvidence(3.147)=="server-stop-too-early","rc26 duration remains too short")
-check(ShieldMotion.burstEvidence(4.05)=="extended-client-duration-observed","long receive interval is not timer proof")
+check(ShieldMotion.burstEvidence(3.147)=="receipt-before-requested-window","short receipt does not identify stop origin")
+check(ShieldMotion.burstEvidence(4.05)=="receipt-interval-only","long receive interval is not timer proof")
 check(ShieldMotion.referenceAge({requestAt=5,ackAt=5.12,ended=false},6.2)>1.19
     and ShieldMotion.referenceAge({ackAt=5,ended=true},6)==nil,
     "native reference progress uses request age and never extends after stop")
@@ -186,8 +186,8 @@ local hub,char,root,charge,wallContact,tween=makeHub()
 check(hub.shieldCharge.config.STUN_READY_TIME==1.5 and hub.shieldCharge.config.RAMP_TIME==3
     and hub.shieldCharge.config.CHARGE_TIME==4,"real native table patch applies distinct requested timings")
 local c,data=constraint(root,10)
-local refs={character=char,root=root,constraint=c,charge=charge,wallContact=wallContact,tween=tween}
-local gu={[1]=true,[5]=3,[6]=charge,[7]=char,[8]=3}
+local refs={character=char,root=root,constraint=c,charge=charge,wallContact=wallContact,tween=tween,sequence=3,rushStartedAt=0}
+local gu={[1]=true,[4]=0,[5]=3,[6]=charge,[7]=char,[8]=3}
 local slots=ShieldMotion.selectNativeSlots(guardConstants,"RiotShieldClient",gu,refs)
 check(slots and #slots==1 and slots[1].index==5,"readiness slot selected when serial ALSO equals three")
 gu[5]=1.5
@@ -253,7 +253,7 @@ clock=55.147 hub.shieldCharge:onStop("charged",char,2,clock)
 local status=hub.shieldCharge:status()
 check(math.abs(status.observedBurstSeconds-3.147)<.00001,"burst interval measured from matched native Charge")
 check(status.requestedBurstSeconds==4 and status.burstVerifiedByServer==false,"requested four seconds never fakes confirmation")
-check(status.burstEvidence=="server-stop-too-early","too-short burst status is explicit")
+check(status.burstEvidence=="receipt-before-requested-window","short receipt status does not invent its cause")
 
 local testHub,testChar,testRoot,testCharge,testWall,testTween=makeHub()
 local native,nativeData
@@ -269,9 +269,10 @@ stopFn=function(reason)
     introspection[stopFn].upvalues[6]=false
 end
 introspection[guardFn]={source="RiotShieldClient",constants=guardConstants,
-    upvalues={[1]=true,[5]=3,[6]=testCharge,[7]=testChar,[8]=3}}
+    upvalues={[1]=true,[4]=100.05,[5]=3,[6]=testCharge,[7]=testChar,[8]=3}}
 introspection[renderFn]={source="RiotShieldClient",constants=renderConstants,
-    upvalues={[1]=true,[2]=testRoot,[3]=stopFn,[5]=native,[8]=4,[9]=10,[10]=17,[12]=3,[15]=22,
+    upvalues={[1]=true,[2]=testRoot,[3]=stopFn,[5]=native,[7]=100.05,[8]=4,[9]=10,[10]=17,[12]=3,[15]=22,
+        [16]=testChar.children.Humanoid,[17]=testRoot.CFrame.LookVector,
         [28]=testWall,[29]=testChar,[30]=3}}
 introspection[cueFn]={source="RiotShieldClient",constants=cueConstants,upvalues={[4]=testRoot,[5]=3,[6]=testTween}}
 introspection[stopFn]={source="RiotShieldClient",constants=stopConstants,upvalues={[2]=testChar,[6]=true,[21]=testRoot}}
@@ -491,33 +492,33 @@ check(carryNo.shieldCharge.serverStunCount==1
     "real stun receipt is distinct from a rescue")
 carryHub.scope:destroy() carryNo.scope:destroy() staleHub.scope:destroy() safetyHub.scope:destroy()
 
--- An early matched server receipt requires an active readiness patch
--- applied before the requested 1.5s window. Two different rushes are needed
--- before altering the real native readiness indicator. No local readback
--- alone qualifies as a server-proven shortened timer.
+-- Latched booleans and under-three receipts outside the selected window never
+-- substitute for current native readback or authorize a competing GUI writer.
 local timingHub,timingChar,timingRoot=makeHub()
 clock=900 timingHub.shieldCharge:onOutgoing("rush",{timingChar,81})
 timingHub.shieldCharge:onResult(true,50,timingChar,81,900.05)
 local first=timingHub.shieldCharge.rush
 first.readyPatched=true first.readyPatchAt=900.17
 clock=901.90 timingHub.shieldCharge:onStop("killerstun",timingChar,81,clock)
-check(timingHub.shieldCharge:status().eligibleEarlyStunReceipts==1
+check(timingHub.shieldCharge:status().eligibleEarlyStunReceipts==0
+    and timingHub.shieldCharge:status().underThreeStunReceipts==1
     and not timingHub.shieldCharge:status().nativeEarlyGradientEnabled,
-    "first timely early server killerstun does not prematurely accelerate native bar")
+    "a 1.9-second receipt does not certify the selected 1.5-second window")
 clock=910 timingHub.shieldCharge:onOutgoing("rush",{timingChar,82})
 timingHub.shieldCharge:onResult(true,50,timingChar,82,910.05)
 local secondEarly=timingHub.shieldCharge.rush
 secondEarly.readyPatched=true secondEarly.readyPatchAt=910.11
 clock=911.8 timingHub.shieldCharge:onStop("killerstun",timingChar,82,clock)
-check(timingHub.shieldCharge:status().eligibleEarlyStunReceipts==2
-    and timingHub.shieldCharge:status().nativeEarlyGradientEnabled,
-    "repeated timely matched native early stun is needed for corrected real gradient")
+check(timingHub.shieldCharge:status().eligibleEarlyStunReceipts==0
+    and timingHub.shieldCharge:status().underThreeStunReceipts==2
+    and not timingHub.shieldCharge:status().nativeEarlyGradientEnabled,
+    "repeating out-of-window receipts cannot promote selected timing evidence")
 clock=920 timingHub.shieldCharge:onOutgoing("rush",{timingChar,83})
 timingHub.shieldCharge:onResult(true,50,timingChar,83,920.05)
 local late=timingHub.shieldCharge.rush
 late.readyPatched=true late.readyPatchAt=921.8
 clock=922.2 timingHub.shieldCharge:onStop("killerstun",timingChar,83,clock)
-check(timingHub.shieldCharge:status().eligibleEarlyStunReceipts==2
+check(timingHub.shieldCharge:status().eligibleEarlyStunReceipts==0
     and not timingHub.shieldCharge:status().lastTimingOutcome.patchedBeforeTarget,
     "patch after 1.5 seconds cannot be credited with a shorter native stun")
 clock=930 timingHub.shieldCharge:onOutgoing("rush",{timingChar,84})
@@ -526,16 +527,16 @@ local burstAttempt=timingHub.shieldCharge.rush
 burstAttempt.burstPatched=true burstAttempt.burstPatchAt=930.3
 clock=931 timingHub.shieldCharge:onOutgoing("charge",{timingChar,84})
 clock=935.12 timingHub.shieldCharge:onStop("charged",timingChar,84,clock)
-check(timingHub.shieldCharge:status().extendedBurstCandidates==1
+check(timingHub.shieldCharge:status().extendedBurstCandidates==0
     and timingHub.shieldCharge:status().burstVerifiedByServer==false,
-    "a 4-second observed stop with patch-before-Charge is a candidate not server timer proof")
+    "a 4-second receipt with only a latched patch flag is not active burst evidence")
 clock=940 timingHub.shieldCharge:onOutgoing("rush",{timingChar,85})
 timingHub.shieldCharge:onResult(true,50,timingChar,85,940.05)
 local untimelyBurst=timingHub.shieldCharge.rush
 clock=941 timingHub.shieldCharge:onOutgoing("charge",{timingChar,85})
 untimelyBurst.burstPatched=true untimelyBurst.burstPatchAt=941.5
 clock=945.1 timingHub.shieldCharge:onStop("charged",timingChar,85,clock)
-check(timingHub.shieldCharge:status().extendedBurstCandidates==1
+check(timingHub.shieldCharge:status().extendedBurstCandidates==0
     and not timingHub.shieldCharge:status().lastBurstPatchReady,
     "a burst patched after native Charge cannot count as genuine extended evidence")
 timingHub.scope:destroy()
