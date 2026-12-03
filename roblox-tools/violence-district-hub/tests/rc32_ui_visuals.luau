@@ -122,6 +122,38 @@ test("viewport geometry fits minimum and maximum sizes",function()
 end)
 
 hub.ui=Ui.mount(hub,Config)
+test("native vs client timing bars stay separate and vanish after a server stop",function()
+    check(hub.ui.timingHud and not hub.ui.timingHud.Visible,
+        "new dual reference HUD must be hidden outside native rush")
+    hub.cfg.assist.shieldCharge=true
+    hub.cfg.assist.shieldChargeSeconds=1.5
+    hub.ui.window.Visible=false
+    local a={ackAt=1,requestAt=.9,character=F.player.Character,ended=false}
+    local report={stunReferenceAge=1.2,activeNativeGatePatched=true}
+    hub.shieldCharge={rush=a,status=function() return report end}
+    hub.ui:updateTimingHud()
+    check(hub.ui.timingHud.Visible and hub.ui.timingTitle.Text:find("STUN",1,true),
+        "dual reference indicator missing during native accepted shield rush")
+    check(math.abs(hub.ui.timingNativeFill.Size.X.Scale-.4)<.001
+        and math.abs(hub.ui.timingLocalFill.Size.X.Scale-.8)<.001,
+        "native 3s and local 1.5s progress must never be represented as the same bar")
+    check(hub.ui.timingCaption.Text:find("PATCHED LOCALLY",1,true)
+        and hub.ui.timingCaption.Text:find("GAME REF 3s",1,true),
+        "stun UI must disclose reference and patch-only status")
+    hub.cfg.assist.shieldMotion=true
+    report.activeBurstAge=2.1
+    hub.ui:updateTimingHud()
+    check(hub.ui.timingTitle.Text:find("CHARGED BURST",1,true)
+        and math.abs(hub.ui.timingNativeFill.Size.X.Scale-.7)<.001
+        and math.abs(hub.ui.timingLocalFill.Size.X.Scale-.525)<.001,
+        "charged burst local 4s request must remain separate from native 3s")
+    a.ended=true hub.ui:updateTimingHud()
+    check(not hub.ui.timingHud.Visible,
+        "timing HUD must disappear on native RushStop and never imply continued stun readiness")
+    hub.shieldCharge=nil
+    hub.cfg.assist.shieldCharge=false hub.cfg.assist.shieldMotion=false
+    hub.ui.window.Visible=true
+end)
 test("Q pursuit HUD is in-match-only, reflects lock and carry, and hides immediately",function()
     check(hub.ui.homingHud and hub.ui.homingHud.Visible==false,
         "Q HUD should never display before physical hold")
@@ -223,7 +255,7 @@ test("requested experimental settings never masquerade as confirmed",function()
     check(Ui.assistState(hub,{"assist","shieldMotion"})=="TEST","local patch looked server confirmed")
     page("Shield") hub.ui:updateLive()
     check(hub.ui.shieldMotionLabel.Text:find("3.147",1,true)
-        and hub.ui.shieldEvidenceLabel.Text:find("Server killerstun receipts: 0",1,true),
+        and hub.ui.shieldEvidenceLabel.Text:find("Server stuns: 0",1,true),
         "duration mistaken for actual server stun")
     check(hub.ui.shieldImpactLabel.Text:find("no verified",1,true),
         "unknown carry release wrongly marked successful")
