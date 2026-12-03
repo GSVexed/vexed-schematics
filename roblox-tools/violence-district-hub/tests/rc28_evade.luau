@@ -1,0 +1,44 @@
+local Evade = assert(loadstring(EVADE))()
+local count=0
+local function verify(ok,reason) check(ok,reason) count+=1 end
+local function frame(kx,kz)
+ return {player={x=0,z=0},killer={x=kx,z=kz},velocity={x=0,z=-2},
+ manual={x=0,z=1},hasManual=true,speed=14,latency=.07}
+end
+local safe=function() return false end
+local ground=function() return true end
+verify(Evade.choose({})==nil,"invalid observations fail closed")
+verify(Evade.choose(frame(0,70))==nil,"distant killer cannot drive movement")
+local a=Evade.choose(frame(0,-9),safe,ground)
+verify(a and type(a.direction)=="table","visible threat yields route")
+verify(a.queries<=20,"spatial query budget")
+local blockedLeft=function(x,z,nx,nz) return nx<-.02 end
+local b=Evade.choose(frame(0,-9),blockedLeft,ground)
+verify(b and b.queries<=20,"blocked side yields a safe route")
+verify(not b.mode:find("left",1,true) or b.mode=="manual" or b.mode=="escape","blocked-left fallback")
+local noFloor=function() return false end
+verify(Evade.choose(frame(0,-9),safe,noFloor)==nil,"all ledge routes fail closed")
+local alwaysWall=function() return true end
+verify(Evade.choose(frame(0,-9),alwaysWall,ground)==nil,"all walls fail closed")
+local headingX,headingZ=Evade.heading("spin-left",{x=0,z=1},{x=0,z=1},.66)
+verify(math.abs(headingX)<.0001 and math.abs(headingZ-1)<.0001,"spin completes direction cycle")
+local c={GetMoveVector=function() return "W" end}
+local wrapper,method=Evade.attach(c,function() return "evade" end)
+verify(c:GetMoveVector()=="evade","wrapper feeds native consumer")
+wrapper() verify(c:GetMoveVector()=="W","owned wrapper restores original")
+local inherited=setmetatable({}, {__index={GetMoveVector=function() return "native" end}})
+local undo=Evade.attach(inherited,function() return "assist" end)
+verify(inherited:GetMoveVector()=="assist","inherited method may be wrapped")
+undo()
+verify(rawget(inherited,"GetMoveVector")==nil and inherited:GetMoveVector()=="native","inherited method restored without shadow")
+local foreign={GetMoveVector=function() return "original" end}
+local own=Evade.attach(foreign,function() return "wrapped" end)
+foreign.GetMoveVector=function() return "foreign" end
+own()
+verify(foreign:GetMoveVector()=="foreign","foreign patch not overwritten")
+local throwing={GetMoveVector=function() return "native" end}
+local stop=Evade.attach(throwing,function() error("unavailable") end)
+verify(throwing:GetMoveVector()=="native","provider failure returns original")
+stop()
+verify(Evade.attach({},function() end)==nil,"unsupported controller rejected")
+print("VD_RC28_EVADE_BEHAVIOR=PASS_"..count)

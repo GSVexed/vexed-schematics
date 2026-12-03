@@ -1,0 +1,448 @@
+-- Adaptive Evade rc28. Survivor-only, physical hold Q; no remote, position or speed writes.
+-- Local path estimates are not server hit validation. Original native controller
+-- movement is returned on release, uncertainty or loss of ownership.
+local Evade = {}
+local TAU = math.pi * 2
+local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
+local function unit(x,z)
+    local m=math.sqrt(x*x+z*z)
+    if not finite(m) or m<.0001 then return 0,0,0 end
+    return x/m,z/m,m
+end
+local function rotate(x,z,a)
+    local c,s=math.cos(a),math.sin(a)
+    return x*c-z*s,x*s+z*c
+end
+local function modeHeading(mode,manual,away,phase)
+    local ax,az=away.x,away.z
+    local mx,mz=manual.x,manual.z
+    if mode=="manual" then return mx,mz end
+    if mode=="escape" then return ax,az end
+    local left=mode:sub(-4)=="left"
+    local sign=left and 1 or -1
+    if mode:sub(1,4)=="step" then return rotate(ax,az,sign*math.pi*.50) end
+    if mode:sub(1,3)=="arc" then
+        return rotate(ax,az,sign*(.35+math.min(math.max(phase,0),.4)*3))
+    end
+    if mode:sub(1,4)=="spin" then
+        return rotate(ax,az,sign*TAU*math.min(math.max(phase,0)/.66,1))
+    end
+    if mode:sub(1,7)=="reverse" then
+        return rotate(ax,az,sign*(phase<.16 and 1.4 or -.85))
+    end
+    return ax,az
+end
+Evade.heading=modeHeading
+local MODES={"escape","manual","step-left","step-right","arc-left","arc-right",
+    "reverse-left","reverse-right","spin-left","spin-right"}
+-- Pure, deterministic route evaluator. Probe callbacks must never run inside
+-- the native GetMoveVector hook. All comparisons use bounded 2-D positions.
+function Evade.choose(ctx, blocked, grounded)
+    if type(ctx)~="table" or type(ctx.player)~="table" or type(ctx.killer)~="table"
+        or not finite(ctx.player.x) or not finite(ctx.player.z)
+        or not finite(ctx.killer.x) or not finite(ctx.killer.z) then return nil,"invalid-observation" end
+    local towardsX,towardsZ,distance=unit(ctx.killer.x-ctx.player.x,ctx.killer.z-ctx.player.z)
+    if distance<.1 or distance>38 then return nil,"no-immediate-threat" end
+    local away={x=-towardsX,z=-towardsZ}
+    local manual=ctx.manual or {}
+    local mx,mz,magnitude=unit(manual.x or 0,manual.z or 0)
+    if magnitude<.08 then mx,mz=away.x,away.z end
+    local preferred={x=mx,z=mz}
+    local velocity=ctx.velocity or {}
+    local vx,vz=unit(velocity.x or 0,velocity.z or 0)
+    local speed=finite(ctx.speed) and math.clamp(ctx.speed,5,21) or 12
+    local kspeed=finite(velocity.x) and finite(velocity.z) and math.min(math.sqrt(velocity.x^2+velocity.z^2),36) or 0
+    vx,vz=vx*kspeed,vz*kspeed
+    local reach=(ctx.windup==true and 10.5 or 8.5)+math.clamp(ctx.latency or .08,0,.3)*math.min(kspeed+speed,35)
+    local count=4
+    local candidates={}
+    local continuing=ctx.previous
+    for _,mode in ipairs(MODES) do
+        if not (mode:sub(1,4)=="spin" and (ctx.spinCooldown or 0)>0 and continuing~=mode) then
+            local phase=(mode==continuing and (ctx.phase or 0) or 0)
+            local x,z=ctx.player.x,ctx.player.z
+            local score=0
+            local segments={}
+            for step=1,count do
+                local t=step*.1
+                local dx,dz=modeHeading(mode,preferred,away,phase+t)
+                local nx,nz=x+dx*speed*.080,z+dz*speed*.080
+                local kx,kz=ctx.killer.x+vx*t,ctx.killer.z+vz*t
+                local separation=math.sqrt((nx-kx)^2+(nz-kz)^2)
+                local danger=math.max(0,(reach+5-separation)/(reach+5))
+                score+=20*danger*danger*(step<=2 and 1.4 or 1)
+                segments[#segments+1]={x=x,z=z,nx=nx,nz=nz}
+                x,z=nx,nz
+            end
+            local endDistance=math.sqrt((x-(ctx.killer.x+vx*.4))^2+(z-(ctx.killer.z+vz*.4))^2)
+            score-=math.min(35,endDistance)*.21
+            local dx,dz=modeHeading(mode,preferred,away,phase+.1)
+            score+=math.max(0,1-(mx*dx+mz*dz))*(ctx.hasManual and 1.5 or .35)
+            if mode:sub(1,4)=="spin" then
+                score+=1.6
+                if ctx.windup and distance<15 then score-=1.5 end
+            end
+            if mode:sub(1,7)=="reverse" then score+=.75 end
+            if continuing==mode then score-=.55 end
+            candidates[#candidates+1]={mode=mode,score=score,segments=segments,
+                endX=x,endZ=z,phase=phase,away=away,manual=preferred,distance=distance}
+        end
+    end
+    table.sort(candidates,function(a,b)
+        if a.score==b.score then return a.mode<b.mode end
+        return a.score<b.score
+    end)
+    local best,queries=nil,0
+    local evaluated=0
+    -- Only the top four plus the last committed route are geometrically checked.
+    local checked={}
+    for index,entry in ipairs(candidates) do
+        if evaluated>=4 and entry.mode~=continuing then continue end
+        checked[entry.mode]=true
+        evaluated+=1
+        local pass=true
+        if type(blocked)=="function" then
+            for _,segment in ipairs(entry.segments) do
+                if queries>=20 then pass=false break end
+                queries+=1
+                if blocked(segment.x,segment.z,segment.nx,segment.nz)~=false then
+                    pass=false break
+                end
+            end
+        end
+        if pass and type(grounded)=="function" then
+            if queries>=20 then pass=false else
+                queries+=1
+                pass=grounded(entry.endX,entry.endZ)==true
+            end
+        end
+        if pass and (not best or entry.score<best.score) then best=entry end
+    end
+    if not best then return nil,"no-clear-route",queries end
+    local dx,dz=modeHeading(best.mode,best.manual,best.away,best.phase)
+    best.direction={x=dx,z=dz}
+    best.queries=queries
+    return best,nil,queries
+end
+-- Identity-safe adapter: an inherited method must be restored as inherited,
+-- and a foreign replacement must never be overwritten on unload.
+function Evade.attach(controller,provider)
+    if type(controller)~="table" or type(provider)~="function" then return nil end
+    local original=controller.GetMoveVector
+    if type(original)~="function" then return nil end
+    local owned=rawget(controller,"GetMoveVector")
+    local alive=true
+    local wrapper=function(receiver,...)
+        local native=original(receiver,...)
+        if not alive then return native end
+        local ok,candidate=pcall(provider,native)
+        if ok and candidate~=nil then return candidate end
+        return native
+    end
+    local ok=pcall(function() controller.GetMoveVector=wrapper end)
+    if not ok or rawget(controller,"GetMoveVector")~=wrapper then return nil end
+    local function restore()
+        if not alive then return end
+        alive=false
+        if rawget(controller,"GetMoveVector")==wrapper then
+            pcall(function() rawset(controller,"GetMoveVector",owned) end)
+        end
+    end
+    return restore,wrapper
+end
+local function down(input,key)
+    local ok,value=pcall(input.IsKeyDown,input,key)
+    return ok and value==true
+end
+local ACTION_FLAGS={"isVaulting","isSliding","isDroppingPallet","isRepairing","isHealing",
+    "isUnhooking","isExiting","isInteracting","isStunned"}
+local function blockedAction(character)
+    local context=character:FindFirstChild("CheckInterractable")
+    for _,source in ipairs({character,context}) do
+        if source then
+            for _,flag in ipairs(ACTION_FLAGS) do
+                if source:GetAttribute(flag)==true then return flag end
+            end
+        end
+    end
+    if character:GetAttribute("Crouching")==true or character:GetAttribute("Crouchingserver")==true then return "crouching" end
+    if character:GetAttribute("IsCarried")==true or character:GetAttribute("IsHooked")==true
+        or character:GetAttribute("Trapped")==true then return "restrained" end
+    return nil
+end
+local function goodPart(x)
+    return x and x.Parent and x:IsA("BasePart")
+end
+function Evade.mount(hub)
+    local S,scope=hub.S,hub.scope:child()
+    local self={scope=scope,enabled=false,down=false,nextAt=0,nextBind=0,
+        output=nil,outputAt=0,statusText="Armed",reason="idle",lastStatus="",
+        controls=nil,controller=nil,restore=nil,scanning=false,track=nil,
+        mode=nil,modeAt=0,spinCooldownAt=0,root=nil,damageConnection=nil,
+        stats={holds=0,decisions=0,obstacleQueries=0,blocked=0,damageDuringHold=0,modes={}}}
+    local function emit(stage,detail)
+        if self.lastStatus~=stage then
+            self.lastStatus=stage
+            hub:record("evade.state",{state=stage,detail=detail},false)
+        end
+    end
+    local function neutral(reason,requirePress)
+        self.output,self.outputAt=nil,0
+        self.mode,self.modeAt=nil,0
+        self.reason=reason or "idle"
+        self.statusText=(reason=="idle" and "Armed" or "Paused: "..self.reason)
+        if requirePress then self.down=false end
+        emit(self.statusText)
+    end
+    function self:detach(reason,requirePress)
+        if self.restore then self.restore() end
+        self.restore,self.controller=nil,nil
+        neutral(reason,requirePress)
+    end
+    local function focusReady()
+        return hub.active and hub.cfg.assist.adaptiveEvade and hub:roundActive()
+            and Rules.role(hub.player)=="survivors" and hub:isFocused()
+            and not hub.cfg.menuVisible and not hub.inputBlocked
+            and not S.Input:GetFocusedTextBox() and not (hub.ui and hub.ui.capturing)
+            and not (hub.cursor and hub.cursor.nativeMenu and hub.cursor.nativeMenu())
+            and hub.cfg.menuKey~="Q"
+    end
+    local function isBusy(character,root,humanoid)
+        if not focusReady() then return "input-or-role" end
+        if not self.down or not down(S.Input,Enum.KeyCode.Q) then return "not-held" end
+        if not character or not character.Parent or not goodPart(root) or not humanoid
+            or humanoid.Health<=0 or humanoid.Sit or humanoid.PlatformStand then return "character" end
+        if root.Anchored then return "anchored" end
+        if humanoid.FloorMaterial==Enum.Material.Air then return "airborne" end
+        local state=humanoid:GetState()
+        if state==Enum.HumanoidStateType.Dead or state==Enum.HumanoidStateType.Physics
+            or state==Enum.HumanoidStateType.Ragdoll or state==Enum.HumanoidStateType.Seated then return "native-motion" end
+        local a=hub.actionOwner
+        if a and a.untilAt>os.clock() then return "action-"..tostring(a.kind) end
+        if hub.pallet and hub.pallet.pending then return "pallet" end
+        if hub.parry and hub.parry.pending then return "parry" end
+        if hub.abyssCrouch and (hub.abyssCrouch.ownPress or hub.abyssCrouch.startedByHub) then return "crouch-assist" end
+        if hub.player:GetAttribute("TofAimZoom")==true or hub.assist and hub.assist.flashPart then return "aiming" end
+        local rush=hub.shieldCharge and hub.shieldCharge.rush
+        if (rush and not rush.ended) or root:FindFirstChild("RushVelocity") then return "shield" end
+        return blockedAction(character)
+    end
+    local function getControls()
+        if self.scanning or not scope.alive then return end
+        self.scanning=true
+        task.spawn(function()
+            local scripts=hub.player:FindFirstChild("PlayerScripts")
+            local module=scripts and scripts:FindFirstChild("PlayerModule")
+            if module and module:IsA("ModuleScript") then
+                local ok,playerModule=pcall(require,module)
+                if ok and type(playerModule)=="table" and type(playerModule.GetControls)=="function" then
+                    local got,controls=pcall(playerModule.GetControls,playerModule)
+                    if got and type(controls)=="table" then self.controls=controls end
+                end
+            end
+            self.scanning=false
+        end)
+    end
+    function self:attachCurrent(now)
+        local controls=self.controls
+        if not controls then
+            if now>=self.nextBind then self.nextBind=now+1 getControls() end
+            return false
+        end
+        local controller=controls.activeController
+        if type(controller)~="table" or type(controller.GetMoveVector)~="function"
+            or S.Input.KeyboardEnabled~=true then return false end
+        -- Never wrap a gamepad/touch controller. Keyboard identity is verified
+        -- when exposed; otherwise physical Q and keyboard availability gate use.
+        local registry=controls.controllers
+        if type(registry)=="table" then
+            local keyboard=registry[Enum.UserInputType.Keyboard] or registry.Keyboard
+            if keyboard and keyboard~=controller then return false end
+        end
+        if self.controller~=controller then
+            self:detach("controller-changed",self.controller~=nil)
+            local restore=Evade.attach(controller,function(original)
+                if not self.down or not focusReady() or self.controller~=controller
+                    or not self.output or os.clock()-self.outputAt>.15 then return nil end
+                return self.output
+            end)
+            if not restore then return false end
+            self.restore,self.controller=restore,controller
+        end
+        return true
+    end
+    local function target(now,localRoot)
+        local nearest,nearestD=nil,38
+        for _,p in ipairs(S.Players:GetPlayers()) do
+            if p~=hub.player and Rules.role(p)=="killer" then
+                local character=p.Character
+                local root=character and character:FindFirstChild("HumanoidRootPart")
+                local hum=character and character:FindFirstChildOfClass("Humanoid")
+                if goodPart(root) and hum and hum.Health>0 then
+                    local delta=root.Position-localRoot.Position
+                    local d=Vector3.new(delta.X,0,delta.Z).Magnitude
+                    if d<nearestD and math.abs(delta.Y)<9 then nearest,nearestD={character=character,root=root},d end
+                end
+            end
+        end
+        if not nearest then self.track=nil return nil end
+        local position=nearest.root.Position
+        local last=self.track
+        local velocity=nearest.root.AssemblyLinearVelocity
+        local vx,vz=velocity.X,velocity.Z
+        if last and last.root==nearest.root and now-last.at>.025 and now-last.at<.4 then
+            local elapsed=now-last.at
+            local sx,sz=(position.X-last.x)/elapsed,(position.Z-last.z)/elapsed
+            if finite(sx) and finite(sz) and sx*sx+sz*sz<3600 then
+                vx,vz=(vx+sx)*.5,(vz+sz)*.5
+            end
+        end
+        self.track={root=nearest.root,x=position.X,z=position.Z,at=now}
+        if not finite(vx) or not finite(vz) then vx,vz=0,0 end
+        local morph=nearest.character:GetAttribute("MorphedKiller")
+        local windup=false
+        if morph=="Abysswalker" and now>=(self.nextCue or 0) then
+            self.nextCue=now+.1
+            local hum=nearest.character:FindFirstChildOfClass("Humanoid")
+            local animator=hum and hum:FindFirstChildOfClass("Animator")
+            if animator then
+                local ok,tracks=pcall(animator.GetPlayingAnimationTracks,animator)
+                if ok then
+                    for _,track in ipairs(tracks) do
+                        local animation=track.Animation
+                        local id=animation and tostring(animation.AnimationId):match("(%d+)$")
+                        if id=="100014992013740" and track.IsPlaying then
+                            self.cueUntil=now+.16 break
+                        end
+                    end
+                end
+            end
+        end
+        windup=(self.cueUntil or 0)>now and morph=="Abysswalker"
+        return {x=position.X,z=position.Z,vx=vx,vz=vz,morph=morph,windup=windup}
+    end
+    local function basis()
+        local camera=S.Workspace.CurrentCamera
+        if not camera then return nil end
+        local right=camera.CFrame.RightVector
+        local forward=camera.CFrame.LookVector
+        local rx,rz,rm=unit(right.X,right.Z)
+        local fx,fz,fm=unit(forward.X,forward.Z)
+        if rm==0 or fm==0 then return nil end
+        -- Orthogonal horizontal camera basis avoids pitch-induced slow vectors.
+        fx,fz=-rz,rx
+        if fx*forward.X+fz*forward.Z<0 then fx,fz=-fx,-fz end
+        return {rx=rx,rz=rz,fx=fx,fz=fz}
+    end
+    local function geometry(character,root)
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={character}
+        params.IgnoreWater=true
+        pcall(function() params.RespectCanCollide=true end)
+        local originY=root.Position.Y+1.25
+        local queries=0
+        local function obstruction(x,z,nx,nz)
+            if queries>=20 then return true end
+            queries+=1
+            local delta=Vector3.new(nx-x,0,nz-z)
+            if delta.Magnitude<.05 then return false end
+            local ok,result=pcall(S.Workspace.Blockcast,S.Workspace,CFrame.new(x,originY,z),
+                Vector3.new(2,2.5,2),delta,params)
+            return not ok or result~=nil
+        end
+        local function floor(x,z)
+            if queries>=20 then return false end
+            queries+=1
+            local ok,result=pcall(S.Workspace.Raycast,S.Workspace,
+                Vector3.new(x,root.Position.Y+2,z),Vector3.new(0,-7,0),params)
+            return ok and result~=nil
+        end
+        return obstruction,floor
+    end
+    function self:step(now)
+        if not scope.alive or not hub.active then return end
+        if not self.down then
+            if self.controller then self:detach("idle") end
+            self.statusText=hub.cfg.assist.adaptiveEvade and "Armed · hold Q" or "OFF"
+            return
+        end
+        if not focusReady() then self:detach("input-or-role",true) return end
+        local character=hub.player.Character
+        local root=character and character:FindFirstChild("HumanoidRootPart")
+        local hum=character and character:FindFirstChildOfClass("Humanoid")
+        local why=isBusy(character,root,hum)
+        if why=="shield" then self:detach("shield",true) return end
+        if why then neutral(why) return end
+        if not self:attachCurrent(now) then
+            neutral("keyboard-controller-unavailable") return
+        end
+        if now<self.nextAt then return end
+        self.nextAt=now+.05
+        local controls=self.controls
+        local native
+        -- Call the original getter directly, not the wrapped getter.
+        local controller=self.controller
+        local restore=self.restore
+        if not controller or not restore then neutral("controller") return end
+        local ok,input=pcall(controls.GetMoveVector,controls)
+        if not ok or typeof(input)~="Vector3" then neutral("native-input") return end
+        native=input
+        local b=basis()
+        if not b then neutral("camera") return end
+        local manual={x=b.rx*native.X-b.fx*native.Z,z=b.rz*native.X-b.fz*native.Z}
+        local obs=target(now,root)
+        if not obs then neutral("no-visible-killer") return end
+        local lastMode=self.mode
+        local previous=now-self.modeAt
+        if lastMode and previous>.75 then
+            if lastMode:sub(1,4)=="spin" then self.spinCooldownAt=now+.65 end
+            lastMode=nil
+        end
+        local block,ground=geometry(character,root)
+        local choice,reason,queries=Evade.choose({
+            player={x=root.Position.X,z=root.Position.Z},
+            killer={x=obs.x,z=obs.z},velocity={x=obs.vx,z=obs.vz},
+            manual=manual,hasManual=math.sqrt(manual.x^2+manual.z^2)>.1,
+            speed=math.min(hum.WalkSpeed,18),windup=obs.windup,
+            previous=lastMode,phase=lastMode and previous or 0,
+            spinCooldown=math.max(0,self.spinCooldownAt-now),latency=.075
+        },block,ground)
+        self.stats.obstacleQueries+=queries or 0
+        if not choice then neutral(reason or "no-safe-route") self.stats.blocked+=1 return end
+        if choice.mode~=self.mode then
+            self.mode=choice.mode self.modeAt=now
+            self.stats.modes[choice.mode]=(self.stats.modes[choice.mode] or 0)+1
+        end
+        local away=choice.away
+        local dx,dz=modeHeading(self.mode,choice.manual,away,now-self.modeAt)
+        self.output=Vector3.new(dx*b.rx+dz*b.rz,0,-(dx*b.fx+dz*b.fz))
+        self.outputAt=now
+        self.stats.decisions+=1
+        local name=self.mode
+        self.statusText=name=="escape" and "Escaping" or name=="manual" and "Manual route" or
+            name:find("left",1,true) and "Evading left" or "Evading right"
+        self.reason=name
+        emit(self.statusText,{mode=name,observedMorph=type(obs.morph)=="string" and obs.morph or "unknown",
+            windup=obs.windup,obstacleChecks=queries})
+    end
+    function self:status()
+        return {enabled=hub.cfg.assist.adaptiveEvade==true,held=self.down,mode=self.mode,
+            state=self.statusText,reason=self.reason,experimental=true,stats=self.stats,
+            controllerOwned=self.restore~=nil}
+    end
+    scope:connect(S.Input.InputBegan,function(input,processed)
+        if processed or input.KeyCode~=Enum.KeyCode.Q or self.down or not focusReady() then return end
+        self.down=true self.nextAt=0 self.stats.holds+=1
+        self.statusText="Preparing movement" emit(self.statusText)
+    end)
+    scope:connect(S.Input.InputEnded,function(input)
+        if input.KeyCode==Enum.KeyCode.Q then self:detach("idle",true) end
+    end)
+    scope:connect(S.Input.WindowFocusReleased,function() self:detach("focus",true) end)
+    scope:connect(hub.player.CharacterRemoving,function() self:detach("character",true) self.track=nil end)
+    scope:connect(hub.player.CharacterAdded,function() self:detach("respawn",true) self.track=nil end)
+    scope:add(function() self:detach("unload",true) end)
+    return self
+end
+return Evade
