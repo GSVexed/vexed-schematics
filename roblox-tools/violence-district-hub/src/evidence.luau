@@ -3,8 +3,9 @@ local Evidence={}
 -- Narrow post-shield release guard. This never writes WalkSpeed directly:
 -- the original survivor controller decides its native desired speed.
 function Evidence.canRepairPostShield(state)
+    local earliest=type(state)=="table" and state.stopReason=="wall" and .85 or 1.15
     if type(state)~="table" or state.serverStopped~=true
-        or type(state.stopAge)~="number" or state.stopAge<1.15 or state.stopAge>8
+        or type(state.stopAge)~="number" or state.stopAge<earliest or state.stopAge>8
         or state.nativeConstraint or state.nativeSlow or state.locked
         or state.crouching or not state.moving or state.actionBusy
         or type(state.walkSpeed)~="number" or state.walkSpeed<0
@@ -168,6 +169,7 @@ function Evidence.mount(hub)
         local constraint=root:FindFirstChild("RushVelocity")
         local postShield=Evidence.canRepairPostShield({
             serverStopped=stopAge~=nil,stopAge=stopAge,
+            stopReason=rush and rush.endReason,
             nativeConstraint=constraint~=nil,nativeSlow=nativeSlow,
             locked=restricted or flags.Trapped or flags.Immobile
                 or flags.PaceCap~=nil or root:HasTag("doing action")
@@ -193,7 +195,9 @@ function Evidence.mount(hub)
             local locked=shieldBusy or flags.Rooted or flags.MovementLocked or flags.IsBeingHealed or flags.IsCarried or flags.IsHooked
                 or flags.Trapped or flags.Ragdolled or flags.Immobile or root.Anchored or root:HasTag("doing action")
                 or type(flags.PaceCap)=="number" and flags.PaceCap<=.1
-            if c and now-self.stall.at>.6 and now>=(self.nextRecovery or 0)
+            local wallRecovery=slowAfterShield and rush and rush.endReason=="wall"
+            local waitForStall=wallRecovery and .40 or .60
+            if c and now-self.stall.at>waitForStall and now>=(self.nextRecovery or 0)
                 and (hum.WalkSpeed<.1 or slowAfterShield)
                 and not locked and not nativeSlow
                 and not c.cantupdatespeed and not c.isVaulting and not c.isSlideingPallet

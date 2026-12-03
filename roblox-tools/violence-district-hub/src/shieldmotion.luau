@@ -1199,13 +1199,15 @@ function M.mount(hub)
         end
     end
     -- Two-phase, attempt-owned cleanup. First offer the exact native stop
-    -- closure a .25s grace interval. If the *same* constraint still exists
-    -- after .65s, remove only that stale local constraint. Never clear a
-    -- replacement object, active new rush or unrelated physics controller.
+    -- closure .25s normally (.18s after an accepted wall stop). If the
+    -- exact old controller remains .65s normally (.50s for a wall), remove
+    -- only that stale local constraint. Preserve native stun/slow locks.
     function o:cleanupStopped(now)
         local a=self.rush
+        local wallGrace=a and a.endReason=="wall"
+        local nativeGrace=wallGrace and .18 or .25
         if not a or not a.ended or not a.serverStopped or not a.ackAt or not a.endAt
-            or a.character~=hub.player.Character or now-a.endAt<.25
+            or a.character~=hub.player.Character or now-a.endAt<nativeGrace
             or (a.endReason~="wall" and a.endReason~="killerstun"
                 and a.endReason~="charged") then return end
         local root=a.character:FindFirstChild("HumanoidRootPart")
@@ -1240,7 +1242,8 @@ function M.mount(hub)
                     reason="No verified active native stop closure; awaiting stale-velocity grace"},true)
             end
         end
-        if a.staleCleanupChecked or now-a.endAt<.65 or not originalStillPresent() then return end
+        local staleGrace=wallGrace and .50 or .65
+        if a.staleCleanupChecked or now-a.endAt<staleGrace or not originalStillPresent() then return end
         a.staleCleanupChecked=true
         -- Destroy does not claim a server stun or alter the authoritative
         -- cooldown. It can only release a client-side velocity controller

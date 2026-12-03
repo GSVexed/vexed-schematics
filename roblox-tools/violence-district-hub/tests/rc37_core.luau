@@ -125,6 +125,16 @@ local recoveryContext={
 }
 check(Evidence.canRepairPostShield(recoveryContext),
     'matched postshield 2 studs/s crawling is a native-controller recovery candidate')
+local wallEarly=table.clone(recoveryContext)
+wallEarly.stopReason="wall" wallEarly.stopAge=.95
+check(Evidence.canRepairPostShield(wallEarly),
+    'confirmed wall stop permits earlier native-controller recovery')
+wallEarly.stopAge=.75
+check(not Evidence.canRepairPostShield(wallEarly),
+    'wall stop still enforces a bounded recovery grace')
+wallEarly.stopAge=.95 wallEarly.nativeSlow=true
+check(not Evidence.canRepairPostShield(wallEarly),
+    'legitimate wall-impact slow remains authoritative')
 for _,key in ipairs({'nativeConstraint','nativeSlow','locked','crouching','actionBusy'}) do
     local candidate=table.clone(recoveryContext)
     candidate[key]=true

@@ -286,15 +286,17 @@ function ShieldSteer.mount(hub)
             end
         end
 
-        -- Conservative +4% normal / +3% charged, capped by phase. The
-        -- server may reject or reconcile this local-only movement request.
-        local maxSpeed=charged and 23 or 18.2
+        -- Slight +7% normal-phase request (previously 4%), same +3% charged.
+        -- Root velocity is independently observed; the server can reconcile.
+        -- Never modify colliders, stop reasons or post-impact force.
+        local normalMultiplier=1.07
+        local maxSpeed=charged and 23 or 18.9
         local rampCorrectedSpeed
         local boosted=hub.cfg.assist.shieldSteer
-            and math.min(baseSpeed*(charged and 1.03 or 1.04),maxSpeed)
+            and math.min(baseSpeed*(charged and 1.03 or normalMultiplier),maxSpeed)
             or baseSpeed
-        -- rc21: request the native 10 -> 17 stud/s normal rush ramp over
-        -- 3 seconds, with the existing conservative 4% handling correction.
+        -- Preserve the native 10-to-17 ramp reference over 3 seconds with
+        -- a small forward request; server-accepted speed is not assumed.
         -- This affects a local RushVelocity constraint, not server ownership.
         if hub.cfg.assist.shieldSteer and hub.cfg.assist.shieldMotion and not charged then
             local activeRush=hub.shieldCharge and hub.shieldCharge.rush
@@ -306,11 +308,11 @@ function ShieldSteer.mount(hub)
             local age=accepted and math.max(0,now-activeRush.ackAt) or nil
             if age and age<=4.25 then
                 rampCorrectedSpeed=10+7*math.clamp(age/3,0,1)
-                boosted=math.min(math.max(baseSpeed,rampCorrectedSpeed)*1.04,maxSpeed)
+                boosted=math.min(math.max(baseSpeed,rampCorrectedSpeed)*normalMultiplier,maxSpeed)
             end
         end
-        -- Preserve the +4% normal / +3% charged forward correction all the
-        -- way to impact while native rush ownership remains valid.
+        -- Preserve bounded normal and charged requests only while the exact
+        -- native rush is active; stop processing immediately on a server stop.
         -- onServerStop irrevocably revokes both corrections; a separate,
         -- attempt-owned cleanup handles any stale post-stop native velocity.
         if not turned and math.abs(boosted-observedSpeed)<.025 then return end
@@ -352,6 +354,8 @@ function ShieldSteer.mount(hub)
             hub:record("shield.manual-turn",{nativeSpeed=baseSpeed,requestedSpeed=boosted,
                 errorDegrees=math.deg(yaw),addedDegrees=turned and math.deg(math.min(yaw,rate*dt)) or 0,
                 physicalSpeed=flat(root.AssemblyLinearVelocity).Magnitude,
+                requestedMinusPhysical=boosted-flat(root.AssemblyLinearVelocity).Magnitude,
+                normalMultiplier=not charged and normalMultiplier or nil,
                 charged=charged,qHoming=guided~=nil,
                 nativeHeadingSynchronized=turned,nativeControllerAvailable=nativeHeading~=nil,
                 lockTarget=guided and hub.shieldHoming.targetName or nil,

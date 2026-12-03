@@ -90,8 +90,8 @@ scenario("Q turns persist across the real native renderer",function()
     holdQ(hub)
     for _=1,32 do
         clock+=.025 render() hub.shieldSteer:step(clock)
-        check(math.abs(velocity.VectorVelocity.Magnitude-17.68)<.001,
-            "native speed reset never compounds the four-percent correction")
+        check(math.abs(velocity.VectorVelocity.Magnitude-18.19)<.001,
+            "native speed reset never compounds the seven-percent normal request")
     end
     render()
     local delta=enemyRoot.Position-root.Position

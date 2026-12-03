@@ -736,7 +736,7 @@ function Ui.mount(hub,Config)
                 {"assist","shieldHoming"},true)
             self.shieldHomingLabel=text(body,"Q: ARMED - hold during a native shield rush",
                 5,Y(212),505,19,10,C.mint,true)
-            addToggle(240,"Full-speed shield steering","Forward boost and sharp turns stay active near walls.",
+            addToggle(240,"Full-speed shield steering","Slightly faster normal ram; native wall stops stay authoritative.",
                 {"assist","shieldSteer"},true)
             addToggle(308,"Pickup save guide","Tracks the actual downed body for carried-survivor saves.",
                 {"assist","shieldGuide"},false)
