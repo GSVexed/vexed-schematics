@@ -154,6 +154,7 @@ function ShieldHoming.mount(hub)
                 else self.stats.noKiller+=1 end
                 resetTarget(blocked and "LINE OF SIGHT BLOCKED" or "NO KILLER IN RANGE")
                 self.nextScan=now+.075
+                return nil -- preserve the precise reason instead of overwriting it with TARGET LOST
             end
         end
         local enemy=self.target
