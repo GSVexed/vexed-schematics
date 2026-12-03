@@ -381,6 +381,13 @@ function M.mount(hub)
         if sequence==nil then return end
         if kind=="rush" then
             if M.matches(self.rush,character,sequence) and not self.rush.ended then return end
+            -- Request native timing inspection immediately without delaying
+            -- or replacing the game's actual outgoing Rush call.
+            if hub.cfg.assist.shieldCharge or hub.cfg.assist.shieldMotion then
+                self.scanRequested=true
+                self.nextGc=now
+                self.nextSlice=now
+            end
             local a=self:newAttempt(character,sequence,now,"outgoing")
             if M.canApply(self.rush,character,now) then self.pending=a else self.rush=a end
             self.last="Native rush requested; awaiting server"
@@ -437,7 +444,8 @@ function M.mount(hub)
         self.cooldownRaw,self.cooldownOrigin=cooldown,"RushResult argument 2"
         self.cooldownReceivedAt,self.nextCooldownSample=now,now
         self.cooldownSamples,self.firstBarFullAt,self.barSeenEmpty=0,nil,false
-        self.scanRequested,self.nextGc=true,now+.03
+        self.scanRequested,self.nextGc=true,now
+        self.nextSlice=now
         self.last="Server accepted rush; stun readiness unverified"
         if hub.shieldSteer and hub.shieldSteer.onAccepted then hub.shieldSteer:onAccepted(a,now) end
         hub:record("shield.early-rush-accepted",{attempt=a.id,target=a.target,sequenceKnown=true,
@@ -472,6 +480,8 @@ function M.mount(hub)
             hub:record("shield.burst-stop-feedback",{attempt=a.id,sinceNativeCharge=self.burstFinishedAge,
                 requestedDuration=a.burstTarget,sequenceMatched=true,
                 localBurstTimerPatched=a.burstPatched==true,
+                burstPatchBeforeNativeCharge=a.burstPatchAt and a.burstRequestedAt
+                    and a.burstPatchAt<=a.burstRequestedAt or false,
                 evidence=M.burstEvidence(self.burstFinishedAge),
                 note="Matched native server stop receipt; elapsed includes transit latency"},true)
         end
@@ -481,7 +491,11 @@ function M.mount(hub)
             or ("Server stop: "..reason)
         hub:record("shield.early-stop",{attempt=a.id,reason=reason,sequenceMatched=true,
             sinceRequest=elapsed,sinceAck=now-a.ackAt,nativeControls=true,
-            candidateEarlyServerFeedback=candidate,target=a.target},true)
+            candidateEarlyServerFeedback=candidate,target=a.target,
+            earlyClientGateInstalled=a.readyPatched==true,
+            readyPatchElapsedFromAcceptance=a.readyPatchAt and a.readyPatchAt-a.ackAt or nil,
+            burstPatchElapsedFromAcceptance=a.burstPatchAt and a.burstPatchAt-a.ackAt or nil,
+            note="client patch timing is not server stun eligibility"},true)
         return true
     end
     function o:bind(now)
@@ -632,8 +646,13 @@ function M.mount(hub)
                                                 source="v11007 exact layout + current native identities"},true)
                                         end
                                         if M.canApply(a,character,now) then
-                                            if rule.kind=="burst" then a.burstPatched=true
-                                            elseif rule.kind=="guard" then a.readyPatched=true end
+                                            if rule.kind=="burst" then
+                                                a.burstPatched=true
+                                                a.burstPatchAt=a.burstPatchAt or now
+                                            elseif rule.kind=="guard" then
+                                                a.readyPatched=true
+                                                a.readyPatchAt=a.readyPatchAt or now
+                                            end
                                         end
                                     else
                                         self.introspectionError="Native timer write failed readback"
@@ -871,6 +890,8 @@ function M.mount(hub)
             nativeReadyPatched=if a and not a.ended then a.readyPatched==true else self.liveGuardCount>0,
             observedBurstSeconds=self.burstFinishedAge,burstServerObservedSeconds=self.burstFinishedAge,
             burstEvidence=M.burstEvidence(self.burstFinishedAge),burstVerifiedByServer=false,
+            readyPatchElapsedFromAck=a and a.readyPatchAt and a.ackAt and a.readyPatchAt-a.ackAt or nil,
+            burstPatchElapsedFromAck=a and a.burstPatchAt and a.ackAt and a.burstPatchAt-a.ackAt or nil,
             lastStopReason=self.lastStopReason,
             lifecycleState=not a and "idle" or a.ended and "stopped" or a.ackAt and "accepted" or "requested",
             acceptedRushes=self.acceptedRushes,stoppedRushes=self.stoppedRushes,staleSignals=self.staleSignals,
