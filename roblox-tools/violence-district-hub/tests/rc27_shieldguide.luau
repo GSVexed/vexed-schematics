@@ -85,6 +85,9 @@ track.IsPlaying=false check(not Guide.pickup(killerChar),"Stopped track called p
 track.Animation.AnimationId="rbxassetid://456" check(not Guide.pickup(killerChar),"Wrong pickup track accepted") track.Animation.AnimationId="rbxassetid://123"
 check(math.abs(Guide.rampTravel(3,4)-37.875)<.001,
     "native 3s shield ramp travel estimate wrong")
+check(math.abs(Guide.rampTravel(3,3)-40.5)<.001
+    and math.abs(Guide.rampTravel(3,2)-44)<.001,
+    "Fast ramp ideal 3s run-up advantage was miscalculated")
 check(Guide.rampTravel(-1)==nil and Guide.rampTravel(0/0)==nil,
     "invalid runup should not fabricate a save window")
 local route,eta,distance,height=Guide.estimate(vec(),vec(12,0,0),vec(6,0,0),false)

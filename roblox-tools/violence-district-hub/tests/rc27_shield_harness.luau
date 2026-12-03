@@ -93,7 +93,8 @@ local function makeHub()
     local nativeValues={STUN_READY_TIME=3,RAMP_TIME=4,CHARGE_TIME=3,START_SPEED=10,RUSH_SPEED=17,CHARGE_SPEED=22}
     local nativeModule={nativeValues=nativeValues,IsA=function(_,kind) return kind=="ModuleScript" end}
     local hub={scope=scope(),player=player,active=true,inputBlocked=false,
-        cfg={assist={shieldCharge=true,shieldChargeSeconds=1.5,shieldMotion=true,shieldSteer=true,
+        cfg={assist={shieldCharge=true,shieldChargeSeconds=1.5,shieldMotion=true,
+            shieldFastRamp=true,shieldRampSeconds=2,shieldSteer=true,
             shieldHoming=true,shieldHomingRange=160,shieldHomingTurnRate=160},menuVisible=false},
         events={},heap={},round=true}
     hub.S={Replicated=folder({Remotes=folder({Items=folder({["Riot Shield"]=remotes})}),
@@ -183,7 +184,7 @@ check(not ShieldMotion.nativeProfile({STUN_READY_TIME=2,RAMP_TIME=4,CHARGE_TIME=
     START_SPEED=10,RUSH_SPEED=17,CHARGE_SPEED=22}),"changed native defaults do not inherit captured timing layout")
 
 local hub,char,root,charge,wallContact,tween=makeHub()
-check(hub.shieldCharge.config.STUN_READY_TIME==1.5 and hub.shieldCharge.config.RAMP_TIME==3
+check(hub.shieldCharge.config.STUN_READY_TIME==1.5 and hub.shieldCharge.config.RAMP_TIME==2
     and hub.shieldCharge.config.CHARGE_TIME==4,"real native table patch applies distinct requested timings")
 local c,data=constraint(root,10)
 local refs={character=char,root=root,constraint=c,charge=charge,wallContact=wallContact,tween=tween,sequence=3,rushStartedAt=0}
@@ -356,6 +357,7 @@ clock=301.3 stalled.shieldSteer:step(clock)
 check(stallData.writes==stopWrites,"server wall ends all correction writes immediately")
 local manual,mc,mr=makeHub()
 manual.cfg.assist.shieldCharge=false manual.cfg.assist.shieldMotion=false
+    manual.cfg.assist.shieldFastRamp=false
 clock=400 manual.shieldCharge:patch(clock)
 check(manual.shieldCharge.profileVerified and manual.shieldCharge.hitbox.STUN_READY_TIME==3
     and manual.shieldCharge.hitbox.CHARGE_TIME==3,"timing options OFF restore native values while retaining safe manual steering")

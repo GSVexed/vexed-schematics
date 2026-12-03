@@ -168,7 +168,8 @@ local function fixture(options)
     local tween,run,fov={},{},{}
     local tracks,specs={},{}
     local hub={S={Replicated=replicated,Tween=tween,Run=run,Workspace=world,Players={GetPlayers=function() return {player} end}},
-        scope=scope(),player=player,active=true,cfg={assist={shieldCharge=true,shieldChargeSeconds=1.5,shieldMotion=true},menuVisible=false},
+        scope=scope(),player=player,active=true,cfg={assist={shieldCharge=true,shieldChargeSeconds=1.5,
+            shieldMotion=true,shieldFastRamp=true,shieldRampSeconds=2},menuVisible=false},
         inputBlocked=false,heap=F.heap,events=F.events}
     function hub:record(kind,data) self.events[#self.events+1]={kind=kind,data=data} end
     function hub:cover() end
