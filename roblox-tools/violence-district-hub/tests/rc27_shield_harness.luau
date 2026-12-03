@@ -21,7 +21,8 @@ vectorMeta.__mul=function(a,b)
     return Vector3.new(a.X*b,a.Y*b,a.Z*b)
 end
 local Enum={ActuatorRelativeTo={World="world"},VelocityConstraintMode={Vector="vector"},
-    CameraType={Scriptable="scriptable"},RaycastFilterType={Exclude="Exclude"}}
+    CameraType={Scriptable="scriptable"},RaycastFilterType={Exclude="Exclude"},
+    KeyCode={Q="Q"}}
 local RaycastParams={new=function() return {} end}
 local introspection={}
 local debug={
@@ -58,6 +59,17 @@ end
 local function folder(children)
     return {children=children or {},FindFirstChild=function(self,name) return self.children[name] end}
 end
+local function signal()
+    local s={listeners={}}
+    function s:Connect(fn)
+        self.listeners[#self.listeners+1]=fn
+        return {Disconnect=function() end}
+    end
+    function s:Fire(...)
+        for _,fn in ipairs(self.listeners) do fn(...) end
+    end
+    return s
+end
 local function makeHub()
     local character=folder()
     character.Parent={}
@@ -81,18 +93,24 @@ local function makeHub()
     local nativeValues={STUN_READY_TIME=3,RAMP_TIME=4,CHARGE_TIME=3,START_SPEED=10,RUSH_SPEED=17,CHARGE_SPEED=22}
     local nativeModule={nativeValues=nativeValues,IsA=function(_,kind) return kind=="ModuleScript" end}
     local hub={scope=scope(),player=player,active=true,inputBlocked=false,
-        cfg={assist={shieldCharge=true,shieldChargeSeconds=1.5,shieldMotion=true,shieldSteer=true},menuVisible=false},
+        cfg={assist={shieldCharge=true,shieldChargeSeconds=1.5,shieldMotion=true,shieldSteer=true,
+            shieldHoming=true,shieldHomingRange=160,shieldHomingTurnRate=160},menuVisible=false},
         events={},heap={},round=true}
     hub.S={Replicated=folder({Remotes=folder({Items=folder({["Riot Shield"]=remotes})}),
         Modules=folder({Items=folder({RiotShield=folder({RiotShieldHitbox=nativeModule})})})}),
-        Tween=tween,Input={GetFocusedTextBox=function() return nil end},
-        Workspace={CurrentCamera=nil},Players={GetPlayers=function() return {player} end}}
+        Tween=tween,Input={
+            GetFocusedTextBox=function() return nil end,
+            InputBegan=signal(),InputEnded=signal(),WindowFocusReleased=signal(),
+            testKey=false,IsKeyDown=function(self,key) return key=="Q" and self.testKey end},
+        Workspace={CurrentCamera=nil,Raycast=function() return nil end},
+        Players={GetPlayers=function() return {player} end}}
     function hub:record(kind,data) self.events[#self.events+1]={kind=kind,data=data} end
     function hub:cover() end
     function hub:roundActive() return self.round end
     function hub:isFocused() return true end
     function hub:api(name) if name=="getgc" then return function() return self.heap end end end
     hub.shieldSteer=ShieldSteer.mount(hub)
+    hub.shieldHoming=ShieldHoming.mount(hub)
     hub.shieldCharge=ShieldMotion.mount(hub)
     hub.shieldCharge:patch(clock)
     return hub,character,root,charge,wallContact,tween
@@ -427,5 +445,83 @@ check(carryNo.shieldCharge.serverStunCount==1
     "real stun receipt is distinct from a rescue")
 carryHub.scope:destroy() carryNo.scope:destroy() staleHub.scope:destroy() safetyHub.scope:destroy()
 
+-- Hold-Q killer pursuit: it cannot write a direction until a matching
+-- native RushResult is accepted *and* the original RushVelocity exists.
+local qHub,qChar,qRoot=makeHub()
+local killerChar=folder()
+killerChar.Parent={}
+killerChar.attrs={IsCarrying=false}
+function killerChar:GetAttribute(name) return self.attrs[name] end
+function killerChar:FindFirstChildOfClass(name)
+    return name=="Humanoid" and self.children.Humanoid or nil
+end
+local killerRoot=folder()
+killerRoot.Parent=killerChar
+killerRoot.Position=Vector3.new(21,0,-35)
+killerRoot.AssemblyLinearVelocity=Vector3.new(8,0,0)
+killerChar.children.HumanoidRootPart=killerRoot
+killerChar.children.Humanoid={Health=100}
+local killer={Character=killerChar,Name="ActualKiller",Team={Name="Killer"}}
+function killer:GetAttribute() return nil end
+qHub.S.Players.GetPlayers=function() return {qHub.player,killer} end
+qHub.S.Input.testKey=true
+qHub.S.Input.InputBegan:Fire({KeyCode="Q"},false)
+check(qHub.shieldHoming.held and qHub.shieldHoming:direction(qRoot,850,17)==nil,
+    "holding Q without server-accepted rush has no targeting effect")
+local prediction,horizon=ShieldHoming.predict(qRoot.Position,killerRoot.Position,
+    killerRoot.AssemblyLinearVelocity,17,nil,0)
+check(prediction.X>killerRoot.Position.X and horizon<=.32,
+    "killer movement prediction is bounded and leads a lateral juke")
+local reversed,reverseHorizon=ShieldHoming.predict(qRoot.Position,killerRoot.Position,
+    Vector3.new(-8,0,0),17,Vector3.new(8,0,0),.01)
+check(reverseHorizon<=.045 and reversed.X<killerRoot.Position.X,
+    "sudden killer direction reversal reduces aim lead promptly")
+clock=850.20 qHub.shieldCharge:onOutgoing("rush",{qChar,71})
+qHub.shieldCharge:onResult(true,50,qChar,71,850.25)
+local qNative,qData=constraint(qRoot,17)
+clock=850.32 qHub.shieldSteer:step(clock)
+check(qData.writes>0 and qNative.VectorVelocity.X>0,
+    "Q steers accepted native shield towards killer without cancelling forward boost")
+check(qHub.shieldHoming:status().tracking and not qHub.shieldHoming:status().carrying,
+    "Q acquires killer when they are NOT carrying anyone")
+killerChar.attrs.IsCarrying=true
+clock=850.45 qHub.shieldSteer:step(clock)
+check(qHub.shieldHoming:status().tracking and qHub.shieldHoming:status().carrying,
+    "Q continues tracking a killer carrying a survivor")
+local beforeJukes=qHub.shieldHoming.stats.predictedJukes
+killerRoot.AssemblyLinearVelocity=Vector3.new(-8,0,0)
+clock=850.49 qHub.shieldSteer:step(clock)
+check(qHub.shieldHoming.stats.predictedJukes>beforeJukes,
+    "Q tracking updates as killer sharply jukes in the opposite direction")
+local velocityBeforeWall=qNative.VectorVelocity.Magnitude
+qHub.S.Workspace.Raycast=function() return {Distance=4} end
+clock=850.56 qHub.shieldSteer:step(clock)
+check(not qHub.shieldHoming:status().tracking
+    and qHub.shieldHoming:status().state=="LINE OF SIGHT BLOCKED",
+    "obscured killer releases auto aim rather than steering into walls")
+check(qNative.VectorVelocity.Magnitude>=velocityBeforeWall-.2,
+    "losing Q lock never removes ongoing manual forward shield boost")
+qHub.S.Input.testKey=false
+qHub.S.Input.InputEnded:Fire({KeyCode="Q"})
+check(not qHub.shieldHoming.held and qHub.shieldHoming:status().target==nil,
+    "Q key-up immediately releases killer lock")
+clock=850.62 qHub.shieldSteer:step(clock)
+local beforeStop=qData.writes
+clock=850.65 qHub.shieldCharge:onStop("wall",qChar,71,clock)
+clock=850.70 qHub.shieldSteer:step(clock)
+check(qData.writes==beforeStop and not qHub.shieldHoming:status().tracking,
+    "server RushStop permanently revokes Q steering on stopped native constraint")
+qHub.scope:destroy()
+local qFocusHub,qFocusChar,qFocusRoot=makeHub()
+qFocusHub.S.Input.testKey=true
+qFocusHub.S.Input.InputBegan:Fire({KeyCode="Q"},false)
+qFocusHub.S.Input.WindowFocusReleased:Fire()
+check(not qFocusHub.shieldHoming.held,
+    "alt-tab or lost window focus releases Q even if InputEnded never arrives")
+qFocusHub.cfg.menuVisible=true
+qFocusHub.S.Input.InputBegan:Fire({KeyCode="Q"},false)
+check(not qFocusHub.shieldHoming.held,
+    "Q cannot activate over open hub UI")
+qFocusHub.scope:destroy()
 hub.scope:destroy() denied.scope:destroy()
-print("VD_RC30_SHIELD_BEHAVIOR=PASS_"..cases)
+print("VD_RC32_SHIELD_BEHAVIOR=PASS_"..cases)
