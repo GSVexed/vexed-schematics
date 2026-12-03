@@ -1,15 +1,50 @@
 # Violence District — Full Research, Reliability and UX Overhaul
 **Preparation document — 2026-12-03**  
 **Working base:** `v2.0.0-rc.26` from `vd-rc26-premium-ui-overhaul-20261203`.  
-**Status:** research-only preparation. No live changes or new autoexec installed by this document.
+**Status:** latest rc.26 match collected and verified; action-ready research handoff. Installed rc.26 remains untouched until the next release is validated.
 
 ## 0. Operating requirements
 
-The user is playing a **new match with rc.26**. Do **not** re-execute the full hub, mutate the live script, reset the client, change Potassium autoexec or capture partial match artifacts during the match. Wait for the user to say the match has ended, then collect the local **VD-only** diagnostic sessions via the existing Windows private self-hosted runner and GitHub private transfer. No need for the user to perform manual collector steps.
+**The user's first rc.26 match is finished.** Its private diagnostics have already been retrieved and SHA-256 validated (details in Section 0A). Start from that evidence rather than triggering another read of the same match. Do not re-execute, reset the current game client, change Potassium autoexec, or alter any other game's loader without an explicit release reason. Read the existing verified diagnostic transfer and analysis results before making code changes.
 
 The previous match included **a mid-match rc.23 -> rc.24 full-hub replacement**. Treat session boundaries as authoritative. For this new match, examine session start and shutdown reasons; only call a trace `rc.26` if its manifest confirms it. Match records may contain partial sessions or restarts; never merge timestamps from unrelated capture epochs. Preserve every raw capture independently for offline audit.
 
 No claim of server-accepted outcomes based solely on client UI, local animation or a remote request being sent.
+
+## 0A. Fresh rc.26 match — verified diagnostic results (3 December 2026, ~01:05 UTC)
+
+**Evidence and access:** SHA256-verified private Windows-runner transfer branch `GSVexed/chatgpt-minecraft-testlab:vd-hub-diagnostics-47010394529`; retrieval [Actions run 47010394529](https://github.com/GSVexed/chatgpt-minecraft-testlab/actions/runs/47010394529). Parsed with the private audit scripts under branch `vd-rc26-postmatch-shield-audit-20261203`; full focused [Actions run 47010708858](https://github.com/GSVexed/chatgpt-minecraft-testlab/actions/runs/47010708858). All four verified sessions explicitly report **v2.0.0-rc.26**, build `20261203d`. The main match lasted **594.24 seconds, 1,607 events**, with **0 dropped records and 0 recorder failures**. Three other short/lobby/teleport sessions are separate; do not mix their timestamps. The installed hub/autoexec is still rc.26.
+
+**Six real server-accepted Riot Shield rushes** in the long match; `RushResult` returned cooldown **50 seconds** for each. Reconstructed native server `RushStop` event outcomes (the old `shield.early-stop` parser labels `wall` as "unknown"; **do not repeat that parser error**):
+
+| Local match-time Rush start | Server stop | Exact native reason | Age at stop | Notes |
+| --- | --- | --- | --- | --- |
+| 225.352 | 228.498 | `killerstun` | 3.146 s | Genuine server-registered stun |
+| 296.381 | 297.966 | `wall` | 1.585 s | Actual physical speed **0.45 studs/s** on stop |
+| 356.208 | 360.665 | `killerstun` | 4.457 s | Native `RushVelocity` remained/reappeared at **363.308** (2.643 s after server stop); extra 0.49s rush observation |
+| 428.084 | 434.839 | `charged` | 6.755 s | Native `Charge` at 431.693; **3.147 s** to server stop despite **requested 4s** |
+| 506.599 | 509.536 | `wall` | 2.937 s | Physical speed **19.16 studs/s** at server stop (possible collision/client desync) |
+| 562.607 | 566.644 | `killerstun` | 4.037 s | Genuine server-registered stun |
+
+**Totals:** 3 `killerstun` events, 2 genuine `wall` events, 1 `charged`. Both wall results were in the raw `shield.server-signal` remote arguments despite the old normaliser labelling them `unknown`. The server-stop guard was invoked **six times**, and the physical-stall guard **zero** times. All six server-stop-guard records reported a native movement constraint still present when stop arrived. `shield.rush-ended` and `shield.rush-observed` fired together during two cases, suggesting stale/rebound `RushVelocity` state after a stop and a possible reason the player felt the rush continue. This is a serious bug hypothesis **not yet proven causal** by sparse (~1.5s) physical-speed samples. It requires server-acknowledged cleanup/state tracking, not cosmetic speed tuning.
+
+**The requested 4-second shield burst is NOT confirmed.** The module recorded one `shield.native-burst-constant` successfully patched 3→4 with local readback, but the only fully observed `Charge`→`RushStop("charged")` lasted **3.147 seconds**, including network delivery. A client-side constant write does not extend the server's authoritative timer. Diagnose whether an additional server-side limit applies and fail honestly if it cannot be changed by legitimate client inputs. Do not claim the 1.5-second early stun target is server-confirmed; the actual `killerstun` stops were at ~3.146, 4.457 and 4.037 seconds since request.
+
+**Suspected shield ghost hit:** User reports visually hitting a killer without stun. There are no server `killerstun` receipts for two wall stops or the charged-only stop. The result might be a wall-hitbox collision near a killer, an insufficient charge, or a client/server visual mismatch, but the logs lack exact enemy geometry and impact hitbox, so **which of these was the reported ghost hit is unverified**. Add lightweight event-timed collision and target-eligibility observability if necessary; avoid guessing.
+
+**Public game mechanic cross-check:** Riot Shield's documented behaviour is to stop on a wall or killer, use up to 35 seconds for the overall charge, require 3 seconds for a stun, and use a 50-second cooldown. The native current-match server receipts are higher authority than community descriptions.
+
+**Next release's highest priority investigations (must happen before aesthetics/feature count):**
+
+1. **Wall & server-stop lifecycle:** ensure exactly one owned shield-motion state per accepted rush, no lingering corrections/rebound `RushVelocity` after `RushStop("wall")` or `killerstun`; restore native handling, prevent control lock. Improve the stop reason parser to preserve `wall`.
+2. **Ghost-hit diagnosis:** correlate precise killer-vs-wall hitbox collision, enemy state, distance and native `RushStop` message; distinguish normal push from stun and actual survivor release. Do not manufacture server acknowledgement.
+3. **Four-second burst feasibility:** verify server-end time after native 3→4 patch; separate charged-phase animation, movement constraint, client closure and authoritative stop. Preserve user preference for **4s target**, but mark unavailable/unverified unless the server actually supports it.
+4. **Pallet/other combat and UI:** review the entire system as laid out below; do not let shield work eclipse the rest of the hub. The main session included 1 pallet request, 1 confirmed drop and 1 observed stun; analyze timing for further improvements and false positives before modifying.
+5. **Performance:** track any frame stutter or overwritten movement/input; no changes to the user's Windows drivers or other games.
+
+**Deliverable:** a single tested, integrated next hub release with a clear working/experimental status matrix and a usable feature changelog, scoped immutable loader and a rollback. The project is **not complete** merely because code compiles.
+
+---
 
 ## 1. What is actually in the current base
 
@@ -119,7 +154,7 @@ Targets for analysis, not promises:
 
 ## 6. Sequenced implementation plan (do not do all at once)
 
-**Phase 1 — Evidence and baseline:** after user's current match ends, collect and verify the newest rc.26 sessions, map actual current game/version, identify regressions, read relevant native client code and genuine patch notes.
+**Phase 1 — Evidence and baseline:** latest rc.26 sessions already collected/verified; use Section 0A to map game state, examine true server receipts, identify regressions, read relevant native client code and current patch notes. Add only targeted missing evidence.
 
 **Phase 2 — Critical bug fixes:** shield post-stop/collision first; pallet stun trade second; ghost-hit receipts, input conflicts and zombie classification next. Each fix in a small, independently testable commit.
 
@@ -138,4 +173,4 @@ Targets for analysis, not promises:
 
 ## 8. Session handoff
 
-When the user says the new match is complete: **do not ask them to re-explain this project or supply screenshots as a first step.** Start the existing VD-only private runner collection, inspect per-session manifests, analyse after the match and return a prioritised evidence-based fix list. This file is the persistent planning checklist for the next full hub overhaul and should be updated with verified findings rather than speculative additions.
+The user **has already completed the rc.26 match** and the SHA-256-verified private results are linked in Section 0A. Do not ask the user to repeat project history or collect that match again. Start with the existing results, execute the comprehensive code/research/QA work, and implement a candidate release with tests, game-only installation and transparent server-verification limits. Update this plan with newly verified findings, not speculative claims.
