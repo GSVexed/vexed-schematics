@@ -59,6 +59,50 @@ end
 local MODES={"escape","manual","step-left","step-right","arc-left","arc-right",
     "reverse-left","reverse-right","feint-left","feint-right",
     "spin-left","spin-right"}
+-- Short-term, opponent-scoped repetition penalty. It is a bounded tie-breaker,
+-- NOT permission to choose an obstructed route or a high-risk novelty move.
+-- One recorded commitment per manoeuvre; never per planning frame.
+function Evade.patternPenalty(mode,history,now)
+    if type(mode)~="string" or type(history)~="table" or not finite(now)
+        or mode=="escape" or mode=="manual" then return 0 end
+    local family=mode:match("^[^-]+") or mode
+    local side=mode:match("%-(left|right)$")
+    local penalty=0
+    local recent={}
+    for i=math.max(1,#history-7),#history do
+        local entry=history[i]
+        if type(entry)=="table" and type(entry.mode)=="string" and finite(entry.at) then
+            local age=now-entry.at
+            if age>=0 and age<=12 then
+                recent[#recent+1]=entry.mode
+                local weight=math.clamp(1-age/12,0,1)
+                if entry.mode==mode then penalty+=1.4*weight
+                elseif entry.mode:match("^[^-]+")==family then penalty+=.4*weight end
+                if side and entry.mode:match("%-(left|right)$")==side then penalty+=.25*weight end
+            end
+        end
+    end
+    if #recent>=2 and recent[#recent]==mode and recent[#recent-1]==mode then
+        penalty+=2.5
+    end
+    -- ABAB habits can be as readable as repeating the exact same feint.
+    if #recent>=3 and recent[#recent]==recent[#recent-2]
+        and recent[#recent-1]~=recent[#recent] and mode==recent[#recent-1] then
+        penalty+=1.8
+    end
+    return math.min(6,penalty)
+end
+function Evade.remember(history,mode,now)
+    history=type(history)=="table" and history or {}
+    if type(mode)~="string" or not finite(now) or mode=="manual"
+        or mode=="escape" then return history end
+    local last=history[#history]
+    if not last or last.mode~=mode or now-last.at>.9 then
+        history[#history+1]={mode=mode,at=now}
+    end
+    while #history>8 do table.remove(history,1) end
+    return history
+end
 -- Pure, deterministic route evaluator. Probe callbacks must never run inside
 -- the native GetMoveVector hook. All comparisons use bounded 2-D positions.
 function Evade.choose(ctx, blocked, grounded)
@@ -158,6 +202,9 @@ function Evade.choose(ctx, blocked, grounded)
             end
             if mode:sub(1,7)=="reverse" then score+=.75 end
             if continuing==mode then score-=.55 end
+            if continuing~=mode then
+                score+=Evade.patternPenalty(mode,ctx.history,ctx.now or 0)
+            end
             candidates[#candidates+1]={mode=mode,score=score,segments=segments,
                 endX=x,endZ=z,phase=phase,away=away,manual=preferred,distance=distance}
         end
@@ -254,6 +301,7 @@ function Evade.mount(hub)
         output=nil,worldOutput=nil,outputAt=0,statusText="Armed",reason="idle",lastStatus="",
         controls=nil,controller=nil,restore=nil,scanning=false,track=nil,
         mode=nil,modeAt=0,spinCooldownAt=0,root=nil,damageConnection=nil,
+        patternHistory={},patternKiller=nil,
         stats={holds=0,decisions=0,obstacleQueries=0,blocked=0,damageDuringHold=0,modes={}}}
     local function emit(stage,detail)
         if self.lastStatus~=stage then
@@ -262,6 +310,9 @@ function Evade.mount(hub)
         end
     end
     local function neutral(reason,requirePress)
+        if self.mode and os.clock()-self.modeAt>=.14 then
+            Evade.remember(self.patternHistory,self.mode,os.clock())
+        end
         self.output,self.worldOutput,self.outputAt=nil,nil,0
         self.lastSteerAt=nil
         self.mode,self.modeAt=nil,0
@@ -495,6 +546,12 @@ function Evade.mount(hub)
         local manual={x=b.rx*native.X-b.fx*native.Z,z=b.rz*native.X-b.fz*native.Z}
         local obs=target(now,root)
         if not obs then neutral("no-visible-killer") return end
+        -- New opponent, new memory. Never use a previous killer's habits
+        -- to decide which side of this killer to juke.
+        if self.patternKiller~=self.track.root then
+            self.patternHistory={}
+            self.patternKiller=self.track.root
+        end
         local lastMode=self.mode
         local previous=now-self.modeAt
         if lastMode and previous>.75 then
@@ -510,13 +567,18 @@ function Evade.mount(hub)
                 Vector3.new(root.AssemblyLinearVelocity.X,0,root.AssemblyLinearVelocity.Z).Magnitude*.6+
                 hum.WalkSpeed*.4),18),windup=obs.windup,
             facing=obs.facing,closing=obs.closing,turnReaction=obs.turnReaction,
-            turnRate=obs.turnRate,
+            turnRate=obs.turnRate,history=self.patternHistory,now=now,
             previous=lastMode,phase=lastMode and previous or 0,
             spinCooldown=math.max(0,self.spinCooldownAt-now),latency=.075
         },block,ground)
         self.stats.obstacleQueries+=queries or 0
         if not choice then neutral(reason or "no-safe-route") self.stats.blocked+=1 return end
         if choice.mode~=self.mode then
+            -- Record the previous manoeuvre only after a meaningful committed
+            -- interval; a single speculative frame is not an opponent tactic.
+            if self.mode and now-self.modeAt>=.14 then
+                Evade.remember(self.patternHistory,self.mode,now)
+            end
             self.mode=choice.mode self.modeAt=now
             self.stats.modes[choice.mode]=(self.stats.modes[choice.mode] or 0)+1
         end
@@ -540,12 +602,15 @@ function Evade.mount(hub)
         self.stats.decisions+=1
         local name=self.mode
         self.statusText=name=="escape" and "Escaping" or name=="manual" and "Manual route" or
+            name:sub(1,5)=="feint" and "Feint + cut" or
+            name:sub(1,4)=="spin" and "Last-resort 360" or
             name:find("left",1,true) and "Evading left" or "Evading right"
         self.reason=name
         emit(self.statusText,{mode=name,observedMorph=type(obs.morph)=="string" and obs.morph or "unknown",
             windup=obs.windup,opponentFacing=obs.facing,
             lastResort360=name:sub(1,4)=="spin",feint=name:sub(1,5)=="feint",
-            turnReaction=obs.turnReaction,obstacleChecks=queries})
+            turnReaction=obs.turnReaction,obstacleChecks=queries,
+            recentJukes=#self.patternHistory})
     end
     function self:status()
         return {enabled=hub.cfg.assist.adaptiveEvade==true,held=self.down,mode=self.mode,
