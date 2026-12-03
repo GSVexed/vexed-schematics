@@ -4,10 +4,15 @@ function Rules.role(player)
     local ranked = player:GetAttribute("RankedRole")
     local team = player.Team and player.Team.Name
     if team == "Killer" then return "killer" end
-    if team == "Survivors" then return "survivors" end
+    if team == "Survivors" or team == "Survivor" then return "survivors" end
     if team then return nil end
     if ranked == "Killer" then return "killer" end
-    if ranked == "Survivor" then return "survivors" end
+    if ranked == "Survivor" or ranked == "Survivors" then return "survivors" end
+end
+function Rules.completedGenerator(object)
+    local progress = object:GetAttribute("RepairProgress")
+    return object:GetAttribute("Completed") == true
+        or (type(progress) == "number" and progress == progress and progress >= 100 and progress < math.huge)
 end
 function Rules.percent(value)
     if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then return nil end

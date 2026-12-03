@@ -8,13 +8,13 @@ local function clone(value)
     return result
 end
 local defaults = {
-    schema = 3, page = "Overview", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5}, size = {w = 830, h = 650},
+    schema = 4, page = "Overview", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5}, size = {w = 830, h = 650},
     modes = {killer = 2, survivors = 2, generators = 2, pallets = 1, windows = 1, hooks = 1, exits = 2, traps = 1, zombies = 2},
     colours = {killer = "FF687D", survivors = "70BDFF", generators = "F4CD69", pallets = "E9C95E", windows = "B69B46",
         hooks = "EEA56D", exits = "83E9C1", traps = "FF9369", zombies = "B3D378", carrying = "FFBD55"},
-    style = {strength = .24, tagSize = 13, distance = 800, playerDistance = 3000, states = true, carryCue = true},
+    style = {strength = .24, tagSize = 13, distance = 800, playerDistance = 3000, states = true, carryCue = true, health = false},
     assist = {gun = false, flashlight = false, skillCheck = false, pallet = false, parry = false,
-        fastVault = false, noFall = false, haste = false, shieldSteer = true,
+        fastVault = false, noFall = false, haste = false, shieldSteer = true, shieldGuide = true,
         shieldCharge = true, shieldChargeSeconds = 1.5, shieldMotion = true,
         abyssCrouch = true, radius = 240},
     camera = {zoom = false, zoomDistance = 100000, fov = false, fovValue = 80, preserveAim = true},
@@ -35,7 +35,7 @@ function Config.sanitize(raw)
         or raw.page == "Movement" or raw.page == "Shield" or raw.page == "Camera"
         or raw.page == "Theme" then result.page = raw.page end
     if type(raw.menuVisible) == "boolean" then result.menuVisible = raw.menuVisible end
-    if type(raw.menuKey) == "string" and #raw.menuKey <= 24 and raw.menuKey:match("^[%a%d]+$") then result.menuKey = raw.menuKey end
+    if type(raw.menuKey) == "string" and raw.menuKey ~= "LeftControl" and #raw.menuKey <= 24 and raw.menuKey:match("^[%a%d]+$") then result.menuKey = raw.menuKey end
     if type(raw.position) == "table" then
         result.position.x = finite(raw.position.x, .5, .05, .95)
         result.position.y = finite(raw.position.y, .5, .05, .95)
@@ -71,7 +71,7 @@ function Config.sanitize(raw)
             end
         end
     end
-    if raw.schema ~= 3 then
+    if raw.schema ~= 3 and raw.schema ~= 4 then
         -- Upgrade the original default window; keep custom sizing and colours.
         if type(raw.size)=="table" and raw.size.w==560 and raw.size.h==500 then
             result.size.w,result.size.h=830,650
@@ -90,18 +90,54 @@ function Config.load(io)
             local ok, text = pcall(io.read, path)
             if ok and type(text) == "string" and #text <= 131072 then
                 local decoded, value = pcall(io.decode, text)
-                if decoded and type(value) == "table" and (value.schema == 1 or value.schema == 2 or value.schema == 3) then return Config.sanitize(value), path end
+                if decoded and type(value) == "table" and (value.schema == 1 or value.schema == 2 or value.schema == 3 or value.schema == 4) then return Config.sanitize(value), path end
             end
         end
     end
     return Config.defaults(), "defaults"
 end
+-- Keep the prior valid configuration until the replacement has been staged and
+-- read back. Executor file APIs do not promise atomic rename; a verified backup
+-- therefore remains the recovery point if the final write is interrupted.
 function Config.save(io, value)
-    if type(io.write) ~= "function" then return false, "File saving is unavailable" end
+    if type(io.write) ~= "function" or type(io.encode) ~= "function" then
+        return false, "File saving is unavailable"
+    end
     local ok, result = pcall(function()
-        local text = io.encode(Config.sanitize(value))
-        io.write(Config.file .. ".backup", text)
-        io.write(Config.file, text)
+        local encoded = io.encode(Config.sanitize(value))
+        assert(type(encoded) == "string" and #encoded <= 131072, "Invalid settings payload")
+        local previous
+        if type(io.read) == "function" and type(io.decode) == "function" then
+            local readOk, old = pcall(io.read, Config.file)
+            if readOk and type(old) == "string" and #old <= 131072 then
+                local decoded, raw = pcall(io.decode, old)
+                if decoded and type(raw) == "table" and type(raw.schema) == "number"
+                    and raw.schema >= 1 and raw.schema <= 4 then previous = old end
+            end
+        end
+        io.write(Config.file .. ".pending", encoded)
+        if type(io.read) == "function" then
+            assert(io.read(Config.file .. ".pending") == encoded, "Settings staging verification failed")
+        end
+        if previous then
+            io.write(Config.file .. ".backup", previous)
+        else
+            -- First save or damaged primary: keep an existing valid backup.
+            local keepBackup = false
+            if type(io.read) == "function" and type(io.decode) == "function" then
+                local readOk, old = pcall(io.read, Config.file .. ".backup")
+                if readOk and type(old) == "string" and #old <= 131072 then
+                    local decoded, raw = pcall(io.decode, old)
+                    keepBackup = decoded and type(raw) == "table" and type(raw.schema) == "number"
+                        and raw.schema >= 1 and raw.schema <= 4
+                end
+            end
+            if not keepBackup then io.write(Config.file .. ".backup", encoded) end
+        end
+        io.write(Config.file, encoded)
+        if type(io.read) == "function" then
+            assert(io.read(Config.file) == encoded, "Settings write verification failed")
+        end
     end)
     return ok, result
 end

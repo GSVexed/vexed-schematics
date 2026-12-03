@@ -1,7 +1,40 @@
--- VEXED VD / NOVA UI system - rc.26
+-- VEXED VD / NOVA UI system - rc.27
 -- A purpose-built lightweight Roblox interface. Single ScreenGui, no blur,
 -- no large assets, no per-frame layout reconstruction or background polling.
 local Ui = {}
+function Ui.geometry(viewportX,viewportY,size,position)
+    local w=math.clamp(size.w,720,1180)
+    local h=math.clamp(size.h,600,920)
+    local factor=math.max(.1,math.min(1,(viewportX-18)/w,(viewportY-18)/h))
+    local halfW,halfH=w*factor*.5,h*factor*.5
+    return {width=w,height=h,scale=factor,
+        x=math.clamp(position.x*viewportX,halfW+8,math.max(halfW+8,viewportX-halfW-8)),
+        y=math.clamp(position.y*viewportY,halfH+8,math.max(halfH+8,viewportY-halfH-8)),
+        contentWidth=w-240,contentHeight=h-195}
+end
+function Ui.number(raw,low,high,step)
+    local value=type(raw)=="number" and raw or type(raw)=="string" and
+        (tonumber(raw) or tonumber((raw:gsub("[^%d%.%-]","")))) or nil
+    if type(value)~="number" or value~=value or math.abs(value)==math.huge then return nil end
+    return math.clamp(math.floor(value/step+.5)*step,low,high)
+end
+function Ui.assistState(hub,path)
+    if hub:get(path)~=true then return "OFF",false end
+    if path[1]~="assist" then return "ON",true end
+    local key=path[2]
+    local caps=hub.assist and hub.assist.capabilities or {}
+    if (key=="shieldMotion" or key=="shieldCharge") and not hub.shieldCharge
+        or key=="shieldGuide" and not hub.shieldGuide
+        or key=="abyssCrouch" and not hub.abyssCrouch
+        or key=="parry" and not (hub.parry and hub.parry.capable)
+        or hub:roundActive() and ((key=="gun" and not caps.gun)
+            or (key=="flashlight" and not caps.flashFacing)
+            or ((key=="haste" or key=="noFall") and not caps.haste)
+            or key=="fastVault" and not caps.fastVault) then return "WAIT",false end
+    if key=="shieldMotion" or key=="shieldCharge" or key=="haste" or key=="noFall"
+        or key=="abyssCrouch" then return "TEST",false end
+    return "ON",true
+end
 function Ui.mount(hub,Config)
     local S,scope=hub.S,hub.scope:child()
     local self={scope=scope,layouts={},rows={},navItems={},lastLive=0,
@@ -155,7 +188,7 @@ function Ui.mount(hub,Config)
     stroke(navStatus,C.line,.3)
     local navDot=dot(navStatus,11,13,C.mint,8)
     local navStatusText=text(navStatus,"RUNTIME READY",26,5,128,20,10,C.text,true)
-    local navStatusSmall=text(navStatus,"VD only / secured",26,24,128,14,9,C.dim)
+    local navStatusSmall=text(navStatus,"VD universe only",26,24,128,14,9,C.dim)
     local eyebrow=text(header,"VEXED  /  SURVIVOR OPERATIONS",25,14,390,16,10,C.accent,true)
     local headline=text(header,"COMMAND CENTRE",25,33,430,34,25,C.text,true)
     local summary=text(header,"Live status, active systems and quick controls",26,73,475,23,11,C.dim)
@@ -245,7 +278,8 @@ function Ui.mount(hub,Config)
             Size=UDim2.fromOffset(3,height-20),BackgroundColor3=major and C.accent or C.line,
             BorderSizePixel=0},row),5)
         local name=text(row,title,17,detail and 10 or 8,360,24,13,C.text,true)
-        local desc=detail and text(row,detail,18,34,380,15,10,C.dim) or nil
+        local desc=detail and text(row,detail,18,32,380,25,10,C.dim) or nil
+        if desc then desc.TextWrapped=true desc.TextTruncate=Enum.TextTruncate.None end
         local badge=round(make("Frame",{Size=UDim2.fromOffset(67,29),
             BackgroundColor3=C.off,BorderSizePixel=0},row),9)
         local bd=dot(badge,10,12,C.faint,6)
@@ -253,17 +287,18 @@ function Ui.mount(hub,Config)
         bindLayout(function(w)
             row.Size=UDim2.fromOffset(w-6,height)
             name.Size=UDim2.fromOffset(w-115,24)
-            if desc then desc.Size=UDim2.fromOffset(w-108,15) end
+            if desc then desc.Size=UDim2.fromOffset(w-112,25) end
             badge.Position=UDim2.fromOffset(w-87,(height-29)/2)
         end)
         local function refresh()
             local on=hub:get(path)==true
-            badge.BackgroundColor3=on and Color3.fromRGB(26,65,58) or C.off
-            bd.BackgroundColor3=on and C.mint or C.faint
-            status.Text=on and "ON" or "OFF"
-            status.TextColor3=on and C.mint or C.dim
+            local words,ready=Ui.assistState(hub,path)
+            local tint=ready and C.mint or on and C.accent or C.dim
+            badge.BackgroundColor3=ready and Color3.fromRGB(26,65,58) or C.off
+            bd.BackgroundColor3=tint
+            status.Text,status.TextColor3=words,tint
             row.BackgroundColor3=on and C.raised or C.panel
-            bar.BackgroundColor3=on and (major and C.accent or C.mint) or C.line
+            bar.BackgroundColor3=on and tint or C.line
         end
         self.rows[#self.rows+1]=refresh
         self.pageScope:connect(row.Activated,function()
@@ -283,26 +318,29 @@ function Ui.mount(hub,Config)
         local light=round(make("Frame",{Position=UDim2.fromOffset(14,14),
             Size=UDim2.fromOffset(26,26),BackgroundColor3=C.off,
             BorderSizePixel=0},b),8)
-        local glyph=text(light,column==1 and "01" or "02",5,0,24,26,10,C.accent,true)
-        local name=text(b,title,49,12,205,25,12,C.text,true)
-        local desc=text(b,detail or "",15,46,230,27,10,C.dim)
+        local glyph=text(light,column==1 and "01" or "02",5,0,18,26,10,C.accent,true)
+        local name=text(b,title,14,41,205,24,12,C.text,true)
+        local desc=text(b,detail or "",14,68,230,29,10,C.dim)
+        desc.TextWrapped=true desc.TextTruncate=Enum.TextTruncate.None
+        desc.TextYAlignment=Enum.TextYAlignment.Top
         local sw=round(make("Frame",{BackgroundColor3=C.off,BorderSizePixel=0},b),8)
         local state=text(sw,"OFF",0,0,58,27,10,C.dim,true)
         state.TextXAlignment=Enum.TextXAlignment.Center
         bindLayout(function(w)
             local cw=(w-6-(columns-1)*9)/columns
             b.Position,b.Size=UDim2.fromOffset((column-1)*(cw+9),y),UDim2.fromOffset(cw,height)
-            name.Size=UDim2.fromOffset(cw-117,25)
-            desc.Size=UDim2.fromOffset(cw-27,math.min(33,height-57))
+            name.Size=UDim2.fromOffset(cw-28,24)
+            desc.Size=UDim2.fromOffset(cw-28,height-73)
             sw.Position,sw.Size=UDim2.fromOffset(cw-68,13),UDim2.fromOffset(54,27)
             state.Size=UDim2.fromOffset(54,27)
         end)
         self.rows[#self.rows+1]=function()
             local on=hub:get(path)==true
             b.BackgroundColor3=on and C.raised or C.panel
-            sw.BackgroundColor3=on and Color3.fromRGB(28,66,58) or C.off
-            state.Text=on and "ON" or "OFF"
-            state.TextColor3=on and C.mint or C.dim
+            local words,ready=Ui.assistState(hub,path)
+            sw.BackgroundColor3=ready and Color3.fromRGB(28,66,58) or C.off
+            state.Text=words
+            state.TextColor3=ready and C.mint or on and C.accent or C.dim
         end
         self.pageScope:connect(b.Activated,function()
             if self.cameraLooking then return end
@@ -312,7 +350,7 @@ function Ui.mount(hub,Config)
             hub:set(path,desired)
         end)
     end
-    local function slider(y,title,path,low,high,step,suffix,logScale)
+    local function slider(y,title,path,low,high,step,suffix,logScale,column,columns)
         local frame=round(make("Frame",{Position=UDim2.fromOffset(0,y),
             BackgroundColor3=C.panel,BorderSizePixel=0},body),11)
         stroke(frame,C.line,.24)
@@ -333,9 +371,14 @@ function Ui.mount(hub,Config)
             Size=UDim2.fromOffset(12,12),Position=UDim2.fromScale(.5,.5),
             BackgroundColor3=C.text,BorderSizePixel=0},track),8)
         bindLayout(function(w)
-            frame.Size=UDim2.fromOffset(w-6,73)
-            name.Size=UDim2.fromOffset(w-141,25)
-            numeric.Position=UDim2.fromOffset(w-126,8)
+            local count=columns or 1
+            local cw=(w-6-(count-1)*9)/count
+            local compact=count>1
+            frame.Position=UDim2.fromOffset(((column or 1)-1)*(cw+9),y)
+            frame.Size=UDim2.fromOffset(cw,73)
+            name.Size=UDim2.fromOffset(cw-(compact and 105 or 135),25)
+            numeric.Size=UDim2.fromOffset(compact and 76 or 108,29)
+            numeric.Position=UDim2.fromOffset(cw-(compact and 90 or 120),8)
         end)
         local function refresh()
             local value=hub:get(path)
@@ -362,8 +405,8 @@ function Ui.mount(hub,Config)
             end
         end)
         self.pageScope:connect(numeric.FocusLost,function()
-            local v=tonumber(numeric.Text) or tonumber(numeric.Text:gsub("[^%d%.%-]",""))
-            if v and v==v then hub:set(path,math.clamp(v,low,high))
+            local v=Ui.number(numeric.Text,low,high,step)
+            if v then hub:set(path,v)
             else refresh() end
         end)
     end
@@ -373,11 +416,12 @@ function Ui.mount(hub,Config)
         stroke(panel,C.line,.4)
         dot(panel,15,13,color or C.accent,6)
         local h=text(panel,heading,28,5,490,24,12,C.text,true)
-        local d=text(panel,detail,15,30,500,20,10,C.dim)
+        local d=text(panel,detail,15,28,500,27,10,C.dim)
+        d.TextWrapped=true d.TextTruncate=Enum.TextTruncate.None
         bindLayout(function(w)
             panel.Size=UDim2.fromOffset(w-6,59)
             h.Size=UDim2.fromOffset(w-50,24)
-            d.Size=UDim2.fromOffset(w-38,20)
+            d.Size=UDim2.fromOffset(w-38,27)
         end)
         return panel
     end
@@ -448,7 +492,7 @@ function Ui.mount(hub,Config)
             tile.Position,tile.Size=UDim2.fromOffset(left,y),UDim2.fromOffset(cw,56)
             name.Size=UDim2.fromOffset(cw-60,20)
             hex.Position=UDim2.fromOffset(cw-106,27)
-            if cw<265 then hex.Size=UDim2.fromOffset(85,23) end
+            hex.Size=UDim2.fromOffset(cw<265 and 85 or 95,23)
         end)
         self.rows[#self.rows+1]=function()
             swatch.BackgroundColor3=Color3.fromHex(hub.cfg.colours[category])
@@ -569,27 +613,30 @@ function Ui.mount(hub,Config)
     local function shield()
         heading(0,"RIOT SHIELD TELEMETRY","Experimental buffs, native rush and server confirmation")
         self.liveMetrics={
-            cooldown=metric(43,1,3,"Cooldown","50s","Server reported"),
-            ramp=metric(43,2,3,"Top speed","3s","Local ramp target"),
-            burst=metric(43,3,3,"Burst","4s","Server unverified")}
-        addToggle(149,"Faster shield motion","3s ramp + 4s burst target. Native source patch monitored.",
+            cooldown=metric(43,1,3,"Cooldown","--","Last rc26: 50s"),
+            ramp=metric(43,2,3,"Ramp target","3s","Client target"),
+            burst=metric(43,3,3,"Burst target","4s","Experimental")}
+        addToggle(149,"Shield motion target","Experimental: 3s ramp and 4s burst; server outcome tracked.",
             {"assist","shieldMotion"},true)
-        addToggle(218,"Faster stun readiness","1.5s default request; server acceptance remains unverified.",
+        addToggle(218,"Stun readiness target","Experimental: earlier local gate; early server stun unverified.",
             {"assist","shieldCharge"},true)
         slider(291,"Stun-ready target",{"assist","shieldChargeSeconds"},1,3,.1," s")
         section(381,"Live verification")
         self.shieldStatusLabel=text(body,"Rush: observing native state",5,407,505,20,11,C.accent,true)
-        self.shieldEvidenceLabel=text(body,"Stun-ready: server verification pending",5,432,505,18,10,C.dim)
-        self.shieldMotionLabel=text(body,"Burst: 4-second target; native outcome pending",5,457,505,18,10,C.dim)
-        self.shieldCooldownLabel=text(body,"Cooldown: native response pending",5,480,505,18,10,C.dim)
+        self.shieldRequestLabel=text(body,"Requested: 4s burst / 1.5s readiness",5,432,505,18,10,C.dim)
+        self.shieldEvidenceLabel=text(body,"Native patch: waiting for evidence",5,455,505,18,10,C.dim)
+        self.shieldMotionLabel=text(body,"Server: four-second burst unverified",5,478,505,18,10,C.dim)
+        self.shieldCooldownLabel=text(body,"Cooldown: native response pending",5,501,505,18,10,C.dim)
         bindLayout(function(w)
-            for _,v in ipairs({self.shieldStatusLabel,self.shieldEvidenceLabel,
+            for _,v in ipairs({self.shieldStatusLabel,self.shieldRequestLabel,self.shieldEvidenceLabel,
                 self.shieldMotionLabel,self.shieldCooldownLabel}) do
                 v.Size=UDim2.fromOffset(w-10,v.Size.Y.Offset)
             end
         end)
-        note(515,"SERVER FIRST","A longer UI animation alone is not proof of extra stun or burst duration.",C.accent)
-        setCanvas(587)
+        addToggle(536,"Pickup save guide","Body-based route estimate; pickup timing and save outcome remain unverified.",
+            {"assist","shieldGuide"},false)
+        note(605,"PRIOR MATCH EVIDENCE","rc.26 charged stop: 3.147s. The extra second is still unverified.",C.accent)
+        setCanvas(677)
     end
     local function camera()
         heading(0,"YOUR CAMERA","All changes are local and revert on unload")
@@ -604,33 +651,36 @@ function Ui.mount(hub,Config)
         setCanvas(454)
     end
     local function theme()
-        heading(0,"TINT & CLARITY","Individual ESP colours, outline strength and label size")
-        section(46,"Aura palette")
+        heading(0,"TINT & CLARITY","Hollow outlines, compact labels and your saved palette")
         for i,c in ipairs({"killer","survivors","generators","pallets","windows",
             "hooks","exits","traps","zombies","carrying"}) do
-            local col=(i-1)%2+1
-            makeColour(77+math.floor((i-1)/2)*64,c,col)
+            makeColour(46+math.floor((i-1)/2)*60,c,(i-1)%2+1)
         end
-        section(408,"Readability")
-        addToggle(440,"Objective state colours","Automatically colour live, completed and opened objectives.",
-            {"style","states"},false)
-        addToggle(501,"Killer carrying cue","Show the real carry state in the killer's tag.",
-            {"style","carryCue"},false)
-        slider(575,"Aura outline strength",{"style","strength"},.05,1,.01,"")
-        slider(655,"Tag text size",{"style","tagSize"},10,24,1," px")
-        slider(735,"Object ESP range",{"style","distance"},50,1000000,1," studs",true)
-        slider(815,"Player ESP range",{"style","playerDistance"},50,1000000,1," studs",true)
-        setCanvas(905)
+        addCard(357,"Objective colours","Live state colours; completed generators disappear.",
+            {"style","states"},1,2,103)
+        addCard(357,"Killer carry cue","Carry state changes the killer outline colour.",
+            {"style","carryCue"},2,2,103)
+        addToggle(470,"Player health colours","Injured players turn gold or red; carry cue takes priority.",
+            {"style","health"},false)
+        slider(546,"Outline strength",{"style","strength"},.05,1,.01,"",false,1,2)
+        slider(546,"Label size",{"style","tagSize"},10,24,1," px",false,2,2)
+        slider(626,"Object range",{"style","distance"},50,1000000,1,"",true,1,2)
+        slider(626,"Player range",{"style","playerDistance"},50,1000000,1,"",true,2,2)
+        setCanvas(710)
     end
     local drawers={Overview=overview,Visuals=visuals,Combat=combat,
         Movement=movement,Shield=shield,Camera=camera,Theme=theme}
     draw=function()
+        -- A pointer callback must never retain controls from a destroyed page.
+        self.slider,self.dragging,self.resizing=nil,nil,nil
+        local focused=S.Input:GetFocusedTextBox()
+        if focused and focused:IsDescendantOf(gui) then pcall(focused.ReleaseFocus,focused) end
         self:closePalette()
         if self.pageScope then self.pageScope:destroy() end
         self.pageScope=scope:child()
         table.clear(self.layouts)
         table.clear(self.rows)
-        self.shieldStatusLabel,self.shieldEvidenceLabel=nil,nil
+        self.shieldStatusLabel,self.shieldEvidenceLabel,self.shieldRequestLabel=nil,nil,nil
         self.shieldMotionLabel,self.shieldCooldownLabel,self.abyssStatusLabel=nil,nil,nil
         self.liveMetrics=nil
         for _,child in ipairs(body:GetChildren()) do child:Destroy() end
@@ -663,6 +713,30 @@ function Ui.mount(hub,Config)
         liveDot.BackgroundColor3=roundActive and C.mint or C.accent
         liveLabel.Text=roundActive and "IN MATCH" or "LOBBY"
         liveLabel.TextColor3=roundActive and C.mint or C.accent
+        local report=hub.shieldCharge and hub.shieldCharge:status()
+        if self.shieldStatusLabel then
+            self.shieldStatusLabel.Text=report and ("Rush: "..tostring(report.lifecycleState or "observing")..
+                "  |  last stop: "..tostring(report.lastStopReason or "none")) or "Shield module unavailable"
+            self.shieldRequestLabel.Text=string.format("Requested: %.1fs burst / %.1fs stun-ready gate",
+                report and report.requestedBurstSeconds or 4,hub.cfg.assist.shieldChargeSeconds)
+            self.shieldEvidenceLabel.Text=report and ("Native patches: burst "..
+                (report.nativeBurstPatched and "YES" or "NO").." / readiness "..
+                (report.nativeReadyPatched and "YES" or "NO")) or "Native patches: not available"
+            local observed=report and report.observedBurstSeconds
+            self.shieldMotionLabel.Text=observed and string.format("Charged stop: %.3fs observed / 4s server extension unverified",observed)
+                or "Server: 4s extension and early stun unverified this session"
+            local cooldown=report and report.serverCooldownValue
+            self.shieldCooldownLabel.Text=type(cooldown)=="number" and string.format("Cooldown: %.0fs from native server response",cooldown)
+                or "Cooldown: awaiting current-session response (rc.26: 50s)"
+        end
+        if self.abyssStatusLabel then
+            local crouch=hub.abyssCrouch and hub.abyssCrouch:status()
+            self.abyssStatusLabel.Text=not crouch and "Auto-crouch module unavailable" or not crouch.enabled and "Auto-crouch: OFF"
+                or crouch.correctMorph and ("Abysswalker: "..tostring(crouch.state):sub(1,43)..
+                    " | native crouches: "..tostring(crouch.stats and crouch.stats.crouched or 0))
+                or "Auto-crouch waiting: no Abysswalker killer"
+        end
+        for _,fn in ipairs(self.rows) do fn() end
         if not self.liveMetrics then return end
         local m=self.liveMetrics
         if m.match then
@@ -687,19 +761,22 @@ function Ui.mount(hub,Config)
         if m.cooldown then
             local r=hub.shieldCharge and hub.shieldCharge:status()
             local cd=r and r.serverCooldownValue
-            m.cooldown.value.Text=type(cd)=="number" and fmt(cd,"%.0fs") or "50s"
-            m.cooldown.desc.Text=type(cd)=="number" and "Server response" or "Listed baseline"
+            m.cooldown.value.Text=type(cd)=="number" and fmt(cd,"%.0fs") or "--"
+            m.cooldown.desc.Text=type(cd)=="number" and "Current server response" or "rc.26 response: 50s"
         end
         if m.burst then
             local r=hub.shieldCharge and hub.shieldCharge:status()
-            m.burst.value.Text=r and r.burstVerifiedByServer and "4s ✓" or "4s"
-            m.burst.desc.Text=r and r.burstVerifiedByServer and "Observed server duration"
-                or "Requested / unverified"
+            m.burst.value.Text="4s"
+            m.burst.value.TextColor3=C.accent
+            m.burst.desc.Text=hub.cfg.assist.shieldMotion and "Requested / unverified" or "Target disabled"
+        end
+        if m.ramp then
+            m.ramp.value.Text=hub.cfg.assist.shieldMotion and "3s" or "4s"
+            m.ramp.desc.Text="Client ramp target"
         end
     end
     function self:refresh()
         if not scope.alive then return end
-        for _,fn in ipairs(self.rows) do fn() end
         version.Text="VERSION  "..hub.version:upper().." / "..tostring(hub.build):upper()
         keyBtn.Text=self.capturing and "PRESS A KEY" or
             hub.cfg.menuKey=="RightShift" and "R SHIFT" or hub.cfg.menuKey:upper()
@@ -721,15 +798,10 @@ function Ui.mount(hub,Config)
     function self:fit()
         local camera=S.Workspace.CurrentCamera
         local viewport=camera and camera.ViewportSize or Vector2.new(1280,720)
-        local w=math.clamp(hub.cfg.size.w,720,1180)
-        local h=math.clamp(hub.cfg.size.h,600,920)
-        local factor=math.max(.1,math.min(1,(viewport.X-18)/w,(viewport.Y-18)/h))
+        local geometry=Ui.geometry(viewport.X,viewport.Y,hub.cfg.size,hub.cfg.position)
+        local w,h,factor,x,y=geometry.width,geometry.height,geometry.scale,geometry.x,geometry.y
         scale.Scale=factor
         window.Size=UDim2.fromOffset(w,h)
-        local x=math.clamp(hub.cfg.position.x*viewport.X,w*factor*.5+8,
-            math.max(w*factor*.5+8,viewport.X-w*factor*.5-8))
-        local y=math.clamp(hub.cfg.position.y*viewport.Y,h*factor*.5+8,
-            math.max(h*factor*.5+8,viewport.Y-h*factor*.5-8))
         window.Position=UDim2.fromOffset(x,y)
         shadow.Position=UDim2.fromOffset(x,y+5*factor)
         shadow.Size=UDim2.fromOffset((w+15)*factor,(h+15)*factor)
@@ -761,6 +833,7 @@ function Ui.mount(hub,Config)
         self.resizing=nil
         self.capturing=false
         self:closePalette()
+        for _,item in pairs(navButtons) do item.hover=false end
         local focused=S.Input:GetFocusedTextBox()
         if focused and focused:IsDescendantOf(gui) then pcall(focused.ReleaseFocus,focused) end
         if hub.dirty then hub:save() end

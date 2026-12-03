@@ -1,4 +1,24 @@
 local Visuals = {}
+-- Tested geometry used by the window renderer. Twelve thin edge boxes preserve
+-- through-wall visibility without filling the vault surface or guessing a frame.
+function Visuals.windowEdges(size)
+    if not size or size.X ~= size.X or size.Y ~= size.Y or size.Z ~= size.Z
+        or size.X <= 0 or size.Y <= 0 or size.Z <= 0
+        or size.X > 40 or size.Y > 40 or size.Z > 40 then return nil end
+    local edges, half = {}, size * .5
+    local thickness = .035
+    for _, a in ipairs({-1, 1}) do
+        for _, b in ipairs({-1, 1}) do
+            edges[#edges+1] = {size=Vector3.new(size.X+thickness,thickness,thickness),
+                offset=Vector3.new(0,a*half.Y,b*half.Z)}
+            edges[#edges+1] = {size=Vector3.new(thickness,size.Y+thickness,thickness),
+                offset=Vector3.new(a*half.X,0,b*half.Z)}
+            edges[#edges+1] = {size=Vector3.new(thickness,thickness,size.Z+thickness),
+                offset=Vector3.new(a*half.X,b*half.Y,0)}
+        end
+    end
+    return edges
+end
 local awakeFlags={"IsAwake","Awake","Awakened","IsAwakened","ZombieAwake","ZombieActive","IsZombieActive","Activated","IsActive","Active"}
 -- A Zombie-tagged or humanoid model can be an inert sleeper/statue.
 -- Do not create an aura/tag until it has an explicit awake signal OR
@@ -83,21 +103,20 @@ local function part(object)
 end
 -- Player ownership must override inferred NPC type even while a character is
 -- spawning or its Player.Character reference has not been assigned yet.
-local function playerFor(services, object)
+local function playerFor(services, object, registry)
     local node = object
     while node and node ~= services.Workspace do
         if node:IsA("Model") then
             local mapped = services.Players:GetPlayerFromCharacter(node)
             if mapped then return mapped end
-            for _, player in ipairs(services.Players:GetPlayers()) do
-                if player.Character == node or player.Name == node.Name then return player end
-            end
+            local named = registry and registry[node.Name] or services.Players:FindFirstChild(node.Name)
+            if named and named:IsA("Player") then return named end
         end
         node = node.Parent
     end
     return nil
 end
-local function owner(services, object) return playerFor(services, object) ~= nil end
+local function owner(services, object, registry) return playerFor(services, object, registry) ~= nil end
 local function previewRig(services, object)
     local node = object
     while node and node ~= services.Workspace do
@@ -130,20 +149,23 @@ local function logical(services, object, category)
 end
 function Visuals.mount(hub)
     local S, scope = hub.S, hub.scope:child()
-    local self = {entries = {}, scope = scope, next = 0, highlightCount = 0}
+    local self = {entries = {}, scope = scope, next = 0, highlightCount = 0,
+        entryCount = 0, candidates = {}, colours = {}, colourCount = 0, nextCoverage = 0}
+    local playerNames = {}
     local folder = Instance.new("Folder")
     folder.Name, folder.Parent = "VexedVD_Visuals", S.Workspace
     self.folder = folder
     scope:add(function() folder:Destroy() end)
     local function destroyView(entry)
         if entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
-        if entry.aura then entry.aura:Destroy() entry.aura = nil end
+        if entry.aura then entry.aura:Destroy() entry.aura = nil entry.edges = nil entry.windowSize = nil end
         if entry.billboard then entry.billboard:Destroy() entry.billboard, entry.label = nil, nil end
     end
     local function remove(object)
         local entry = self.entries[object]
         if entry then
             self.entries[object] = nil
+            self.entryCount -= 1
             entry.scope:destroy()
             destroyView(entry)
         end
@@ -152,7 +174,7 @@ function Visuals.mount(hub)
         if not object or not object:IsDescendantOf(S.Workspace) then return end
         if category == "zombies" then
             if previewRig(S, object) then return end
-            local realPlayer = playerFor(S, object)
+            local realPlayer = playerFor(S, object, playerNames)
             if realPlayer then
                 if realPlayer.Character ~= object or realPlayer == hub.player then return end
                 player, category = realPlayer, Rules.role(realPlayer)
@@ -169,29 +191,58 @@ function Visuals.mount(hub)
             end
             return
         end
-        local entry = {object = object, category = category, player = player, scope = scope:child()}
+        if self.entryCount >= 768 and not player then
+            hub:cover("visuals", "registry-budget", {limit=768})
+            return
+        end
+        local entry = {object = object, category = category, player = player, scope = scope:child(), nextGeometry=0}
+        self.entryCount += 1
         hub:record("visual.discovered", {target = object, category = category}, false)
         self.entries[object] = entry
         entry.scope:connect(object.AncestryChanged, function()
             if not object:IsDescendantOf(S.Workspace) then remove(object) end
         end)
         entry.scope:connect(object.AttributeChanged, function() self.next = 0 end)
+        entry.scope:connect(object.ChildAdded, function() entry.anchor=nil entry.nextGeometry=0 self.next=0 end)
+        entry.scope:connect(object.ChildRemoved, function() entry.anchor=nil entry.nextGeometry=0 self.next=0 end)
     end
     self.add, self.remove = add, remove
-    local function tagged(object, category)
+    local tagTargets={}
+    local function tagged(object, category, tag)
         local target = logical(S, object, category)
-        if target then add(target, category) end
+        if target then
+            add(target, category)
+            local entry=self.entries[target]
+            if entry then
+                tagTargets[tag][object]=target
+                entry.tagCount=(entry.tagCount or 0)+1
+            end
+        end
     end
     for tag, category in pairs(tags) do
-        for _, object in ipairs(S.Tags:GetTagged(tag)) do tagged(object, category) end
-        scope:connect(S.Tags:GetInstanceAddedSignal(tag), function(object) tagged(object, category) self.next = 0 end)
-        scope:connect(S.Tags:GetInstanceRemovedSignal(tag), function() self.next = 0 end)
+        tagTargets[tag]=setmetatable({},{__mode="k"})
+        for _, object in ipairs(S.Tags:GetTagged(tag)) do tagged(object, category, tag) end
+        scope:connect(S.Tags:GetInstanceAddedSignal(tag), function(object)
+            if not tagTargets[tag][object] then tagged(object, category, tag) end
+            self.next = 0
+        end)
+        scope:connect(S.Tags:GetInstanceRemovedSignal(tag), function(object)
+            local target=tagTargets[tag][object]
+            tagTargets[tag][object]=nil
+            local entry=target and self.entries[target]
+            if entry then
+                entry.tagCount=math.max(0,(entry.tagCount or 0)-1)
+                if entry.tagCount==0 and not entry.player and entry.category~="zombies" then remove(target) end
+            end
+            self.next = 0
+        end)
     end
     local players = {}
     local function watchPlayer(player)
         if players[player] then return end
         local own = scope:child()
         players[player] = own
+        playerNames[player.Name] = player
         local function attach(character)
             local category = Rules.role(player)
             if category then add(character, category, player) else remove(character) end
@@ -212,6 +263,7 @@ function Visuals.mount(hub)
     scope:connect(S.Players.PlayerAdded, watchPlayer)
     scope:connect(S.Players.PlayerRemoving, function(player)
         if player.Character then remove(player.Character) end
+        playerNames[player.Name] = nil
         if players[player] then players[player]:destroy() players[player] = nil end
     end)
     local function npc(object)
@@ -219,11 +271,11 @@ function Visuals.mount(hub)
         if object:IsA("Humanoid") or (object:IsA("BasePart") and
             (object.Name == "HumanoidRootPart" or object.Name == "Head")) then object = object.Parent end
         if not object or not object:IsA("Model") or not object:IsDescendantOf(S.Workspace) then return end
-        if owner(S, object) or S.Players:FindFirstChild(object.Name) then return end
+        if owner(S, object, playerNames) or playerNames[object.Name] then return end
         if Rules.zombie(object, false, hub:roundActive()) then add(object, "zombies") end
     end
     scope:connect(S.Workspace.DescendantAdded, npc)
-    local scanning, roundScanned = false, false
+    local scanning, roundScanned = false, hub:roundActive()
     local function scanNpcRigs()
         if scanning then return end
         scanning = true
@@ -243,7 +295,7 @@ function Visuals.mount(hub)
     local function colour(entry)
         local cfg, object = hub.cfg, entry.object
         local hex = cfg.colours[entry.category]
-        local bottom = entry.category == "windows" and object:FindFirstChild("Bottom",true)
+        local bottom = entry.category == "windows" and entry.anchor
         if entry.category == "killer" and cfg.style.carryCue and object:GetAttribute("IsCarrying") then hex = cfg.colours.carrying end
         if cfg.style.states then
             if entry.category == "generators" then
@@ -260,35 +312,60 @@ function Visuals.mount(hub)
                 return Color3.fromRGB(238, 165, 109)
             end
         end
-        return Color3.fromHex(hex)
+        if cfg.style.health and entry.player and not (entry.category == "killer" and cfg.style.carryCue and object:GetAttribute("IsCarrying")) then
+            local human=object:FindFirstChildOfClass("Humanoid")
+            if human and human.MaxHealth>0 then
+                local fraction=human.Health/human.MaxHealth
+                if fraction<=.45 then hex="FF687D" elseif fraction<=.75 then hex="F4CD69" end
+            end
+        end
+        local cached=self.colours[hex]
+        if not cached then
+            if self.colourCount>=32 then table.clear(self.colours) self.colourCount=0 end
+            cached=Color3.fromHex(hex)
+            self.colours[hex]=cached
+            self.colourCount+=1
+        end
+        return cached
     end
-    local function placeTag(entry)
+    local function placeTag(entry, now)
         local anchor, object = entry.anchor, entry.object
         local offset = anchor.Size.Y * .5 + 1
-        if entry.category == "windows" then entry.billboard.StudsOffsetWorldSpace = Vector3.new(0,5,0) return end
-        if object:IsA("Model") then
+        if entry.tagAnchor == anchor and entry.tagOffset and now < (entry.nextGeometry or 0) then
+            entry.billboard.StudsOffsetWorldSpace=entry.tagOffset
+            return
+        end
+        if object:IsA("Model") and entry.category ~= "windows" then
             local ok, cf, size = pcall(object.GetBoundingBox, object)
             if ok and size.Y == size.Y and size.Y < 500 and math.abs(cf.Position.Y) < math.huge then
                 offset = cf.Position.Y + size.Y * .5 - anchor.Position.Y + 1
             end
         end
         if offset ~= offset or math.abs(offset) == math.huge then offset = 3 end
-        entry.billboard.StudsOffsetWorldSpace = Vector3.new(0, math.clamp(offset, .8, 500), 0)
+        entry.tagOffset=Vector3.new(0, math.clamp(offset, .8, 500), 0)
+        entry.tagAnchor,entry.nextGeometry=anchor,now+1
+        entry.billboard.StudsOffsetWorldSpace=entry.tagOffset
     end
     function self:step(now)
         local activeRound = hub:roundActive()
         if activeRound and not roundScanned then
             roundScanned = true
             scanNpcRigs()
-        elseif not activeRound then roundScanned = false end
+        elseif not activeRound and roundScanned then
+            roundScanned = false
+            for _, entry in pairs(self.entries) do
+                if entry.category == "zombies" then entry.zombieMotion=nil entry.zombieLastWake=nil destroyView(entry) end
+            end
+        end
         if now < self.next then return end
         self.next = now + .2
         local camera = S.Workspace.CurrentCamera
         if not camera then return end
-        local candidates = {}
+        local candidates = self.candidates
+        table.clear(candidates)
         for object, entry in pairs(self.entries) do
             if entry.category == "zombies" then
-                local realPlayer = playerFor(S, object)
+                local realPlayer = playerFor(S, object, playerNames)
                 if realPlayer and realPlayer ~= hub.player and realPlayer.Character == object then
                     entry.player, entry.category = realPlayer, Rules.role(realPlayer)
                 elseif realPlayer or previewRig(S, object) then
@@ -298,20 +375,24 @@ function Visuals.mount(hub)
             if not self.entries[object] or not object:IsDescendantOf(S.Workspace) then remove(object)
             else
                 if entry.player then entry.category = Rules.role(entry.player) end
-                local anchor = entry.category == "windows" and object:FindFirstChild("Bottom", true) or part(object)
+                local anchor=entry.anchor
+                if not anchor or not anchor:IsDescendantOf(object) and anchor ~= object then
+                    anchor = entry.category == "windows" and object:FindFirstChild("Bottom", true) or part(object)
+                    entry.anchor=anchor
+                end
                 local mode = hub.cfg.modes[entry.category] or 0
                 local humanoid = object:FindFirstChildOfClass("Humanoid")
                 local dead = entry.player and (entry.player:GetAttribute("IsDead") == true or entry.player:GetAttribute("HasEscaped") == true)
                 if humanoid and humanoid.Health <= 0 then dead = true end
                 if entry.category == "pallets" and object:GetAttribute("PalletState") == "Broken" then dead = true end
                 if entry.category == "generators" then
-                    local progress = object:GetAttribute("RepairProgress")
-                    if object:GetAttribute("Completed") == true or (type(progress) == "number" and progress >= 100) then dead = true end
+                    if Rules.completedGenerator(object) then dead = true end
                 end
-                local held = entry.category == "traps" and owner(S, object)
+                local held = entry.category == "traps" and owner(S, object, playerNames)
                 local sleeping=false
                 if entry.category == "zombies" then
-                    local awake,reason=zombieAwake(entry,now)
+                    local awake,reason=false,"round-inactive"
+                    if activeRound then awake,reason=zombieAwake(entry,now) end
                     sleeping=not awake
                     if entry.zombieLastWake ~= awake then
                         if awake or entry.zombieLastWake==true then
@@ -335,28 +416,44 @@ function Visuals.mount(hub)
             if ap ~= bp then return ap end
             return a.distance + priority[a.category] * 2 < b.distance + priority[b.category] * 2
         end)
-        local active = 0
-        for _, entry in ipairs(candidates) do
+        local active, windowInstances = 0, 0
+        for index, entry in ipairs(candidates) do
             local col = colour(entry)
             -- Destroy disabled highlights: even disabled instances use engine slots.
             if active < 96 then
                 if entry.category == "windows" then
-                    -- Transparent vault markers cannot reliably render with Highlight.
-                    -- The adornment follows the actual vault surface dimensions, not an invented opening.
+                    -- Budget actual adornment instances, not only target count.
                     if entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
-                    if not entry.aura then
-                        local aura = Instance.new("BoxHandleAdornment")
-                        aura.Name, aura.AlwaysOnTop, aura.ZIndex = "VD_WindowAura", true, 1
-                        aura.Parent = folder entry.aura = aura
-                        hub:record("visual.window", {target = entry.object, anchor = entry.anchor, transparency = entry.anchor.Transparency,
-                            localTransparency = entry.anchor.LocalTransparencyModifier, size = entry.anchor.Size, renderer = "vault-surface"}, false)
+                    local size=entry.anchor.Size
+                    local geometry=entry.windowSize == size and entry.windowGeometry or Visuals.windowEdges(size)
+                    if geometry and windowInstances+12<=192 then
+                        if not entry.aura then
+                            entry.aura=Instance.new("Folder")
+                            entry.aura.Name,entry.aura.Parent="VD_WindowOutline",folder
+                            entry.edges={}
+                            for i=1,12 do
+                                local edge=Instance.new("BoxHandleAdornment")
+                                edge.Name,edge.AlwaysOnTop,edge.ZIndex="Edge"..i,true,1
+                                edge.Parent=entry.aura
+                                entry.edges[i]=edge
+                            end
+                            hub:record("visual.window",{target=entry.object,anchor=entry.anchor,
+                                size=size,renderer="vault-surface-hollow-edges"},false)
+                        end
+                        for i,edge in ipairs(entry.edges) do
+                            edge.Adornee=entry.anchor
+                            if entry.windowSize~=size or entry.windowAnchor~=entry.anchor then
+                                edge.Size=geometry[i].size
+                                edge.CFrame=CFrame.new(geometry[i].offset)
+                            end
+                            edge.Color3,edge.Transparency=col,(1-hub.cfg.style.strength)*.35
+                        end
+                        entry.windowSize,entry.windowGeometry,entry.windowAnchor=size,geometry,entry.anchor
+                        windowInstances+=12
+                        active+=1
+                    elseif entry.aura then
+                        entry.aura:Destroy() entry.aura=nil entry.edges=nil entry.windowSize=nil
                     end
-                    local size = entry.anchor.Size
-                    entry.aura.Adornee = entry.anchor
-                    entry.aura.Size = size + Vector3.new(.025,.025,.025)
-                    entry.aura.CFrame = CFrame.new()
-                    entry.aura.Color3, entry.aura.Transparency = col, 1-hub.cfg.style.strength
-                    active = active + 1
                 else
                 if not entry.highlight then
                     entry.highlight = Instance.new("Highlight")
@@ -365,17 +462,16 @@ function Visuals.mount(hub)
                     entry.highlight.Parent = folder
                 end
                 active = active + 1
-                local hollow = entry.category == "killer" or entry.category == "survivors" or entry.category == "zombies"
-                entry.highlight.FillTransparency = hollow and 1 or (1 - hub.cfg.style.strength)
-                entry.highlight.OutlineTransparency = hollow and (1 - hub.cfg.style.strength) * .35 or 1
+                entry.highlight.FillTransparency = 1
+                entry.highlight.OutlineTransparency = (1 - hub.cfg.style.strength) * .35
                 entry.highlight.FillColor, entry.highlight.OutlineColor = col, col
                 end
             else
                 if entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
-                if entry.aura then entry.aura:Destroy() entry.aura = nil end
+                if entry.aura then entry.aura:Destroy() entry.aura = nil entry.edges = nil entry.windowSize = nil end
                 if not entry.budgetLogged then hub:record("visual.budget",{target = entry.object,category = entry.category},false) entry.budgetLogged = true end
             end
-            if entry.mode == 2 then
+            if entry.mode == 2 and index <= 128 then
                 if not entry.billboard then
                     local gui = Instance.new("BillboardGui")
                     gui.Name, gui.AlwaysOnTop, gui.LightInfluence = "VD_Tag", true, 0
@@ -394,24 +490,33 @@ function Visuals.mount(hub)
                 entry.billboard.Size = UDim2.fromOffset(entry.category == "killer" and 360 or 240, 27)
                 entry.label.Text = Rules.text(entry.category, entry.object, entry.player)
                 entry.label.TextSize, entry.label.TextColor3 = hub.cfg.style.tagSize, col
-                placeTag(entry)
+                placeTag(entry,now)
             elseif entry.billboard then
                 entry.billboard:Destroy() entry.billboard, entry.label = nil, nil
             end
         end
         self.highlightCount = active
-        local counts={}
-        for _,entry in pairs(self.entries) do
-            local c=entry.category counts[c]=counts[c] or {known=0,rendered=0,tags=0}
-            counts[c].known+=1
-            if entry.highlight or entry.aura then counts[c].rendered+=1 end
-            if entry.label then counts[c].tags+=1 end
+        self.windowInstances=windowInstances
+        if now>=self.nextCoverage then
+            self.nextCoverage=now+2
+            local counts={}
+            for _,entry in pairs(self.entries) do
+                local c=entry.category or "inactive"
+                counts[c]=counts[c] or {known=0,rendered=0,tags=0}
+                counts[c].known+=1
+                if entry.highlight or entry.aura then counts[c].rendered+=1 end
+                if entry.label then counts[c].tags+=1 end
+            end
+            hub:cover("visuals","render-observed",{categories=counts,rendered=active,windowEdges=windowInstances})
         end
-        hub:cover("visuals","render-observed",{categories=counts,rendered=active})
     end
     scope:add(function()
         for object in pairs(self.entries) do remove(object) end
         table.clear(players)
+        table.clear(playerNames)
+        table.clear(self.candidates)
+        table.clear(self.colours)
+        table.clear(tagTargets)
     end)
     return self
 end
