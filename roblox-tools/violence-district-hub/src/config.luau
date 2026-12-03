@@ -16,6 +16,7 @@ local defaults = {
     assist = {gun = false, flashlight = false, skillCheck = false, pallet = false, parry = false,
         fastVault = false, noFall = false, haste = false, shieldSteer = true, shieldGuide = true,
         shieldCharge = false, shieldChargeSeconds = 1.5, shieldMotion = false,
+        shieldHoming = true, shieldHomingRange = 160, shieldHomingTurnRate = 160,
         abyssCrouch = true, radius = 240},
     camera = {zoom = false, zoomDistance = 100000, fov = false, fovValue = 80, preserveAim = true},
 }
@@ -77,6 +78,8 @@ function Config.sanitize(raw)
     end
     result.assist.radius = finite(a.radius, result.assist.radius, 30, 2000)
     result.assist.shieldChargeSeconds = math.floor(finite(a.shieldChargeSeconds, 1.5, 1, 3)*10+.5)/10
+    result.assist.shieldHomingRange = math.floor(finite(a.shieldHomingRange,160,40,300)+.5)
+    result.assist.shieldHomingTurnRate = math.floor(finite(a.shieldHomingTurnRate,160,80,240)/5+.5)*5
     result.camera.zoomDistance = finite(c.zoomDistance, result.camera.zoomDistance, 8, 1000000)
     result.camera.fovValue = finite(c.fovValue, result.camera.fovValue, 40, 120)
     if type(raw.colours) == "table" then
