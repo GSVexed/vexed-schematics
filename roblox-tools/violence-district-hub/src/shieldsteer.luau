@@ -128,14 +128,17 @@ function ShieldSteer.mount(hub)
             return
         end
         if not constraint then
-            -- Each accepted attempt can own only the first native constraint.
-            -- The subsequent same-name endlag/coast constraint is not a new rush.
-            if a.constraint then
+            -- The motion monitor may have already observed the same original
+            -- RushVelocity before steering's 45Hz update. Accept only its
+            -- *identical* attempt-owned object; a different same-name coast
+            -- constraint remains excluded even before RushStop arrives.
+            local owned=a.constraint
+            local found=root:FindFirstChild("RushVelocity")
+            if owned and found~=owned then
                 hub:cover("shieldSteer","native-coast-unmodified") return
             end
             if now<self.nextSearch then return end
             self.nextSearch=now+.06
-            local found=root:FindFirstChild("RushVelocity")
             if not found or not found:IsA("LinearVelocity")
                 or found.RelativeTo~=Enum.ActuatorRelativeTo.World
                 or found.VelocityConstraintMode~=Enum.VelocityConstraintMode.Vector then
