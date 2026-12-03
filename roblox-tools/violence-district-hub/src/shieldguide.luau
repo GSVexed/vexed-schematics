@@ -171,7 +171,7 @@ function ShieldGuide.mount(hub)
                 if remaining<=0 then
                     self.readiness="3s native reference elapsed; stun unverified"
                 elseif self.localCueReady and localTarget<3 then
-                    self.readiness=string.format("LOCAL %.1fs ready; 3s native reference ~%.1fs",
+                    self.readiness=string.format("BOOST INPUT %.1fs local; STUN REF 3s in ~%.1fs",
                         localTarget,remaining)
                 elseif self.eta and self.eta+.15<remaining then
                     self.readiness=string.format("3s native reference ~%.1fs; contact may be early",
