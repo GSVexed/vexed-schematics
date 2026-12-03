@@ -13,3 +13,6 @@
 Official Luau and deterministic fixtures test native acceptance, target eligibility when not carrying, tracking while carrying, rapid jukes, line-of-sight yield, physical key release, menu/focus release, and zero post-stop writes. These fixtures **do not prove a server stun or a successful live carry save**. The earlier experimental 1.5-second readiness and four-second burst still lack server validation and remain separate, disabled by default.
 
 Installation targets only the checksum-verified Violence District Potassium loader on fresh joins; rc.31 remains a verified rollback, and other game loaders are unchanged.
+
+## In-match feedback and compact layout
+A minimal noninteractive Q target indicator appears only while Q is held in a real, accepted native shield rush, and disappears when Q is released or the rush ends. It distinguishes ordinary killer lock from a carried survivor and reports blocked line of sight. The regular Shield page fits the expanded compact hub window without scrolling; separate advanced timing controls remain available one click away.
