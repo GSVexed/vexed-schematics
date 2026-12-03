@@ -22,7 +22,7 @@ vectorMeta.__mul=function(a,b)
 end
 local Enum={ActuatorRelativeTo={World="world"},VelocityConstraintMode={Vector="vector"},
     CameraType={Scriptable="scriptable"},RaycastFilterType={Exclude="Exclude"},
-    KeyCode={Q="Q"}}
+    KeyCode={Q="Q",LeftAlt="LeftAlt"}}
 local RaycastParams={new=function() return {} end}
 local introspection={}
 local debug={
