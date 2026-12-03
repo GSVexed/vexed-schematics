@@ -4,6 +4,19 @@
 local ShieldSteer={}
 local function flat(v) return Vector3.new(v.X,0,v.Z) end
 local function number(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
+-- Use the exact same requested phase speed to predict Q's approach and
+-- write native RushVelocity. Never treat this value as accepted physical speed.
+function ShieldSteer.requestedSpeed(base,charged,enabled,motion,age)
+    if not number(base) or base<0 then return nil end
+    local multiplier=charged and 1.05 or 1.07
+    local ceiling=charged and 23.4 or 18.9
+    local requested=enabled and math.min(base*multiplier,ceiling) or base
+    if enabled and motion and not charged and number(age) and age>=0 and age<=4.25 then
+        local ramp=10+7*math.clamp(age/3,0,1)
+        return math.min(math.max(base,ramp)*multiplier,ceiling),ramp
+    end
+    return requested,nil
+end
 -- Physical collision detection is game-owned. No anticipatory wall raycast:
 -- forward speed and bounded manual turning remain available in corridors,
 -- next to walls, and until a matched native stop closes the rush.
@@ -237,13 +250,17 @@ function ShieldSteer.mount(hub)
         end
         local baseSpeed=self.nativeSpeed or observedSpeed
         local charged=self.charge
+        local requestedSpeed,rampCorrectedSpeed=ShieldSteer.requestedSpeed(
+            baseSpeed,charged,hub.cfg.assist.shieldSteer,
+            hub.cfg.assist.shieldMotion,now-a.ackAt)
         -- Rush consumes MoveDirection with Humanoid:Move(zero). Read the
         -- pre-Rush sample, including a genuine zero when WASD is released.
         -- Camera movement alone must never countersteer native manual input.
         local desired=self.intentRoot==root and self.intentAt and now>=self.intentAt
             and now-self.intentAt<=.12 and self.intent or flat(humanoid.MoveDirection)
+        local manualInput=desired.Magnitude>=.15
         if desired.Magnitude<.05 then desired=horizontal end
-        local guided=nativeHeading and hub.shieldHoming and hub.shieldHoming:direction(root,now,baseSpeed)
+        local guided=nativeHeading and hub.shieldHoming and hub.shieldHoming:direction(root,now,requestedSpeed or baseSpeed)
         if not nativeHeading and qHeld and hub.shieldHoming then
             self.stats.nativeHeadingUnavailable+=1
             hub.shieldHoming:suspend("WAITING FOR NATIVE CONTROLLER")
@@ -264,8 +281,20 @@ function ShieldSteer.mount(hub)
             if distance<18 then autoRate=math.min(240,autoRate*1.25)
             elseif distance>70 then autoRate=autoRate*.85 end
         end
-        local rate=math.rad(guided and autoRate or
-            (emergency and (charged and 36 or 32) or (charged and 24 or 20)))
+        local manualRate=emergency and (charged and 36 or 32) or (charged and 24 or 20)
+        -- Releasing Q while genuinely steering with WASD should hand control
+        -- back responsively. Fade from a bounded 110deg/s to the native
+        -- manual correction in .4s; no instant heading change, no camera
+        -- or position rewrite, and never continue Q target selection.
+        local homing=hub.shieldHoming
+        local releaseAge=homing and homing.lastManualHandoffAt
+            and now-homing.lastManualHandoffAt
+        if not guided and not qHeld and manualInput and homing
+            and homing.lastManualHandoffAttempt==a
+            and number(releaseAge) and releaseAge>=0 and releaseAge<.4 then
+            manualRate+=math.max(0,110-manualRate)*(1-releaseAge/.4)
+        end
+        local rate=math.rad(guided and autoRate or manualRate)
         local heading=current
         local turned=false
         if nativeHeading and yaw>=math.rad(.75) and dt>0 then
@@ -286,34 +315,10 @@ function ShieldSteer.mount(hub)
             end
         end
 
-        -- Two separate mild speed requests: +7% native normal ram, +5%
-        -- native charged burst (previously +3%). Preserve native heading,
-        -- collision ownership and authoritative wall/charged stop semantics.
-        -- Physical movement is independently observed: server acceptance
-        -- of either local constraint write is never assumed.
-        local normalMultiplier=1.07
-        local chargedMultiplier=1.05
-        local maxSpeed=charged and 23.4 or 18.9
-        local rampCorrectedSpeed
-        local boosted=hub.cfg.assist.shieldSteer
-            and math.min(baseSpeed*(charged and chargedMultiplier or normalMultiplier),maxSpeed)
-            or baseSpeed
-        -- Preserve the native 10-to-17 ramp reference over 3 seconds with
-        -- a small forward request; server-accepted speed is not assumed.
-        -- This affects a local RushVelocity constraint, not server ownership.
-        if hub.cfg.assist.shieldSteer and hub.cfg.assist.shieldMotion and not charged then
-            local activeRush=hub.shieldCharge and hub.shieldCharge.rush
-            -- A recovery/coast constraint can also be called RushVelocity.
-            -- Do not accelerate it: only an acknowledged, ongoing native rush
-            -- can receive the 3-second ramp request.
-            local accepted=activeRush and activeRush.character==character
-                and activeRush.ackAt and not activeRush.ended
-            local age=accepted and math.max(0,now-activeRush.ackAt) or nil
-            if age and age<=4.25 then
-                rampCorrectedSpeed=10+7*math.clamp(age/3,0,1)
-                boosted=math.min(math.max(baseSpeed,rampCorrectedSpeed)*normalMultiplier,maxSpeed)
-            end
-        end
+        -- Prediction and physical velocity now share one exact per-phase
+        -- target. Q can't lead as if travelling at stock speed while the
+        -- native constraint is requesting +7% normal / +5% charged.
+        local boosted=requestedSpeed or baseSpeed
         -- Preserve bounded normal and charged requests only while the exact
         -- native rush is active; stop processing immediately on a server stop.
         -- onServerStop irrevocably revokes both corrections; a separate,
@@ -358,8 +363,10 @@ function ShieldSteer.mount(hub)
                 errorDegrees=math.deg(yaw),addedDegrees=turned and math.deg(math.min(yaw,rate*dt)) or 0,
                 physicalSpeed=flat(root.AssemblyLinearVelocity).Magnitude,
                 requestedMinusPhysical=boosted-flat(root.AssemblyLinearVelocity).Magnitude,
-                normalMultiplier=not charged and normalMultiplier or nil,
-                chargedMultiplier=charged and chargedMultiplier or nil,
+                normalMultiplier=not charged and 1.07 or nil,
+                chargedMultiplier=charged and 1.05 or nil,
+                qPredictionSpeed=guided and boosted or nil,
+                qManualHandoffDegreesPerSecond=not guided and manualRate or nil,
                 charged=charged,qHoming=guided~=nil,
                 nativeHeadingSynchronized=turned,nativeControllerAvailable=nativeHeading~=nil,
                 lockTarget=guided and hub.shieldHoming.targetName or nil,

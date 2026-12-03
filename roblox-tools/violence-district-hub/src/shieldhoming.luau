@@ -35,6 +35,7 @@ function ShieldHoming.mount(hub)
     local self={scope=scope,held=false,target=nil,root=nil,nextScan=0,
         state="ARMED",targetName=nil,carrying=false,distance=nil,leadTime=0,
         previousVelocity=nil,previousSample=nil,lockedAt=nil,lockedSince=nil,
+        lastManualHandoffAt=nil,lastManualHandoffAttempt=nil,
         stats={holds=0,locks=0,trackingFrames=0,occluded=0,noKiller=0,
             released=0,serverStops=0,invalidRush=0,predictedJukes=0,invalidTargets=0,
             leadPathFallbacks=0}}
@@ -47,7 +48,18 @@ function ShieldHoming.mount(hub)
         self.state=state or "ARMED"
     end
     function self:release(why)
-        if self.held then self.stats.released+=1 end
+        if self.held then
+            self.stats.released+=1
+            -- Actual Q key release, including a recovered lost InputEnded,
+            -- is eligible for a short manual WASD handoff. UI/focus/disable
+            -- transitions never arm this path.
+            if why=="RELEASED" or why=="KEY RELEASED" then
+                self.lastManualHandoffAt=os.clock()
+                self.lastManualHandoffAttempt=hub.shieldCharge and hub.shieldCharge.rush
+            else
+                self.lastManualHandoffAt,self.lastManualHandoffAttempt=nil,nil
+            end
+        end
         self.held=false
         resetTarget(why or "RELEASED")
     end
@@ -81,10 +93,12 @@ function ShieldHoming.mount(hub)
     scope:connect(S.Input.WindowFocusReleased,function() self:release("FOCUS LOST") end)
     scope:add(function() self:release("UNLOADED") end)
     function self:onAccepted()
+        self.lastManualHandoffAt,self.lastManualHandoffAttempt=nil,nil
         resetTarget(self.held and "ACQUIRING" or "ARMED")
     end
     function self:onServerStop()
         self.stats.serverStops+=1
+        self.lastManualHandoffAt,self.lastManualHandoffAttempt=nil,nil
         resetTarget(self.held and "RUSH ENDED" or "ARMED")
     end
     local function validLease(root,now)

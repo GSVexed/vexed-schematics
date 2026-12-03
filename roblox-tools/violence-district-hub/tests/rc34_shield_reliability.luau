@@ -134,6 +134,44 @@ scenario("charged boost is separate from normal ram and never compounds native r
     hub.scope:destroy()
 end)
 
+scenario("Q lead speed uses the exact independent normal and charged request",function()
+    check(math.abs(ShieldSteer.requestedSpeed(17,false,true,false,.4)-18.19)<.0001,
+        "Normal ram request differs from the Q prediction speed")
+    check(math.abs(ShieldSteer.requestedSpeed(22,true,true,false,.4)-23.1)<.0001,
+        "Charged Q prediction still uses the old stock speed")
+    check(ShieldSteer.requestedSpeed(22,true,false,false,.4)==22,
+        "Disabled speed assistance cannot bias Q lead")
+    check(math.abs(ShieldSteer.requestedSpeed(12,false,true,true,2)-15.69)<.0001,
+        "Normal motion ramp is not accounted for in Q lead")
+end)
+
+scenario("Q handoff to WASD is smooth, bounded and cannot retain target homing",function()
+    local hub,character,root,velocity,data,render,u=rush()
+    killer(hub,Vector3.new(25,0,-30))
+    holdQ(hub)
+    tick(hub,render)
+    check(hub.shieldHoming:status().tracking,"Q fixture must acquire real killer")
+    local before=u[17]
+    hub.S.Input.testKey=false
+    hub.S.Input.InputEnded:Fire({KeyCode="Q"})
+    check(not hub.shieldHoming:status().tracking,"Released Q retained a target lock")
+    character.children.Humanoid.MoveDirection=Vector3.new(-1,0,0)
+    tick(hub,render)
+    local first=u[17]
+    local angle=math.acos(math.clamp(before:Dot(first),-1,1))
+    check(angle>math.rad(1.4) and angle<math.rad(3.6),
+        "Manual handoff must turn appreciably but never instantly snap")
+    check(hub.shieldSteer.stats.turnCorrections>0,
+        "Manual WASD did not regain native heading ownership")
+    hub.shieldCharge:onStop("wall",character,1,clock)
+    check(hub.shieldHoming.lastManualHandoffAt==nil,
+        "Native wall stop did not revoke any pending manual handoff")
+    local writes=data.writes
+    clock+=.025 hub.shieldSteer:step(clock)
+    check(data.writes==writes,"Q handoff wrote velocity after a native wall stop")
+    hub.scope:destroy()
+end)
+
 scenario("heading is never applied to velocity ahead of native facing",function()
     local hub,character,root,velocity,data,render,u=rush()
     killer(hub) holdQ(hub)
