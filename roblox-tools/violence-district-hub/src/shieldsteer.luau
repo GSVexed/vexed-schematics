@@ -3,13 +3,6 @@
 -- No generated input/remote, targeting, teleport or contact-volume changes.
 local ShieldSteer={}
 local function flat(v) return Vector3.new(v.X,0,v.Z) end
--- Theoretical local curvature is not a measured, server-authorised turn.
-function ShieldSteer.turnRadius(speed,rateDegrees)
-    if type(speed)~="number" or type(rateDegrees)~="number"
-        or speed~=speed or rateDegrees~=rateDegrees or math.abs(speed)==math.huge
-        or math.abs(rateDegrees)==math.huge or speed<=0 or rateDegrees<=0 then return nil end
-    return speed/math.rad(rateDegrees)
-end
 -- Physical collision detection is game-owned. No anticipatory wall raycast:
 -- forward speed and bounded manual turning remain available in corridors,
 -- next to walls, and until a matched native stop closes the rush.
@@ -18,50 +11,14 @@ function ShieldSteer.mount(hub)
     local self={scope=scope,next=0,nextSearch=0,nextLog=0,nextRemote=0,nextChargeUi=0,root=nil,velocity=nil,rushSince=nil,
         bound=setmetatable({},{__mode="k"}),lastApplied=nil,nativeSpeed=nil,charge=false,
         serverStopped=false,serverStopAt=nil,stallSince=nil,stallLogged=false,lastTurnSign=1,
-        turnPrevious=nil,turnNextLog=0,
         active=false,ownerAttempt=nil,
         stats={rushes=0,turnCorrections=0,speedCorrections=0,failedWrites=0,signals=0,
             serverStopGuards=0,collisionGuards=0,postStopWrites=0,coastSuppressed=0,
             barObservations=0,barFound=0,lastAge=0,lastBarScale=0,
             lastErrorDegrees=0,lastBaseSpeed=0,lastRequestedSpeed=0,
             stalledMovementObservations=0,preCollisionSpeedSuppression=0,
-            emergencyTurnCorrections=0,
-            turnSamples={native={count=0,rate=nil,radius=nil},
-                manual={count=0,rate=nil,radius=nil},
-                q={count=0,rate=nil,radius=nil}}}}
+            emergencyTurnCorrections=0}}
 
-    -- Sample *observed physical yaw*, not the rate we asked the constraint
-    -- to use. True vanilla samples require both steering modes disabled.
-    -- Assisted samples are separated from native-only samples so the
-    -- comparison never mislabels a calculated turn as an achieved turn.
-    function self:samplePhysicalTurn(root,now,mode)
-        local speedVector=flat(root.AssemblyLinearVelocity)
-        local speed=speedVector.Magnitude
-        if speed<7 or speed>32 then self.turnPrevious=nil return end
-        local prior=self.turnPrevious
-        self.turnPrevious={t=now,v=speedVector,mode=mode}
-        if not prior or prior.mode~=mode then return end
-        local elapsed=now-prior.t
-        if elapsed<.015 or elapsed>.13 then return end
-        local dot=math.clamp(speedVector.Unit:Dot(prior.v.Unit),-1,1)
-        local angle=math.deg(math.acos(dot))
-        local rate=angle/elapsed
-        if angle<.8 or rate>280 then return end
-        local radius=ShieldSteer.turnRadius((speed+prior.v.Magnitude)*.5,rate)
-        if not radius or radius>400 or radius<.25 then return end
-        local bucket=self.stats.turnSamples[mode]
-        bucket.count+=1
-        local blend=bucket.count<=10 and (1/bucket.count) or .18
-        bucket.rate=bucket.rate and bucket.rate*(1-blend)+rate*blend or rate
-        bucket.radius=bucket.radius and bucket.radius*(1-blend)+radius*blend or radius
-        if now>=self.turnNextLog then
-            self.turnNextLog=now+2.5
-            hub:record("shield.turn-physical-observed",{
-                mode=mode,rateDegPerSec=bucket.rate,radiusStuds=bucket.radius,
-                samples=bucket.count,physicalSpeed=speed,
-                nativeBaseline=mode=="native",source="AssemblyLinearVelocity"},false)
-        end
-    end
     -- Restore the original speed magnitude only when our last write is still
     -- the current vector. Never overwrite newer native velocity updates.
     local function clearCorrection(restore)
@@ -89,7 +46,6 @@ function ShieldSteer.mount(hub)
         end
         self.velocity,self.rushSince=nil,nil
         self.stallSince,self.stallLogged=nil,false
-        self.turnPrevious=nil
         self.active=false
     end
     function self:onAccepted(attempt,now)
@@ -201,7 +157,6 @@ function ShieldSteer.mount(hub)
         self:observeChargeUi(now)
         local qHeld=hub.shieldHoming and hub.shieldHoming.held and hub.cfg.assist.shieldHoming
         if not hub.cfg.assist.shieldSteer and not qHeld then
-            self:samplePhysicalTurn(root,now,"native")
             clearCorrection(true)
             hub:cover("shieldSteer","disabled") return
         end
@@ -253,13 +208,16 @@ function ShieldSteer.mount(hub)
         end
         local baseSpeed=self.nativeSpeed or observedSpeed
         local charged=self.charge
-        -- No WASD input must preserve the current rush direction. Steering
-        -- toward a merely rotated camera would unexpectedly redirect a rush.
         local desired=flat(humanoid.MoveDirection)
-        if desired.Magnitude<.2 then desired=horizontal end
+        if desired.Magnitude<.2 then
+            local camera=S.Workspace.CurrentCamera
+            if camera and camera.CameraType~=Enum.CameraType.Scriptable then
+                desired=flat(camera.CFrame.LookVector)
+            end
+        end
+        if desired.Magnitude<.05 then desired=horizontal end
         local guided=hub.shieldHoming and hub.shieldHoming:direction(root,now,baseSpeed)
         if guided then desired=guided end
-        self:samplePhysicalTurn(root,now,guided and "q" or "manual")
         local current,target=horizontal.Unit,desired.Unit
         local dot=math.clamp(current:Dot(target),-1,1)
         local yaw=math.acos(dot)
@@ -273,13 +231,8 @@ function ShieldSteer.mount(hub)
             if distance<18 then autoRate=math.min(240,autoRate*1.25)
             elseif distance>70 then autoRate=autoRate*.85 end
         end
-        -- A 32 degree/s emergency correction was too slow for 90 degree
-        -- corridor escapes. User-adjustable manual turns preserve bounded
-        -- per-frame yaw rather than forcing an instantaneous reversal.
-        local manualNominal=math.clamp(hub.cfg.assist.shieldManualTurnRate or 90,45,165)
-        local manualRate=math.min(220,manualNominal*(emergency and 1.4 or 1)
-            *(charged and 1.10 or 1))
-        local rate=math.rad(guided and autoRate or manualRate)
+        local rate=math.rad(guided and autoRate or
+            (emergency and (charged and 36 or 32) or (charged and 24 or 20)))
         local heading=current
         local turned=false
         if yaw>=math.rad(.75) and dt>0 then
@@ -350,9 +303,6 @@ function ShieldSteer.mount(hub)
             hub:record("shield.manual-turn",{nativeSpeed=baseSpeed,requestedSpeed=boosted,
                 errorDegrees=math.deg(yaw),addedDegrees=math.deg(math.min(yaw,rate*dt)),
                 physicalSpeed=flat(root.AssemblyLinearVelocity).Magnitude,
-                requestedTurnDegrees=math.deg(rate),
-                theoreticalRadius=ShieldSteer.turnRadius(boosted,math.deg(rate)),
-                physicalTurnMode=guided and "q" or "manual",
                 charged=charged,qHoming=guided~=nil,
                 lockTarget=guided and hub.shieldHoming.targetName or nil,
                 rampTarget=hub.cfg.assist.shieldMotion and 3 or 4,
