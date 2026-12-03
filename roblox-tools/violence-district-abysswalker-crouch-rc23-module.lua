@@ -61,6 +61,7 @@ function M.mount(hub)
     local self={
         next=0,nextDiscover=0,target=nil,killer=nil,targetScope=nil,
         track=nil,trackStartedAt=nil,trackStoppedAt=nil,serverHitAt=nil,
+        animator=nil,healthScope=nil,nextAnimationScan=0,
         ownPress=false,ownAck=false,startedByHub=false,releaseAt=nil,
         cleanupAt=nil,resetPulseAt=nil,lastPhase=nil,startAt=nil,
         inputMode="unavailable",pressInput=nil,releaseInput=nil,
@@ -185,7 +186,7 @@ function M.mount(hub)
         if self.startedByHub or self.ownPress then self:finish(reason or "target-lost") end
         if self.trackScope then self.trackScope:destroy() self.trackScope=nil end
         if self.targetScope then self.targetScope:destroy() self.targetScope=nil end
-        self.target,self.killer,self.track=nil,nil,nil
+        self.target,self.killer,self.track,self.animator=nil,nil,nil,nil
         self.trackStartedAt,self.trackStoppedAt,self.serverHitAt=nil,nil,nil
     end
     local function locateKiller()
@@ -222,13 +223,10 @@ function M.mount(hub)
         local humanoid=character:FindFirstChildOfClass("Humanoid")
         local animator=humanoid and humanoid:FindFirstChildOfClass("Animator")
         if not animator then
-            local root=character:FindFirstChild("HumanoidRootPart")
-            if root then
-                -- The enemy's Animator can replicate after its character.
-                self.nextDiscover=0
-            end
+            -- Animator may replicate after the character; retry via step().
             return
         end
+        self.animator=animator
         watcher:connect(animator.AnimationPlayed,attachAttack)
         local ok,active=pcall(animator.GetPlayingAnimationTracks,animator)
         if ok and type(active)=="table" then
@@ -316,6 +314,28 @@ function M.mount(hub)
             elseif self.target and not self.targetScope then bindTarget(killer,character) end
         end
         if not self.target then return end
+        if not self.animator and self.target then
+            local human=self.target:FindFirstChildOfClass("Humanoid")
+            local animator=human and human:FindFirstChildOfClass("Animator")
+            if animator then
+                -- Bind as soon as the animator actually replicates.
+                local p,c=self.killer,self.target
+                self.target=nil
+                bindTarget(p,c)
+            end
+        end
+        if self.animator and not self.startedByHub and now>=self.nextAnimationScan then
+            self.nextAnimationScan=now+.16
+            local ok,playing=pcall(self.animator.GetPlayingAnimationTracks,self.animator)
+            if ok and type(playing)=="table" then
+                for _,track in ipairs(playing) do
+                    if track.IsPlaying and attackId(track)==ANIM_ID
+                        and (self.track~=track or self.trackStoppedAt) then
+                        attachAttack(track)
+                    end
+                end
+            end
+        end
         local risk=strikeRisk()
         if self.startedByHub then
             local char=getLocal()
@@ -359,22 +379,21 @@ function M.mount(hub)
                 crouchConfirmed=self.ownAck},true)
         end
     end
-    ownerScope:connect(hub.player.CharacterAdded,function(char)
-        if self.startedByHub or self.ownPress then self:finish("respawn") end
+    local function watchHealth(char)
+        if self.healthScope then self.healthScope:destroy() end
+        self.healthScope=ownerScope:child()
         self.lastHealth=nil
-        local human=char:FindFirstChildOfClass("Humanoid")
+        local human=char and char:FindFirstChildOfClass("Humanoid")
         if human then
             self.lastHealth=human.Health
-            ownerScope:connect(human.HealthChanged,changeHealth)
-        end
-    end)
-    do
-        local char,human=getLocal()
-        if human then
-            self.lastHealth=human.Health
-            ownerScope:connect(human.HealthChanged,changeHealth)
+            self.healthScope:connect(human.HealthChanged,changeHealth)
         end
     end
+    ownerScope:connect(hub.player.CharacterAdded,function(char)
+        if self.startedByHub or self.ownPress then self:finish("respawn") end
+        watchHealth(char)
+    end)
+    watchHealth(hub.player.Character)
     ownerScope:connect(input.WindowFocusReleased,function()
         if self.startedByHub or self.ownPress then self:finish("focus-lost") end
     end)
