@@ -94,7 +94,7 @@ function M.selectNativeSlots(constants,source,upvalues,refs)
         and refs.wallContact and u[28]==refs.wallContact and u[29]==refs.character
         and u[1]==true and validNumber(u[30]) and (refs.sequence==nil or u[30]==refs.sequence)
         and u[9]==10 and u[10]==17 and u[15]==22
-        and validNumber(u[8]) and u[8]>=3 and u[8]<=4
+        and validNumber(u[8]) and u[8]>=1.5 and u[8]<=4
         and validNumber(u[12]) and u[12]>=3 and u[12]<=4 then
         return {{kind="ramp",index=8,original=4},{kind="burst",index=12,original=3}}
     end
@@ -139,7 +139,7 @@ function M.selectNativeCaptures(constants,source,u,refs)
         and type(u[28])=="function" and type(u[29])=="function"
         and type(u[36])=="table" and type(u[37])=="table" and type(u[13])=="table"
         and u[30]==10 and u[31]==17 and u[35]==22 and u[34]==.5
-        and validNumber(u[10]) and u[10]>=3 and u[10]<=4 and ready(u[14])
+        and validNumber(u[10]) and u[10]>=1.5 and u[10]<=4 and ready(u[14])
         and validNumber(u[32]) and u[32]>=3 and u[32]<=4 then
         return {{kind="factory-ramp",index=10,original=4},
             {kind="factory-ready",index=14,original=3},{kind="factory-burst",index=32,original=3}}
@@ -210,21 +210,29 @@ function M.mount(hub)
         return hub.cfg.assist.shieldCharge==true, math.clamp(hub.cfg.assist.shieldChargeSeconds or 1.5,1,3)
     end
     local function motionEnabled()
+        -- Only charged duration; normal ramp has its own independent toggle.
         return hub.cfg.assist.shieldMotion==true
+    end
+    local function rampEnabled()
+        return hub.cfg.assist.shieldFastRamp==true
+    end
+    local function rampSeconds()
+        local v=hub.cfg.assist.shieldRampSeconds
+        return validNumber(v) and math.clamp(v,1.5,4) or 2
     end
     local function readyKind(kind)
         return kind=="guard" or kind=="cue" or kind=="factory-ready"
             or kind=="animation-ready" or kind=="resume-ready"
     end
     local function rampKind(kind) return kind=="ramp" or kind=="factory-ramp" end
-    local function motionKind(kind) return rampKind(kind) or kind=="burst" or kind=="factory-burst" end
+    local function burstKind(kind) return kind=="burst" or kind=="factory-burst" end
     local function effectiveSettings()
         local a=o.rush
         if M.canApply(a,hub.player.Character,os.clock()) then
-            return a.readyEnabled,a.target,a.motion
+            return a.readyEnabled,a.target,a.motion,a.fastRamp,a.rampTarget
         end
         local enabled,target=settings()
-        return enabled,target,motionEnabled()
+        return enabled,target,motionEnabled(),rampEnabled(),rampSeconds()
     end
     local tween=S.Tween
     if not tween then pcall(function() tween=game:GetService("TweenService") end) end
@@ -275,8 +283,8 @@ function M.mount(hub)
     function o:patch(now)
         if now<self.nextModule then return end
         self.nextModule=now+.65
-        local on,seconds,movement=effectiveSettings()
-        if not on and not movement then self:restore() end
+        local on,seconds,movement,fastRamp,rampTarget=effectiveSettings()
+        if not on and not movement and not fastRamp then self:restore() end
         local modules=S.Replicated:FindFirstChild("Modules")
         local items=modules and modules:FindFirstChild("Items")
         local riot=items and items:FindFirstChild("RiotShield")
@@ -285,7 +293,7 @@ function M.mount(hub)
         local ok,cfg=pcall(require,hitbox)
         if not ok or type(cfg)~="table" then self.stage="native table unavailable" return end
         self.hitbox=cfg
-        if not on and not movement then
+        if not on and not movement and not fastRamp then
             self.profileVerified=M.nativeProfile(cfg)
             self.stage=self.profileVerified and "Native timings preserved" or "Native profile unverified"
             return
@@ -315,7 +323,7 @@ function M.mount(hub)
         -- distinct client-side fields; server timing is not modified here.
         local wanted={
             STUN_READY_TIME=on and seconds or self.original.STUN_READY_TIME,
-            RAMP_TIME=movement and 3 or self.original.RAMP_TIME,
+            RAMP_TIME=fastRamp and rampTarget or self.original.RAMP_TIME,
             CHARGE_TIME=movement and 4 or self.original.CHARGE_TIME -- requested native burst target; verify server result
         }
         local applied={}
@@ -327,11 +335,16 @@ function M.mount(hub)
             if applied[key] then self.lastWritten[key]=value end
         end
         self.configPatched=on and seconds<3 and applied.STUN_READY_TIME==true
-        self.motionTablePatched=movement and applied.RAMP_TIME==true and applied.CHARGE_TIME==true
-        if (on and seconds<3 and not self.configPatched) or (movement and not self.motionTablePatched) then
+        self.rampTablePatched=fastRamp and applied.RAMP_TIME==true
+        self.motionTablePatched=movement and applied.CHARGE_TIME==true
+        if (on and seconds<3 and not self.configPatched)
+            or (fastRamp and not self.rampTablePatched)
+            or (movement and not self.motionTablePatched) then
             self.stage="native config patch incomplete"
-        elseif movement and self.liveRampCount>0 and self.liveBurstCount>0 then
-            self.stage="Native timing patched; server duration unverified"
+        elseif fastRamp and self.liveRampCount>0 then
+            self.stage="Native fast startup ramp patched; server movement unverified"
+        elseif movement and self.liveBurstCount>0 then
+            self.stage="Native charged timer patched; server duration unverified"
         elseif on and seconds<3 and self.liveGuardCount>0 then
             self.stage="Native Charge gate patched; early server stun unverified"
         else
@@ -550,12 +563,15 @@ function M.mount(hub)
     function o:newAttempt(character,sequence,now,source)
         self.epoch+=1
         local enabled,target=settings()
+        local fastRamp=rampEnabled()
+        local targetRamp=rampSeconds()
         local root=character and character:FindFirstChild("HumanoidRootPart")
         -- A pre-existing controller is not automatically owned by a new rush.
         local existing=source=="outgoing" and root and root:FindFirstChild("RushVelocity") or nil
         return {id=self.epoch,character=character,sequence=sequence,requestAt=now,
             ackAt=nil,ended=false,source=source,target=enabled and target or 3,
             readyEnabled=enabled,motion=motionEnabled(),burstTarget=motionEnabled() and 4 or 3,
+            fastRamp=fastRamp,rampTarget=fastRamp and targetRamp or 4,
             contactSamples=0,carried={},preexistingVelocity=existing}
     end
     function o:observeConstraint(now)
@@ -636,7 +652,7 @@ function M.mount(hub)
             or u[29]~=a.character or u[30]~=a.sequence
             or u[9]~=10 or u[10]~=17 or u[15]~=22
             or not validNumber(u[7]) or u[7]<0 or now-u[7]<-.05 or now-u[7]>40
-            or not validNumber(u[8]) or u[8]<3 or u[8]>4
+            or not validNumber(u[8]) or u[8]<1.5 or u[8]>4
             or not validNumber(u[12]) or u[12]<3 or u[12]>4
             or (u[4]~=nil and not validNumber(u[4]))
             or (u[11]~=nil and (not validNumber(u[11]) or u[11]<u[7]
@@ -775,13 +791,15 @@ function M.mount(hub)
             -- than the normal 650ms configuration sampling interval.
             -- Do one bounded module-table read immediately, never await it
             -- or delay the game's original outgoing Rush request.
-            if hub.cfg.assist.shieldCharge or hub.cfg.assist.shieldMotion then
+            if hub.cfg.assist.shieldCharge or hub.cfg.assist.shieldMotion
+                or hub.cfg.assist.shieldFastRamp then
                 self.nextModule=0
                 self:patch(now)
             end
             -- Request native timing inspection immediately without delaying
             -- or replacing the game's actual outgoing Rush call.
-            if hub.cfg.assist.shieldCharge or hub.cfg.assist.shieldMotion then
+            if hub.cfg.assist.shieldCharge or hub.cfg.assist.shieldMotion
+                or hub.cfg.assist.shieldFastRamp then
                 self.scanRequested=true
                 self.nextGc=now
                 self.nextSlice=now
@@ -1041,11 +1059,13 @@ function M.mount(hub)
         end
     end
 
-    function o:applyNativeRules(fn,ups,slots,character,now,enabled,selected,motion,a)
+    function o:applyNativeRules(fn,ups,slots,character,now,enabled,selected,motion,a,fastRamp,rampTarget)
         local d=debug
         for _,rule in ipairs(slots) do
-            local requested=readyKind(rule.kind) and selected or rampKind(rule.kind) and 3 or 4
-            local shouldPatch=readyKind(rule.kind) and enabled and selected<3 or motionKind(rule.kind) and motion
+            local requested=readyKind(rule.kind) and selected or rampKind(rule.kind) and rampTarget or 4
+            local shouldPatch=readyKind(rule.kind) and enabled and selected<3
+                or rampKind(rule.kind) and fastRamp and rampTarget<4
+                or burstKind(rule.kind) and motion
             local entries=self.nativePatches[fn]
             local prior=entries and entries[rule.index]
             local current=ups[rule.index]
@@ -1070,6 +1090,9 @@ function M.mount(hub)
                         elseif rule.kind=="guard" then
                             a.readyPatched=true
                             a.readyPatchAt=a.readyPatchAt or now
+                        elseif rampKind(rule.kind) then
+                            a.rampPatched=true
+                            a.rampPatchAt=a.rampPatchAt or now
                         end
                     end
                 else self.introspectionError="Native timer write failed readback" end
@@ -1091,7 +1114,7 @@ function M.mount(hub)
         local owner={factory=factory,original=original,character=character}
         owner.wrapper=function(...)
             local now=os.clock()
-            local on,selected,motion=effectiveSettings()
+            local on,selected,motion,fastRamp,rampTarget=effectiveSettings()
             -- The native indicator typically launches just BEFORE
             -- RushResult (~80-100ms in the rc40 live capture). An acknowledged
             -- rush is therefore not a valid prerequisite for correlating
@@ -1113,7 +1136,7 @@ function M.mount(hub)
                         and ups[5]>=1 and ups[5]<=3 then
                         self:applyNativeRules(original,ups,
                             {{kind="cue",index=5,original=3}},
-                            character,now,on,selected,motion,a)
+                            character,now,on,selected,motion,a,fastRamp,rampTarget)
                     end
                 end)
             end
@@ -1250,12 +1273,13 @@ function M.mount(hub)
     -- never at 1Hz for the entire round. Inspection is sliced into small budgets.
     -- Timer slots must match the disassembled layout and live native identities.
     function o:patchNativeClosures(now)
-        local enabled,selected,motion=effectiveSettings()
+        local enabled,selected,motion,fastRamp,rampTarget=effectiveSettings()
         local character=hub.player.Character
         local root=character and character:FindFirstChild("HumanoidRootPart")
         local r=shieldRemotes()
         local d=debug
         local settingKey=tostring(enabled)..":"..tostring(selected)..":"..tostring(motion)
+            ..":"..tostring(fastRamp)..":"..tostring(rampTarget)
         if self.scanCharacter~=character or self.scanSettings~=settingKey then
             self.scanCharacter,self.scanSettings=character,settingKey
             self.scanHeap,self.scanIndex=nil,0
@@ -1288,7 +1312,9 @@ function M.mount(hub)
         for fn,entries in pairs(self.nativePatches) do
             for index,entry in pairs(entries) do
                 local keep=self.profileVerified and entry.character==character and
-                    (readyKind(entry.kind) and enabled and selected<3 or motionKind(entry.kind) and motion)
+                    (readyKind(entry.kind) and enabled and selected<3
+                        or rampKind(entry.kind) and fastRamp and rampTarget<4
+                        or burstKind(entry.kind) and motion)
                 if not keep then
                     if d and type(d.getupvalue)=="function" and type(d.setupvalue)=="function" then
                         local ok,current=pcall(d.getupvalue,fn,index)
@@ -1337,6 +1363,7 @@ function M.mount(hub)
         local urgent=(eligible or pendingNative) and (
             enabled and selected<3 and not a.readyPatched
             or eligible and motion and not a.burstPatched
+            or eligible and fastRamp and rampTarget<4 and not a.rampPatched
             or eligible and not a.nativeController)
         self.nextSlice=now+(urgent and .014 or .032)
         if urgent then self.urgentSlices+=1 end
@@ -1385,7 +1412,7 @@ function M.mount(hub)
                                     self.nativeHeadingBindings+=1
                                     hub:record("shield.native-heading-bound",{attempt=a.id,
                                         slot=17,source="native-facing-velocity-and-collision-heading",
-                                        timersEnabled=enabled or motion},false)
+                                        timersEnabled=enabled or motion or fastRamp},false)
                                 end
                                 if validNumber(ups[7]) then
                                     a.nativeRushStartedAt=ups[7]
@@ -1415,7 +1442,7 @@ function M.mount(hub)
                                     self:bindStopObserver(a,fn,stopFn)
                                 end
                             end
-                            self:applyNativeRules(fn,ups,slots,character,now,enabled,selected,motion,a)
+                            self:applyNativeRules(fn,ups,slots,character,now,enabled,selected,motion,a,fastRamp,rampTarget)
                             if slots[1].kind=="factory-ramp" then
                                 -- Follow only the exact native factory's own children;
                                 -- a same-character stale animation closure is not enough.
@@ -1440,7 +1467,7 @@ function M.mount(hub)
                                                 and M.selectNativeSlots(constantsChild,childSource,childUps,childRefs)
                                                 or M.selectNativeCaptures(constantsChild,childSource,childUps,childRefs)
                                             if childSlots then
-                                                self:applyNativeRules(linked[1],childUps,childSlots,character,now,enabled,selected,motion,a)
+                                                self:applyNativeRules(linked[1],childUps,childSlots,character,now,enabled,selected,motion,a,fastRamp,rampTarget)
                                                 if linked[2]=="indicator" and childSlots[1].kind=="cue" then
                                                     if eligible and a and a.character==character
                                                         and not a.indicatorOriginal then
@@ -1774,7 +1801,10 @@ function M.mount(hub)
             activeIndicatorDiscoveredLate=a and a.indicatorDiscoveredAfterLaunch==true or false,
             activeIndicatorGradientSamples=a and a.indicatorGradientSamples or 0,
             motionConfigured=motionEnabled(),motionModulePatched=self.motionTablePatched,
-            normalRampTarget=motionEnabled() and 3 or 4,
+            fastRampConfigured=rampEnabled(),rampModulePatched=self.rampTablePatched,
+            normalRampTarget=a and not a.ended and a.rampTarget
+                or rampEnabled() and rampSeconds() or 4,
+            observedNativeRampSeconds=state and state.rampSeconds,
             burstDurationTarget=motionEnabled() and 4 or 3,
             requestedBurstSeconds=motionEnabled() and 4 or 3,requestedReadySeconds=seconds,
             nativeStunReferenceSeconds=3,stunReferenceAge=age,
