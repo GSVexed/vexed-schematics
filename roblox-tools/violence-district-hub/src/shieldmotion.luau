@@ -18,6 +18,14 @@ function M.canApply(attempt,character,now)
     return attempt~=nil and attempt.character==character and attempt.ackAt~=nil
         and not attempt.ended and now>=attempt.ackAt and now-attempt.ackAt<=37
 end
+-- Reference timing is advisory. It is measured from our locally observed
+-- native request, never treated as the remote server's stun eligibility.
+function M.referenceAge(attempt,now)
+    if not attempt or not attempt.ackAt or attempt.ended or type(now)~="number" then return nil end
+    local began=attempt.requestAt or attempt.ackAt
+    if not began or now<began then return nil end
+    return math.max(0,now-began)
+end
 function M.burstEvidence(elapsed)
     if not validNumber(elapsed) or elapsed<0 then return "unverified" end
     if elapsed<3.8 then return "server-stop-too-early" end
@@ -97,6 +105,9 @@ function M.mount(hub)
         nextCooldownSample=0,cooldownSamples=0,lastCooldownBar=nil,firstBarFullAt=nil,barSeenEmpty=false,
         nextGc=0,liveGuardCount=0,liveCueCount=0,liveRampCount=0,liveBurstCount=0,scanCount=0,scanCandidates=0,
         scanRequested=true,scanHeap=nil,scanIndex=0,nextSlice=0,nextContact=0,
+        scanPriority=nil,scanPriorityIndex=0,
+        knownNative=setmetatable({},{__mode="k"}),
+        constraintRetests=0,urgentSlices=0,cachedNativeChecks=0,
         acceptedRushes=0,stoppedRushes=0,staleSignals=0,nativeCleanupCalls=0,
          staleVelocityRemoved=0,staleVelocityRemovalFailures=0,earlyCarryDropsObserved=0,
          carryOutcomeSummary=nil,serverStunCount=0,
@@ -398,6 +409,8 @@ function M.mount(hub)
             local matched=M.matches(a,character,sequence) and M.canApply(a,character,now)
             if matched and not a.burstRequestedAt then
                 a.burstRequestedAt=now
+                a.burstPatchWasReady=a.burstPatched==true
+                    and a.burstPatchAt and a.burstPatchAt<=now or false
                 self:captureContact(a,"native-charge",now,true)
             end
             hub:record("shield.early-native-charge",{attempt=a and a.id,sameSequence=matched,
@@ -444,7 +457,11 @@ function M.mount(hub)
         self.cooldownRaw,self.cooldownOrigin=cooldown,"RushResult argument 2"
         self.cooldownReceivedAt,self.nextCooldownSample=now,now
         self.cooldownSamples,self.firstBarFullAt,self.barSeenEmpty=0,nil,false
-        self.scanRequested,self.nextGc=true,now
+        -- Do not throw away an already-started outgoing-request scan.
+        -- Once RushVelocity appears, a separate exact-identity rescan below
+        -- retries any renderer previously missed due to absent constraint.
+        self.scanRequested=true
+        if not self.scanHeap then self.nextGc=now end
         self.nextSlice=now
         self.last="Server accepted rush; stun readiness unverified"
         if hub.shieldSteer and hub.shieldSteer.onAccepted then hub.shieldSteer:onAccepted(a,now) end
@@ -480,8 +497,7 @@ function M.mount(hub)
             hub:record("shield.burst-stop-feedback",{attempt=a.id,sinceNativeCharge=self.burstFinishedAge,
                 requestedDuration=a.burstTarget,sequenceMatched=true,
                 localBurstTimerPatched=a.burstPatched==true,
-                burstPatchBeforeNativeCharge=a.burstPatchAt and a.burstRequestedAt
-                    and a.burstPatchAt<=a.burstRequestedAt or false,
+                burstPatchBeforeNativeCharge=a.burstPatchWasReady==true,
                 evidence=M.burstEvidence(self.burstFinishedAge),
                 note="Matched native server stop receipt; elapsed includes transit latency"},true)
         end
@@ -493,6 +509,8 @@ function M.mount(hub)
             sinceRequest=elapsed,sinceAck=now-a.ackAt,nativeControls=true,
             candidateEarlyServerFeedback=candidate,target=a.target,
             earlyClientGateInstalled=a.readyPatched==true,
+            readyPatchWithinRequestedWindow=a.readyPatchAt and a.requestAt
+                and a.readyPatchAt-a.requestAt<=a.target or false,
             readyPatchElapsedFromAcceptance=a.readyPatchAt and a.readyPatchAt-a.ackAt or nil,
             burstPatchElapsedFromAcceptance=a.burstPatchAt and a.burstPatchAt-a.ackAt or nil,
             note="client patch timing is not server stun eligibility"},true)
@@ -544,6 +562,7 @@ function M.mount(hub)
         if self.scanCharacter~=character or self.scanSettings~=settingKey then
             self.scanCharacter,self.scanSettings=character,settingKey
             self.scanHeap,self.scanIndex=nil,0
+            self.scanPriority,self.scanPriorityIndex=nil,0
             self.scanRequested,self.nextGc=true,now
         end
         -- Restore only values this instance still owns, even while disabled.
@@ -565,6 +584,7 @@ function M.mount(hub)
         if not self.profileVerified or not root or not r or not hub:roundActive() or ((not enabled or selected>=3) and not motion)
             or not character:FindFirstChild("Riot Shield") then
             self.scanHeap,self.scanIndex=nil,0
+            self.scanPriority,self.scanPriorityIndex=nil,0
             self.liveGuardCount,self.liveCueCount,self.liveRampCount,self.liveBurstCount=0,0,0,0
             return
         end
@@ -581,26 +601,45 @@ function M.mount(hub)
             local ok,heap=pcall(getGC,false)
             self.scanMaxSeconds=math.max(self.scanMaxSeconds,os.clock()-began)
             if not ok or type(heap)~="table" then self.introspectionError="getgc failed" return end
+            local priority={}
+            for cached in pairs(self.knownNative) do priority[#priority+1]=cached end
+            self.scanPriority,self.scanPriorityIndex=priority,#priority
             self.scanHeap,self.scanIndex,self.scanChecked=heap,#heap,0
             self.scanRequested=false
             self.scanCount+=1
             self.scanCandidates=0
         end
         if not self.scanHeap or now<self.nextSlice then return end
-        self.nextSlice=now+.025
         local a=self.rush
+        local urgent=M.canApply(a,character,now) and (
+            enabled and selected<3 and not a.readyPatched
+            or motion and not a.burstPatched)
+        self.nextSlice=now+(urgent and .014 or .032)
+        if urgent then self.urgentSlices+=1 end
         local refs={character=character,root=root,constraint=root:FindFirstChild("RushVelocity"),
             charge=r:FindFirstChild("Charge"),wallContact=r:FindFirstChild("WallContact"),tween=tween,
             sequence=M.canApply(a,character,now) and a.sequence or nil}
         local began,inspected=os.clock(),0
-        while self.scanIndex>0 and self.scanChecked<60000 and inspected<1200 do
-            if inspected%32==0 and os.clock()-began>=.0015 then break end
-            local fn=self.scanHeap[self.scanIndex]
-            self.scanIndex-=1 self.scanChecked+=1 inspected+=1
+        local budget=urgent and .0023 or .0015
+        local limit=urgent and 2200 or 1200
+        while (self.scanPriorityIndex>0 or self.scanIndex>0)
+            and self.scanChecked<60500 and inspected<limit do
+            if inspected%32==0 and os.clock()-began>=budget then break end
+            local fn
+            if self.scanPriorityIndex>0 then
+                fn=self.scanPriority[self.scanPriorityIndex]
+                self.scanPriorityIndex-=1
+                self.cachedNativeChecks+=1
+            else
+                fn=self.scanHeap[self.scanIndex]
+                self.scanIndex-=1
+            end
+            self.scanChecked+=1 inspected+=1
             if type(fn)=="function" then
                 local okInfo,info=pcall(d.getinfo,fn)
                 local source=okInfo and type(info)=="table" and tostring(info.source or info.short_src or "") or ""
                 if source:find("RiotShieldClient",1,true) then
+                    self.knownNative[fn]=true
                     local okConstants,constants=pcall(d.getconstants,fn)
                     local okUps,ups=pcall(d.getupvalues,fn)
                     if okConstants and okUps and type(ups)=="table" then
@@ -672,8 +711,9 @@ function M.mount(hub)
             end
         end
         self.liveGuardCount,self.liveCueCount,self.liveRampCount,self.liveBurstCount=counts.guard,counts.cue,counts.ramp,counts.burst
-        if self.scanIndex<=0 or self.scanChecked>=60000 then
+        if (self.scanPriorityIndex<=0 and self.scanIndex<=0) or self.scanChecked>=60500 then
             self.scanHeap,self.scanIndex=nil,0
+            self.scanPriority,self.scanPriorityIndex=nil,0
             hub:record("shield.native-timing-scan",{guard=counts.guard,cue=counts.cue,ramp=counts.ramp,
                 burst=counts.burst,candidates=self.scanCandidates,scanned=self.scanChecked,
                 maxSliceSeconds=self.scanMaxSeconds,constantWrites=0},false)
@@ -835,6 +875,21 @@ function M.mount(hub)
             self:patch(now)
             self:observeCooldown(now)
             self:observeConstraint(now)
+            local live=self.rush
+            if M.canApply(live,hub.player.Character,now) and live.constraint
+                and live.constraint.Parent and not live.constraintScanQueued then
+                -- Exact native velocity was created after the outbound scan.
+                -- Retry once with the correct renderer identity and prioritise
+                -- previously validated RiotShieldClient functions.
+                live.constraintScanQueued=true
+                self.constraintRetests+=1
+                self.scanHeap,self.scanIndex=nil,0
+                self.scanPriority,self.scanPriorityIndex=nil,0
+                self.scanRequested,self.nextGc,self.nextSlice=true,now,now
+                hub:record("shield.constraint-timer-rescan",{
+                    attempt=live.id,sinceAck=now-live.ackAt,
+                    cause="original-native-RushVelocity-now-present"},false)
+            end
             self:cleanupStopped(now)
             self:observeRelease(now)
             self:observePostStopSlow(now)
@@ -848,6 +903,10 @@ function M.mount(hub)
     -- Active native Tween can still compete; this is deliberately a client test.
     function o:draw(now)
         local enabled,seconds=settings()
+        -- Until the server actually acknowledges an early killerstun
+        -- in this session, never accelerate the native progress gradient
+        -- to suggest an unverified 1.5-second stun is available.
+        if not self.serverEarlyReceipt then return end
         if not enabled or seconds>=3 or not self.configPatched or self.liveGuardCount==0 then return end
         local a=self.rush
         if not a or not a.ackAt or a.ended or a.character~=hub.player.Character then return end
@@ -877,6 +936,9 @@ function M.mount(hub)
     function o:status()
         local enabled,seconds=settings()
         local a=self.rush
+        local age=M.referenceAge(a,os.clock())
+        local burstAge=a and a.burstRequestedAt and not a.ended
+            and math.max(0,os.clock()-a.burstRequestedAt) or nil
         return {enabled=enabled,selectedSeconds=seconds,stage=self.stage,
             clientModulePatched=self.configPatched,
             activeNativeGatePatched=if a and not a.ended then a.readyPatched==true else self.liveGuardCount>0,
@@ -886,6 +948,13 @@ function M.mount(hub)
             normalRampTarget=motionEnabled() and 3 or 4,
             burstDurationTarget=motionEnabled() and 4 or 3,
             requestedBurstSeconds=motionEnabled() and 4 or 3,requestedReadySeconds=seconds,
+            nativeStunReferenceSeconds=3,stunReferenceAge=age,
+            stunReferenceProgress=age and math.clamp(age/3,0,1) or nil,
+            stunReferenceReached=age~=nil and age>=3 or false,
+            activeBurstAge=burstAge,
+            lastBurstPatchBeforeCharge=a and a.burstPatchWasReady==true or nil,
+            lastReadyPatchWithinTarget=a and a.readyPatched and a.readyPatchAt
+                and a.requestAt and a.readyPatchAt-a.requestAt<=a.target or false,
             nativeBurstPatched=if a and not a.ended then a.burstPatched==true else self.liveBurstCount>0,
             nativeReadyPatched=if a and not a.ended then a.readyPatched==true else self.liveGuardCount>0,
             observedBurstSeconds=self.burstFinishedAge,burstServerObservedSeconds=self.burstFinishedAge,
@@ -912,13 +981,16 @@ function M.mount(hub)
             lastBurstFeedbackAge=self.burstFinishedAge,
             nativeGuiWrites=self.uiWrites,lastOutcome=self.last,lastStunAge=self.lastAge,
             scans=self.scanCount,candidates=self.scanCandidates,
+            constraintRetests=self.constraintRetests,
+            cachedNativeChecks=self.cachedNativeChecks,
+            urgentScanSlices=self.urgentSlices,
             inspectionError=self.introspectionError,
             current=a and {acknowledged=a.ackAt~=nil,nativeControls=true,
                 target=a.target,sequenceKnown=a.sequence~=nil} or nil}
     end
     scope:add(function()
         if o.rush and not o.rush.ended then o.rush.ended=true o.rush.endReason="unload" end
-        o.scanHeap=nil
+        o.scanHeap,o.scanPriority=nil,nil
         o:restore()
     end)
     return o
