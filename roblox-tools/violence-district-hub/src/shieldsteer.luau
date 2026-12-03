@@ -3,35 +3,21 @@
 -- No generated input/remote, targeting, teleport or contact-volume changes.
 local ShieldSteer={}
 local function flat(v) return Vector3.new(v.X,0,v.Z) end
--- Never turn a local physics correction into an apparent registered bash.
--- The current server RushStop remains authoritative over every movement hint.
-function ShieldSteer.wallAhead(workspace,character,root,heading,speed)
-    if not workspace or type(workspace.Raycast)~="function" or not root or not heading
-        or not speed or speed<1 then return nil end
-    local direction=flat(heading)
-    if direction.Magnitude<.1 then return nil end
-    local params=RaycastParams.new()
-    params.FilterType=Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances={character}
-    params.IgnoreWater=true
-    params.RespectCanCollide=true
-    local origin=root.Position+Vector3.new(0,1.1,0)
-    local distance=math.clamp(speed*.17,2.3,4.5)
-    local ok,hit=pcall(workspace.Raycast,workspace,origin,direction.Unit*distance,params)
-    if not ok then return nil end
-    return hit~=nil,hit and hit.Distance or distance
-end
+-- Physical collision detection is game-owned. No anticipatory wall raycast:
+-- forward speed and bounded manual turning remain available in corridors,
+-- next to walls, and until a matched native stop closes the rush.
 function ShieldSteer.mount(hub)
     local S,scope=hub.S,hub.scope:child()
     local self={scope=scope,next=0,nextSearch=0,nextLog=0,nextRemote=0,nextChargeUi=0,root=nil,velocity=nil,rushSince=nil,
         bound=setmetatable({},{__mode="k"}),lastApplied=nil,nativeSpeed=nil,charge=false,
-        serverStopped=false,serverStopAt=nil,stallSince=nil,collisionHold=false,nextWallProbe=0,wallProbe=nil,
+        serverStopped=false,serverStopAt=nil,stallSince=nil,stallLogged=false,lastTurnSign=1,
         active=false,ownerAttempt=nil,
         stats={rushes=0,turnCorrections=0,speedCorrections=0,failedWrites=0,signals=0,
             serverStopGuards=0,collisionGuards=0,postStopWrites=0,coastSuppressed=0,
             barObservations=0,barFound=0,lastAge=0,lastBarScale=0,
             lastErrorDegrees=0,lastBaseSpeed=0,lastRequestedSpeed=0,
-             wallProbes=0,wallYield=0,postStopWrites=0}}
+            stalledMovementObservations=0,preCollisionSpeedSuppression=0,
+            emergencyTurnCorrections=0}}
 
     -- Restore the original speed magnitude only when our last write is still
     -- the current vector. Never overwrite newer native velocity updates.
@@ -59,8 +45,7 @@ function ShieldSteer.mount(hub)
             hub:record("shield.rush-ended",{reason=reason,age=self.rushSince and os.clock()-self.rushSince},true)
         end
         self.velocity,self.rushSince=nil,nil
-        self.stallSince,self.collisionHold=nil,false
-        self.wallProbe,self.nextWallProbe=nil,0
+        self.stallSince,self.stallLogged=nil,false
         self.active=false
     end
     function self:onAccepted(attempt,now)
@@ -159,7 +144,7 @@ function ShieldSteer.mount(hub)
             self.active=true self.stats.rushes+=1
             self.rushSince=a.ackAt
             self.nextChargeUi=0 self.stats.barObservations=0
-            self.stallSince,self.collisionHold=nil,false
+            self.stallSince,self.stallLogged=nil,false
             clearCorrection(false)
             hub:record("shield.rush-observed",{attempt=a.id,native="RiotShieldClient.RushVelocity",
                 source="server-accepted-attempt",stunReadyTime="server-unverified"},true)
@@ -183,49 +168,25 @@ function ShieldSteer.mount(hub)
         if observedSpeed<9 or observedSpeed>25 then
             clearCorrection(false) return -- native cooldown / anomalous movement
         end
-        -- Collision/stall guard: do not keep asking for 17-23 studs/s
-        -- while the avatar moves under 3.25 studs/s against a body/wall.
-        -- Return motion control to native, never teleport or fake a hit.
+        -- A low physical speed against a wall is diagnostic only.
+        -- Do not disable speed or turning before the server signals RushStop:
+        -- the player may be turning out of a corridor at this exact instant.
         local physicalSpeed=flat(root.AssemblyLinearVelocity).Magnitude
         if self.rushSince and now-self.rushSince>.55
             and observedSpeed>=10.5 and physicalSpeed<3.25 then
             self.stallSince=self.stallSince or now
-            if not self.collisionHold and now-self.stallSince>=.12 then
-                self.collisionHold=true
-                self.stats.collisionGuards+=1
-                hub:record("shield.collision-guard",{
-                    physicalSpeed=physicalSpeed,nativeDesiredSpeed=observedSpeed,
-                    rushAge=now-self.rushSince,serverStopSeen=self.serverStopped},true)
-                clearCorrection(true)
+            if not self.stallLogged and now-self.stallSince>=.12 then
+                self.stallLogged=true
+                self.stats.stalledMovementObservations+=1
+                hub:record("shield.rush-contact-stall-observed",{
+                    attempt=a.id,physicalSpeed=physicalSpeed,
+                    nativeDesiredSpeed=observedSpeed,
+                    rushAge=now-self.rushSince,
+                    playerAssistPreserved=true,
+                    note="observation-only; server stop owns rush termination"},true)
             end
         else
-            self.stallSince=nil
-        end
-        if self.collisionHold then
-            hub:cover("shieldSteer","collision-hold-native-control-restored")
-            return
-        end
-        -- Guard the *approaching wall*, not only the stall after impact.
-        -- This is advisory and bounded to <= 12.5 queries/sec during an
-        -- acknowledged native rush. Physical collision remains game-owned.
-        if now>=self.nextWallProbe then
-            self.nextWallProbe=now+.08
-            local ahead,distance=ShieldSteer.wallAhead(S.Workspace,character,root,horizontal,observedSpeed)
-            self.wallProbe=ahead
-            if ahead~=nil then self.stats.wallProbes+=1 end
-            if ahead then
-                self.collisionHold=true
-                self.stats.wallYield+=1
-                self.stats.collisionGuards+=1
-                hub:record("shield.wall-ahead-yield",{attempt=a.id,rushAge=now-a.ackAt,
-                    distance=distance,observedSpeed=observedSpeed,
-                    note="native RushVelocity corrections disabled; server decides collision"},true)
-                clearCorrection(false)
-            end
-        end
-        if self.collisionHold then
-            hub:cover("shieldSteer","wall-ahead-native-control")
-            return
+            self.stallSince,self.stallLogged=nil,false
         end
 
         -- Detect whether the game's controller supplied a fresh speed. If
@@ -251,21 +212,28 @@ function ShieldSteer.mount(hub)
         if desired.Magnitude<.05 then desired=horizontal end
         local current,target=horizontal.Unit,desired.Unit
         local dot=math.clamp(current:Dot(target),-1,1)
-        if dot<.2 then
-            hub:cover("shieldSteer","sharp-turn-suppressed") return
-        end
-
         local yaw=math.acos(dot)
-        -- 14 degrees/s normal / 18 degrees/s charged, vs rc15's 10/14.
-        local rate=math.rad(charged and 18 or 14)
+        -- Keep manual turning active even for 90-180 degree escape input.
+        -- Bounded rotational velocity avoids instantaneous reversals and
+        -- never uses physical wall proximity to reduce steering.
+        local emergency=yaw>=math.rad(32)
+        local rate=math.rad(emergency and (charged and 36 or 32)
+            or (charged and 24 or 20))
         local heading=current
         local turned=false
         if yaw>=math.rad(.75) and dt>0 then
-            local alpha=math.min(1,rate*dt/yaw)
-            local blended=current:Lerp(target,alpha)
-            if blended.Magnitude>.1 then
-                heading=blended.Unit
+            local sign=current:Cross(target).Y
+            if math.abs(sign)>.0001 then
+                self.lastTurnSign=sign>0 and 1 or -1
+            end
+            local angle=math.min(yaw,rate*dt)
+            local rotation=CFrame.fromAxisAngle(Vector3.new(0,1,0),
+                (self.lastTurnSign or 1)*angle)
+            local rotated=flat(rotation:VectorToWorldSpace(current))
+            if rotated.Magnitude>.1 then
+                heading=rotated.Unit
                 turned=true
+                if emergency then self.stats.emergencyTurnCorrections+=1 end
             end
         end
 
@@ -290,10 +258,10 @@ function ShieldSteer.mount(hub)
                 boosted=math.min(math.max(baseSpeed,rampCorrectedSpeed)*1.04,maxSpeed)
             end
         end
-        -- Do not amplify the last few studs before a wall or enemy body
-        -- based on a local client-only hitbox. Acknowledged stun is a separate
-        -- server signal, and overspeed near impact can worsen desync.
-        if self.wallProbe==true then return end
+        -- Preserve the +4% normal / +3% charged forward correction all the
+        -- way to impact while native rush ownership remains valid.
+        -- onServerStop irrevocably revokes both corrections; a separate,
+        -- attempt-owned cleanup handles any stale post-stop native velocity.
         if not turned and math.abs(boosted-observedSpeed)<.025 then return end
         local proposed=heading*boosted+Vector3.new(0,native.Y,0)
         -- Revalidate at the final write site. A stopped attempt never writes,
