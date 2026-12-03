@@ -20,7 +20,9 @@ vectorMeta.__mul=function(a,b)
     if type(a)=="number" then a,b=b,a end
     return Vector3.new(a.X*b,a.Y*b,a.Z*b)
 end
-local Enum={ActuatorRelativeTo={World="world"},VelocityConstraintMode={Vector="vector"},CameraType={Scriptable="scriptable"}}
+local Enum={ActuatorRelativeTo={World="world"},VelocityConstraintMode={Vector="vector"},
+    CameraType={Scriptable="scriptable"},RaycastFilterType={Exclude="Exclude"}}
+local RaycastParams={new=function() return {} end}
 local introspection={}
 local debug={
     getinfo=function(fn) return {source=introspection[fn].source} end,
@@ -102,6 +104,10 @@ local function constraint(root,speed)
         __index=function(_,key)
             if key=="IsA" then return function(_,kind) return kind=="LinearVelocity" end end
             if key=="IsDescendantOf" then return function(_,parent) return root.Parent==parent end end
+            if key=="Destroy" then return function()
+                data.Parent=nil
+                if root.children.RushVelocity==object then root.children.RushVelocity=nil end
+            end end
             return data[key]
         end,
         __newindex=function(_,key,value)
@@ -282,5 +288,67 @@ local pausedWrites=manualData.writes
 clock=400.3 manual.shieldSteer:step(clock)
 check(manualData.writes==pausedWrites,"menu pauses shield corrections after releasing owned adjustment")
 manual.scope:destroy() stalled.scope:destroy()
+local futureWall={Raycast=function(_self,origin,direction,params)
+    check(params.RespectCanCollide and params.FilterType=="Exclude","pre-wall probe has collision-filter guarantees")
+    return {Distance=2}
+end}
+local safetyHub,safetyChar,safetyRoot=makeHub()
+local w,d=ShieldSteer.wallAhead(futureWall,safetyChar,safetyRoot,
+    Vector3.new(0,0,-17),17)
+check(w==true and d==2,"approaching solid wall detected while the rush still has speed")
+local missing=ShieldSteer.wallAhead({},safetyChar,safetyRoot,Vector3.new(0,0,-17),17)
+check(missing==nil,"missing raycast fails back to native control")
+clock=610 safetyHub.shieldCharge:onOutgoing("rush",{safetyChar,12})
+safetyHub.shieldCharge:onResult(true,50,safetyChar,12,610.05)
+local dangerConstraint,dangerData=constraint(safetyRoot,17)
+safetyHub.S.Workspace.Raycast=futureWall.Raycast
+clock=610.12 safetyHub.shieldSteer:step(clock)
+check(safetyHub.shieldSteer.collisionHold and safetyHub.shieldSteer.stats.wallYield==1
+    and dangerData.writes==0,"wall ahead suppresses risky local velocity writes")
+clock=610.3 safetyHub.shieldCharge:onStop("wall",safetyChar,12,clock)
+local countBefore=dangerData.writes
+clock=610.4 safetyHub.shieldSteer:step(clock)
+check(dangerData.writes==countBefore,"matched server wall stop cannot resume correction")
+local staleHub,staleChar,staleRoot=makeHub()
+clock=650 staleHub.shieldCharge:onOutgoing("rush",{staleChar,14})
+staleHub.shieldCharge:onResult(true,50,staleChar,14,650.05)
+local staleConstraint,staleData=constraint(staleRoot,10)
+clock=650.12 staleHub.shieldSteer:step(clock)
+clock=650.2 staleHub.shieldCharge:onStop("wall",staleChar,14,clock)
+clock=650.48 staleHub.shieldCharge:cleanupStopped(clock)
+check(staleConstraint.Parent==staleRoot,"native stop still owns first cleanup grace")
+clock=650.9 staleHub.shieldCharge:cleanupStopped(clock)
+check(staleConstraint.Parent==nil and staleHub.shieldCharge.staleVelocityRemoved==1,
+    "stale same-attempt velocity removed after server wall stop and grace interval")
+check(staleData.writes>=0,"cleanup never invents a hit")
+local coastConstraint,coastData=constraint(staleRoot,22)
+clock=651.1 staleHub.shieldCharge:cleanupStopped(clock)
+check(coastConstraint.Parent==staleRoot and coastData.writes==0,
+    "new coast constraint is not destroyed by prior attempt")
+local carryHub,carryChar,carryRoot=makeHub()
+clock=700 carryHub.shieldCharge:onOutgoing("rush",{carryChar,21})
+carryHub.shieldCharge:onResult(true,50,carryChar,21,700.05)
+local carried={Parent={},attrs={IsCarried=true}}
+function carried:GetAttribute(attr) return self.attrs[attr] end
+carryHub.shieldCharge.rush.carried[carried]=true
+clock=700.4 carryHub.shieldCharge:onStop("wall",carryChar,21,clock)
+carried.attrs.IsCarried=false
+clock=701.25 carryHub.shieldCharge:observeRelease(clock)
+local carry=carryHub.shieldCharge:status()
+check(carry.serverStunCount==0 and carry.lastCarryOutcome.released==1
+    and carry.lastCarryOutcome.subThreeSecondCandidate,
+    "early carry drop tracked separately from server-registered killerstun")
+check(carry.earlyCarryDropsObserved==1,"early dropped-survivor clue counted, not declared stun")
+local carryNo=makeHub()
+-- A result that contains no carried player must not claim a save.
+clock=701.5 carryNo.shieldCharge:onOutgoing("rush",{carryNo.player.Character,44})
+carryNo.shieldCharge:onResult(true,50,carryNo.player.Character,44,701.55)
+clock=705 carryNo.shieldCharge:onStop("killerstun",carryNo.player.Character,44,clock)
+clock=705.9 carryNo.shieldCharge:observeRelease(clock)
+check(carryNo.shieldCharge.serverStunCount==1
+    and carryNo.shieldCharge:status().lastCarryOutcome.released==0,
+    "real stun receipt is distinct from a rescue")
+carryHub.scope:destroy() carryNo.scope:destroy() staleHub.scope:destroy() safetyHub.scope:destroy()
+
 hub.scope:destroy() denied.scope:destroy()
-print("VD_RC27_SHIELD_BEHAVIOR=PASS_"..cases)
+print("VD_RC30_SHIELD_BEHAVIOR=PASS_"..cases)
