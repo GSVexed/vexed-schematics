@@ -51,8 +51,18 @@ function ShieldHoming.mount(hub)
             and not S.Input:GetFocusedTextBox()
     end
     scope:connect(S.Input.InputBegan,function(input,processed)
-        if input.KeyCode~=Enum.KeyCode.Q or processed then return end
+        if input.KeyCode~=Enum.KeyCode.Q then return end
         if not inputAllowed() then return end
+        if processed then
+            -- Some native item action bindings report gameProcessed=true.
+            -- Permit Q only if our own native shield is already rushing;
+            -- still exclude chat, text focus and unrelated game actions.
+            local attempt=hub.shieldCharge and hub.shieldCharge.rush
+            local steer=hub.shieldSteer
+            if not (attempt and attempt.ackAt and not attempt.ended
+                and steer and steer.active and steer.ownerAttempt==attempt
+                and steer.velocity and steer.velocity==attempt.constraint) then return end
+        end
         if not self.held then self.stats.holds+=1 end
         self.held=true self.state="WAITING FOR RUSH"
     end)
