@@ -152,6 +152,9 @@ check(ShieldMotion.cooldownSeconds(-1)==nil and ShieldMotion.cooldownSeconds(601
 check(ShieldMotion.cooldownSeconds(0/0)==nil and ShieldMotion.cooldownSeconds(math.huge)==nil,"nonfinite cooldown rejected")
 check(ShieldMotion.burstEvidence(3.147)=="server-stop-too-early","rc26 duration remains too short")
 check(ShieldMotion.burstEvidence(4.05)=="extended-client-duration-observed","long receive interval is not timer proof")
+check(ShieldMotion.referenceAge({requestAt=5,ackAt=5.12,ended=false},6.2)>1.19
+    and ShieldMotion.referenceAge({ackAt=5,ended=true},6)==nil,
+    "native reference progress uses request age and never extends after stop")
 check(ShieldMotion.selectBurstTimerConstant(renderConstants,"RiotShieldClient")==nil,"terrain raycast constant never patched")
 check(not ShieldMotion.nativeProfile({STUN_READY_TIME=2,RAMP_TIME=4,CHARGE_TIME=3,
     START_SPEED=10,RUSH_SPEED=17,CHARGE_SPEED=22}),"changed native defaults do not inherit captured timing layout")
@@ -254,6 +257,18 @@ check(introspection[guardFn].upvalues[5]==1.5 and introspection[guardFn].upvalue
 check(introspection[renderFn].upvalues[8]==3 and introspection[renderFn].upvalues[12]==4,"real patch changes correct native timer slots")
 check(introspection[renderFn].upvalues[30]==3 and renderConstants[#renderConstants]==3,"serial and terrain probe constant remain unchanged")
 check(testHub.shieldCharge:status().nativeBurstPatched,"local timing readback exposed separately")
+local cachedBefore=testHub.shieldCharge.cachedNativeChecks
+clock=100.18
+testHub.shieldCharge.scanRequested=true
+testHub.shieldCharge.scanHeap=nil
+testHub.shieldCharge.nextGc=clock
+testHub.shieldCharge:patchNativeClosures(clock)
+check(testHub.shieldCharge.cachedNativeChecks>cachedBefore,
+    "cached exact RiotShieldClient closures are revisited before full heap scans")
+clock=100.24 testHub.shieldCharge:step(clock)
+check(testHub.shieldCharge.constraintRetests==1 and
+    testHub.shieldCharge:status().constraintRetests==1,
+    "first original RushVelocity identity triggers exactly one native timing rescan")
 local patchState=testHub.shieldCharge:status()
 check(patchState.readyPatchElapsedFromAck and patchState.readyPatchElapsedFromAck>=0
     and patchState.readyPatchElapsedFromAck<.2,"readiness patch latency is measured from native RushResult")
@@ -445,6 +460,55 @@ check(carryNo.shieldCharge.serverStunCount==1
     "real stun receipt is distinct from a rescue")
 carryHub.scope:destroy() carryNo.scope:destroy() staleHub.scope:destroy() safetyHub.scope:destroy()
 
+-- An early matched server receipt requires an active readiness patch
+-- applied before the requested 1.5s window. Two different rushes are needed
+-- before altering the real native readiness indicator. No local readback
+-- alone qualifies as a server-proven shortened timer.
+local timingHub,timingChar,timingRoot=makeHub()
+clock=900 timingHub.shieldCharge:onOutgoing("rush",{timingChar,81})
+timingHub.shieldCharge:onResult(true,50,timingChar,81,900.05)
+local first=timingHub.shieldCharge.rush
+first.readyPatched=true first.readyPatchAt=900.17
+clock=901.90 timingHub.shieldCharge:onStop("killerstun",timingChar,81,clock)
+check(timingHub.shieldCharge:status().eligibleEarlyStunReceipts==1
+    and not timingHub.shieldCharge:status().nativeEarlyGradientEnabled,
+    "first timely early server killerstun does not prematurely accelerate native bar")
+clock=910 timingHub.shieldCharge:onOutgoing("rush",{timingChar,82})
+timingHub.shieldCharge:onResult(true,50,timingChar,82,910.05)
+local secondEarly=timingHub.shieldCharge.rush
+secondEarly.readyPatched=true secondEarly.readyPatchAt=910.11
+clock=911.8 timingHub.shieldCharge:onStop("killerstun",timingChar,82,clock)
+check(timingHub.shieldCharge:status().eligibleEarlyStunReceipts==2
+    and timingHub.shieldCharge:status().nativeEarlyGradientEnabled,
+    "repeated timely matched native early stun is needed for corrected real gradient")
+clock=920 timingHub.shieldCharge:onOutgoing("rush",{timingChar,83})
+timingHub.shieldCharge:onResult(true,50,timingChar,83,920.05)
+local late=timingHub.shieldCharge.rush
+late.readyPatched=true late.readyPatchAt=921.8
+clock=922.2 timingHub.shieldCharge:onStop("killerstun",timingChar,83,clock)
+check(timingHub.shieldCharge:status().eligibleEarlyStunReceipts==2
+    and not timingHub.shieldCharge:status().lastTimingOutcome.patchedBeforeTarget,
+    "patch after 1.5 seconds cannot be credited with a shorter native stun")
+clock=930 timingHub.shieldCharge:onOutgoing("rush",{timingChar,84})
+timingHub.shieldCharge:onResult(true,50,timingChar,84,930.05)
+local burstAttempt=timingHub.shieldCharge.rush
+burstAttempt.burstPatched=true burstAttempt.burstPatchAt=930.3
+clock=931 timingHub.shieldCharge:onOutgoing("charge",{timingChar,84})
+clock=935.12 timingHub.shieldCharge:onStop("charged",timingChar,84,clock)
+check(timingHub.shieldCharge:status().extendedBurstCandidates==1
+    and timingHub.shieldCharge:status().burstVerifiedByServer==false,
+    "a 4-second observed stop with patch-before-Charge is a candidate not server timer proof")
+clock=940 timingHub.shieldCharge:onOutgoing("rush",{timingChar,85})
+timingHub.shieldCharge:onResult(true,50,timingChar,85,940.05)
+local untimelyBurst=timingHub.shieldCharge.rush
+clock=941 timingHub.shieldCharge:onOutgoing("charge",{timingChar,85})
+untimelyBurst.burstPatched=true untimelyBurst.burstPatchAt=941.5
+clock=945.1 timingHub.shieldCharge:onStop("charged",timingChar,85,clock)
+check(timingHub.shieldCharge:status().extendedBurstCandidates==1
+    and not timingHub.shieldCharge:status().lastBurstPatchReady,
+    "a burst patched after native Charge cannot count as genuine extended evidence")
+timingHub.scope:destroy()
+
 -- Hold-Q killer pursuit: it cannot write a direction until a matching
 -- native RushResult is accepted *and* the original RushVelocity exists.
 local raceHub,raceChar,raceRoot=makeHub()
@@ -550,4 +614,4 @@ check(not qFocusHub.shieldHoming.held,
     "Q cannot activate over open hub UI")
 qFocusHub.scope:destroy()
 hub.scope:destroy() denied.scope:destroy()
-print("VD_RC32_SHIELD_BEHAVIOR=PASS_"..cases)
+print("VD_RC33_SHIELD_BEHAVIOR=PASS_"..cases)
