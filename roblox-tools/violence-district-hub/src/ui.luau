@@ -652,42 +652,64 @@ function Ui.mount(hub,Config)
         setCanvas(514)
     end
     local function shield()
-        heading(0,"RIOT SHIELD","Press Q while rushing to pursue the killer")
+        local advanced=self.shieldAdvanced==true
+        heading(0,advanced and "SHIELD TIMING" or "RIOT SHIELD",
+            advanced and "Local timing experiments; server outcomes remain authoritative"
+                or "Hold Q during an active rush to steer toward the killer")
         self.liveMetrics={
             cooldown=metric(43,1,3,"Cooldown","--","Server receipt"),
             ramp=metric(43,2,3,"Ramp","4s","Native reference"),
             burst=metric(43,3,3,"Burst","3s","Native reference")}
-        addToggle(141,"Hold Q / Killer pursuit","Only in an active shield rush. Tracks killers whether carrying or not.",
-            {"assist","shieldHoming"},true)
-        self.shieldHomingLabel=text(body,"Q: ARMED - press and hold during a native rush",
-            5,Y(208),505,19,10,C.mint,true)
-        addToggle(239,"Full-speed shield steering","Forward correction and sharp turning remain active near walls.",
-            {"assist","shieldSteer"},true)
-        addToggle(311,"Pickup save guide","Uses the actual downed body and carried-survivor position.",
-            {"assist","shieldGuide"},false)
-        slider(390,"Q acquisition distance",{"assist","shieldHomingRange"},40,300,5," studs")
-        slider(468,"Q tracking turn rate",{"assist","shieldHomingTurnRate"},80,240,5," deg/s")
-        section(547,"Experimental native timing")
-        addToggle(577,"Experimental 4-second burst","Earlier server stop was 3.147s; unverified.",
-            {"assist","shieldMotion"},false)
-        addToggle(650,"Experimental early-ready gate","Local 1.5s readiness is not a proven earlier server stun.",
-            {"assist","shieldCharge"},false)
-        slider(725,"Local readiness target",{"assist","shieldChargeSeconds"},1,3,.1," s")
-        section(806,"Actual server receipts")
-        self.shieldStatusLabel=text(body,"Rush: awaiting server acceptance",5,Y(830),505,20,11,C.accent,true)
-        self.shieldRequestLabel=text(body,"Stun: native 3s reference; local target unverified",5,Y(854),505,18,10,C.dim)
-        self.shieldEvidenceLabel=text(body,"Server stuns: no current-session receipt",5,Y(878),505,18,10,C.dim)
-        self.shieldMotionLabel=text(body,"Last stop: waiting",5,Y(902),505,18,10,C.dim)
-        self.shieldCooldownLabel=text(body,"Cooldown: awaiting server reply",5,Y(926),505,18,10,C.dim)
-        self.shieldImpactLabel=text(body,"Carry drop: none observed this session",5,Y(950),505,18,10,C.dim)
-        bindLayout(function(w)
-            self.shieldHomingLabel.Size=UDim2.fromOffset(w-10,19)
-            for _,v in ipairs({self.shieldStatusLabel,self.shieldRequestLabel,self.shieldEvidenceLabel,
-                self.shieldMotionLabel,self.shieldCooldownLabel,self.shieldImpactLabel}) do
-                v.Size=UDim2.fromOffset(w-10,v.Size.Y.Offset)
-            end
+        if not advanced then
+            addToggle(145,"Hold Q / Killer pursuit","Real rush only; targets killers whether carrying or not.",
+                {"assist","shieldHoming"},true)
+            self.shieldHomingLabel=text(body,"Q: ARMED - hold during a native shield rush",
+                5,Y(212),505,19,10,C.mint,true)
+            addToggle(240,"Full-speed shield steering","Forward boost and sharp turns stay active near walls.",
+                {"assist","shieldSteer"},true)
+            addToggle(308,"Pickup save guide","Tracks the actual downed body for carried-survivor saves.",
+                {"assist","shieldGuide"},false)
+            slider(380,"Q target range",{"assist","shieldHomingRange"},40,300,5,"",false,1,2)
+            slider(380,"Q turn rate",{"assist","shieldHomingTurnRate"},80,240,5,"",false,2,2)
+            section(465,"Native rush / stun receipts")
+            self.shieldStatusLabel=text(body,"Rush: awaiting server acceptance",5,Y(489),505,18,10,C.accent,true)
+            self.shieldRequestLabel=text(body,"Stun: native three-second reference",5,Y(513),505,18,10,C.dim)
+            self.shieldEvidenceLabel=text(body,"Server stuns: no current-session receipt",5,Y(537),505,18,10,C.dim)
+            self.shieldMotionLabel=text(body,"Last stop: waiting",5,Y(561),505,18,10,C.dim)
+            self.shieldCooldownLabel=text(body,"Cooldown: awaiting native server reply",5,Y(585),505,18,10,C.dim)
+            self.shieldImpactLabel=text(body,"Carry release: none observed",5,Y(609),505,18,10,C.dim)
+            bindLayout(function(w)
+                self.shieldHomingLabel.Size=UDim2.fromOffset(w-10,19)
+                for _,v in ipairs({self.shieldStatusLabel,self.shieldRequestLabel,self.shieldEvidenceLabel,
+                    self.shieldMotionLabel,self.shieldCooldownLabel,self.shieldImpactLabel}) do
+                    v.Size=UDim2.fromOffset(w-10,v.Size.Y.Offset)
+                end
+            end)
+        else
+            note(140,"SERVER IS AUTHORITATIVE",
+                "Local changes cannot prove an early killerstun or extended burst.",C.accent)
+            addToggle(216,"4-second burst experiment","Previously observed server stop at roughly 3.147s.",
+                {"assist","shieldMotion"},false)
+            addToggle(291,"Earlier stun-ready experiment","Native stun remains unverified below three seconds.",
+                {"assist","shieldCharge"},false)
+            slider(370,"Local stun readiness target",{"assist","shieldChargeSeconds"},1,3,.1," s")
+            section(465,"Testing boundaries")
+            note(490,"NO INSTANT STUN CLAIM",
+                "Only a server killerstun or a carried-player release is an outcome.",C.mint)
+            note(565,"NO GHOST SUCCESS",
+                "Client timer readback and visible contact may still be rejected.",C.accent)
+        end
+        local switch=btn(body,advanced and "BACK TO SHIELD PURSUIT" or "ADVANCED STUN / BURST SETTINGS",
+            0,Y(659),self.width-5,30,C.raised)
+        stroke(switch,C.accent,.63)
+        switch.TextColor3=C.accent
+        bindLayout(function(w) switch.Size=UDim2.fromOffset(w-5,30) end)
+        self.pageScope:connect(switch.Activated,function()
+            if self.cameraLooking then return end
+            self.shieldAdvanced=not advanced
+            if draw then draw() end
         end)
-        setCanvas(1010)
+        setCanvas(706) -- no scrolling in 740px compact layout; advanced stays accessible
     end
     local function camera()
         heading(0,"YOUR CAMERA","All changes are local and revert on unload")
