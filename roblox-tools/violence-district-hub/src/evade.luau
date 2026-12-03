@@ -56,6 +56,19 @@ function Evade.choose(ctx, blocked, grounded)
     local reach=(ctx.windup==true and 10.5 or 8.5)+math.clamp(ctx.latency or .08,0,.3)*math.min(kspeed+speed,35)
     local count=4
     local candidates={}
+    -- A last-resort juke is justified by proximity + likely aim alignment,
+    -- not by a demand to complete an arbitrary circle.
+    local facing=ctx.facing or {}
+    local fx,fz,fm=unit(facing.x or 0,facing.z or 0)
+    local alignment=fm>.1 and fx*away.x+fz*away.z or 0
+    -- Opponent look direction points toward the survivor, opposite 'away'.
+    local aimed=fm>.1 and alignment<-.42
+    local close=distance<math.min(13,reach+4)
+    local imminent=close and (ctx.windup==true or aimed or (ctx.closing or 0)>4)
+    local lastResort=imminent and (ctx.openEscape~=true)
+    local committedSpin=type(ctx.previous)=="string" and ctx.previous:sub(1,4)=="spin"
+        and (ctx.phase or 0)<.62
+
     local continuing=ctx.previous
     for _,mode in ipairs(MODES) do
         if not (mode:sub(1,4)=="spin" and (ctx.spinCooldown or 0)>0 and continuing~=mode) then
@@ -79,9 +92,14 @@ function Evade.choose(ctx, blocked, grounded)
             local dx,dz=modeHeading(mode,preferred,away,phase+.1)
             score+=math.max(0,1-(mx*dx+mz*dz))*(ctx.hasManual and 1.5 or .35)
             if mode:sub(1,4)=="spin" then
-                score+=1.6
-                if ctx.windup and distance<15 then score-=1.5 end
+                score+=lastResort and -2.2 or 9
+                if aimed and close and ctx.windup then score-=2.4 end
+                if not close and not committedSpin then score+=12 end
             end
+            -- Facing matters most when an attack is committed. Its value
+            -- remains heuristic; never pretend this is the server hitbox.
+            if aimed and ctx.windup and mode=="escape" and close then score+=2 end
+            if committedSpin and mode==continuing then score-=8 end
             if mode:sub(1,7)=="reverse" then score+=.75 end
             if continuing==mode then score-=.55 end
             candidates[#candidates+1]={mode=mode,score=score,segments=segments,
@@ -97,6 +115,7 @@ function Evade.choose(ctx, blocked, grounded)
     -- Only the top four plus the last committed route are geometrically checked.
     local checked={}
     for index,entry in ipairs(candidates) do
+        -- Include committed path even when its score is temporarily worse.
         if evaluated>=4 and entry.mode~=continuing then continue end
         checked[entry.mode]=true
         evaluated+=1
@@ -176,7 +195,7 @@ end
 function Evade.mount(hub)
     local S,scope=hub.S,hub.scope:child()
     local self={scope=scope,enabled=false,down=false,nextAt=0,nextBind=0,
-        output=nil,outputAt=0,statusText="Armed",reason="idle",lastStatus="",
+        output=nil,worldOutput=nil,outputAt=0,statusText="Armed",reason="idle",lastStatus="",
         controls=nil,controller=nil,restore=nil,scanning=false,track=nil,
         mode=nil,modeAt=0,spinCooldownAt=0,root=nil,damageConnection=nil,
         stats={holds=0,decisions=0,obstacleQueries=0,blocked=0,damageDuringHold=0,modes={}}}
@@ -187,7 +206,7 @@ function Evade.mount(hub)
         end
     end
     local function neutral(reason,requirePress)
-        self.output,self.outputAt=nil,0
+        self.output,self.worldOutput,self.outputAt=nil,nil,0
         self.mode,self.modeAt=nil,0
         self.reason=reason or "idle"
         self.statusText=(reason=="idle" and "Armed" or "Paused: "..self.reason)
@@ -227,6 +246,7 @@ function Evade.mount(hub)
         if (rush and not rush.ended) or root:FindFirstChild("RushVelocity") then return "shield" end
         return blockedAction(character)
     end
+    local basis
     local function getControls()
         if self.scanning or not scope.alive then return end
         self.scanning=true
@@ -263,8 +283,15 @@ function Evade.mount(hub)
             self:detach("controller-changed",self.controller~=nil)
             local restore,_,nativeGetter=Evade.attach(controller,function(original)
                 if not self.down or not focusReady() or self.controller~=controller
-                    or not self.output or os.clock()-self.outputAt>.15 then return nil end
-                return self.output
+                    or not self.worldOutput or os.clock()-self.outputAt>.15 then return nil end
+                -- Camera stays 100% user-controlled. Reproject a stable world
+                -- movement intention on every native read, so camera motion
+                -- alone cannot rotate the chosen dodge.
+                local b=basis()
+                if not b then return nil end
+                local dx,dz=self.worldOutput.x,self.worldOutput.z
+                return Vector3.new(dx*b.rx+dz*b.rz,0,-(dx*b.fx+dz*b.fz))
+
             end)
             if not restore then return false end
             self.restore,self.controller,self.nativeGetter=restore,controller,nativeGetter
@@ -319,9 +346,15 @@ function Evade.mount(hub)
             end
         end
         windup=(self.cueUntil or 0)>now and morph=="Abysswalker"
-        return {x=position.X,z=position.Z,vx=vx,vz=vz,morph=morph,windup=windup}
+        local look=nearest.root.CFrame.LookVector
+        local own=localRoot.Position
+        local facingX,facingZ=unit(look.X,look.Z)
+        local directionX,directionZ=unit(own.X-position.X,own.Z-position.Z)
+        local closing=vx*directionX+vz*directionZ
+        return {x=position.X,z=position.Z,vx=vx,vz=vz,morph=morph,windup=windup,
+            facing={x=facingX,z=facingZ},closing=closing}
     end
-    local function basis()
+    basis=function()
         local camera=S.Workspace.CurrentCamera
         if not camera then return nil end
         local right=camera.CFrame.RightVector
@@ -405,6 +438,7 @@ function Evade.mount(hub)
             killer={x=obs.x,z=obs.z},velocity={x=obs.vx,z=obs.vz},
             manual=manual,hasManual=math.sqrt(manual.x^2+manual.z^2)>.1,
             speed=math.min(hum.WalkSpeed,18),windup=obs.windup,
+            facing=obs.facing,closing=obs.closing,
             previous=lastMode,phase=lastMode and previous or 0,
             spinCooldown=math.max(0,self.spinCooldownAt-now),latency=.075
         },block,ground)
@@ -416,6 +450,7 @@ function Evade.mount(hub)
         end
         local away=choice.away
         local dx,dz=modeHeading(self.mode,choice.manual,away,now-self.modeAt)
+        self.worldOutput={x=dx,z=dz}
         self.output=Vector3.new(dx*b.rx+dz*b.rz,0,-(dx*b.fx+dz*b.fz))
         self.outputAt=now
         self.stats.decisions+=1
@@ -424,7 +459,8 @@ function Evade.mount(hub)
             name:find("left",1,true) and "Evading left" or "Evading right"
         self.reason=name
         emit(self.statusText,{mode=name,observedMorph=type(obs.morph)=="string" and obs.morph or "unknown",
-            windup=obs.windup,obstacleChecks=queries})
+            windup=obs.windup,opponentFacing=obs.facing,
+            lastResort360=name:sub(1,4)=="spin",obstacleChecks=queries})
     end
     function self:status()
         return {enabled=hub.cfg.assist.adaptiveEvade==true,held=self.down,mode=self.mode,
