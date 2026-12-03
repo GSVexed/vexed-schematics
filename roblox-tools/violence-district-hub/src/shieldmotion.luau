@@ -98,6 +98,8 @@ function M.mount(hub)
         nextGc=0,liveGuardCount=0,liveCueCount=0,liveRampCount=0,liveBurstCount=0,scanCount=0,scanCandidates=0,
         scanRequested=true,scanHeap=nil,scanIndex=0,nextSlice=0,nextContact=0,
         acceptedRushes=0,stoppedRushes=0,staleSignals=0,nativeCleanupCalls=0,
+         staleVelocityRemoved=0,staleVelocityRemovalFailures=0,earlyCarryDropsObserved=0,
+         carryOutcomeSummary=nil,serverStunCount=0,
         bound=setmetatable({},{__mode="k"}),lastStopReason=nil,scanMaxSeconds=0,
         nativePatches=setmetatable({},{__mode="k"}),
         burstConstants=setmetatable({},{__mode="k"}),
@@ -288,7 +290,7 @@ function M.mount(hub)
                 result.nativeWallSuppressedByHumanoid=killer~=nil or npc~=nil
                 result.geometryAvailable=true
             end
-            if nearestRoot and stage~="server-stop" then
+            if nearestRoot then
                 for index,player in ipairs(players) do
                     if index>64 then break end
                     local char=player.Character
@@ -312,21 +314,32 @@ function M.mount(hub)
     end
     function o:observeRelease(now)
         local a=self.rush
-        if not a or not a.ended or a.endReason~="killerstun" or a.releaseChecked
+        -- A carried survivor could drop without a "killerstun" outcome. We
+        -- therefore check *every matched native stop*, and never use the
+        -- local animation as a success signal.
+        if not a or not a.ended or not a.serverStopped or a.releaseChecked
             or not a.endAt or now-a.endAt<.8 then return end
         a.releaseChecked=true
-        local tracked,released,hooked=0,0,0
+        local tracked,released,hooked,unknown=0,0,0,0
         for char in pairs(a.carried) do
             tracked+=1
             if char.Parent then
                 if char:GetAttribute("IsHooked")==true then hooked+=1
-                elseif char:GetAttribute("IsCarried")==false then released+=1 end
-            end
+                elseif char:GetAttribute("IsCarried")==false then released+=1
+                else unknown+=1 end
+            else unknown+=1 end
         end
-        if tracked>0 then
-            hub:record("shield.carry-release-observed",{attempt=a.id,tracked=tracked,released=released,
-                hooked=hooked,correlatedStun=true,attribution="timing-correlation-only"},true)
+        local receiptAge=a.requestAt and a.endAt-a.requestAt
+        local earlyContact=type(receiptAge)=="number" and receiptAge<2.90
+        local data={attempt=a.id,tracked=tracked,released=released,hooked=hooked,unknown=unknown,
+            stopReason=a.endReason,elapsedFromRequest=receiptAge,
+            nativeStunReceipt=a.endReason=="killerstun",
+            subThreeSecondCandidate=earlyContact,attribution="timing-correlation-only"}
+        self.carryOutcomeSummary=data
+        if earlyContact and released>0 and a.endReason~="killerstun" then
+            self.earlyCarryDropsObserved+=1
         end
+        hub:record("shield.carry-outcome",data,true)
     end
     function o:newAttempt(character,sequence,now,source)
         self.epoch+=1
@@ -423,6 +436,7 @@ function M.mount(hub)
         a.ended,a.endAt,a.endReason,a.serverStopped=true,now,reason,true
         self.lastStopReason=reason
         self.stoppedRushes+=1
+        if reason=="killerstun" then self.serverStunCount+=1 end
         if hub.shieldSteer and hub.shieldSteer.onServerStop then
             hub.shieldSteer:onServerStop(a,reason,now)
         end
@@ -621,37 +635,59 @@ function M.mount(hub)
                 maxSliceSeconds=self.scanMaxSeconds,constantWrites=0},false)
         end
     end
-    -- Native stop owns animation/FOV/action-tag/cooldown cleanup. Only retry it
-    -- after a matched server stop if its *same* active constraint still exists.
-    -- A different RushVelocity is native coast/endlag and is never adopted.
+    -- Two-phase, attempt-owned cleanup. First offer the exact native stop
+    -- closure a .25s grace interval. If the *same* constraint still exists
+    -- after .65s, remove only that stale local constraint. Never clear a
+    -- replacement object, active new rush or unrelated physics controller.
     function o:cleanupStopped(now)
         local a=self.rush
-        if not a or not a.ended or not a.serverStopped or not a.ackAt or not a.endAt or a.cleanupChecked
-            or a.character~=hub.player.Character or now-a.endAt<.25 then return end
-        a.cleanupChecked=true
+        if not a or not a.ended or not a.serverStopped or not a.ackAt or not a.endAt
+            or a.character~=hub.player.Character or now-a.endAt<.25
+            or (a.endReason~="wall" and a.endReason~="killerstun"
+                and a.endReason~="charged") then return end
         local root=a.character:FindFirstChild("HumanoidRootPart")
         local constraint=a.constraint
-        local descriptor=a.nativeStop
-        if not root or not constraint or not constraint.Parent
-            or root:FindFirstChild("RushVelocity")~=constraint then
-            hub:record("shield.stop-cleanup",{attempt=a.id,nativeConstraintGone=true},false)
-            return
+        local function originalStillPresent()
+            return root and root.Parent==a.character and constraint and constraint.Parent==root
+                and root:FindFirstChild("RushVelocity")==constraint and self.rush==a
+                and a.character==hub.player.Character and a.ended and a.serverStopped
+                and constraint:IsA("LinearVelocity")
         end
-        local d=debug
-        local valid=descriptor and descriptor.character==a.character and descriptor.root==root
-        if valid and d and type(d.getupvalue)=="function" then
-            local ok,active=pcall(d.getupvalue,descriptor.fn,6)
-            valid=ok and active==true
-        else valid=false end
-        if not valid then
-            hub:record("shield.stop-cleanup",{attempt=a.id,nativeConstraintGone=false,
-                nativeCleanupAvailable=false,reason="No verified active native stop closure"},true)
-            return
+        if not a.cleanupChecked then
+            a.cleanupChecked=true
+            if not originalStillPresent() then
+                hub:record("shield.stop-cleanup",{attempt=a.id,nativeConstraintGone=true},false)
+                return
+            end
+            local descriptor=a.nativeStop
+            local d=debug
+            local valid=descriptor and descriptor.character==a.character and descriptor.root==root
+            if valid and d and type(d.getupvalue)=="function" then
+                local ok,active=pcall(d.getupvalue,descriptor.fn,6)
+                valid=ok and active==true
+            else valid=false end
+            if valid then
+                local ok,err=pcall(descriptor.fn,a.endReason)
+                self.nativeCleanupCalls+=1
+                hub:record("shield.stop-cleanup",{attempt=a.id,nativeCleanupCalled=true,
+                    ok=ok,nativeConstraintGone=constraint.Parent==nil,
+                    error=not ok and tostring(err):sub(1,120) or nil},true)
+            else
+                hub:record("shield.stop-cleanup",{attempt=a.id,nativeCleanupAvailable=false,
+                    reason="No verified active native stop closure; awaiting stale-velocity grace"},true)
+            end
         end
-        local ok,err=pcall(descriptor.fn,a.endReason)
-        self.nativeCleanupCalls+=1
-        hub:record("shield.stop-cleanup",{attempt=a.id,nativeCleanupCalled=true,ok=ok,
-            nativeConstraintGone=constraint.Parent==nil,
+        if a.staleCleanupChecked or now-a.endAt<.65 or not originalStillPresent() then return end
+        a.staleCleanupChecked=true
+        -- Destroy does not claim a server stun or alter the authoritative
+        -- cooldown. It can only release a client-side velocity controller
+        -- that is still attached after the matching server stop.
+        local ok,err=pcall(function() constraint:Destroy() end)
+        if ok and not constraint.Parent then self.staleVelocityRemoved+=1
+        else self.staleVelocityRemovalFailures+=1 end
+        hub:record("shield.stale-velocity-cleanup",{attempt=a.id,
+            serverReason=a.endReason,removed=ok and constraint.Parent==nil,
+            afterStop=now-a.endAt,mode="matching-old-native-constraint-only",
             error=not ok and tostring(err):sub(1,120) or nil},true)
     end
     -- ItemFrame's Bar is the recharge UI, distinct from the rush-stun
@@ -774,7 +810,10 @@ function M.mount(hub)
             lastStopReason=self.lastStopReason,
             lifecycleState=not a and "idle" or a.ended and "stopped" or a.ackAt and "accepted" or "requested",
             acceptedRushes=self.acceptedRushes,stoppedRushes=self.stoppedRushes,staleSignals=self.staleSignals,
-            nativeCleanupCalls=self.nativeCleanupCalls,maxIntrospectionSliceSeconds=self.scanMaxSeconds,
+            nativeCleanupCalls=self.nativeCleanupCalls,staleVelocityRemoved=self.staleVelocityRemoved,
+             staleVelocityRemovalFailures=self.staleVelocityRemovalFailures,
+             serverStunCount=self.serverStunCount,earlyCarryDropsObserved=self.earlyCarryDropsObserved,
+             lastCarryOutcome=self.carryOutcomeSummary,maxIntrospectionSliceSeconds=self.scanMaxSeconds,
             nativeBurstConstantPatches=self.nativeBurstConstantPatches,
             nativeBurstConstantCandidates=self.nativeBurstConstantCandidates,
             nativeBurstConstantAPI=self.burstConstantAPIAvailable,
