@@ -1,0 +1,43 @@
+{
+  "schema": "VD_IMMUTABLE_RELEASE_V1",
+  "version": "2.0.0-rc.41",
+  "build": "20261203-rc41.1",
+  "universe": 6739698191,
+  "hubCommit": "b215d80ca0ccb35ea80cc164a115c7c939441ed6",
+  "files": {
+    "hub": {
+      "name": "violence-district-hub-v2.0.0-rc.41.lua",
+      "sha256": "d3c4fd51d23ba1fafcf7e1a63a8a03d1e226df4768ed8aa94e4db5b34d441d64",
+      "bytes": 469203
+    },
+    "bootstrap": {
+      "name": "violence-district-autoexec-v2.0.0-rc.41.lua",
+      "sha256": "e3c353c1d80d5029c8a14d5526b9d2b8ef029e036c50eaf1824bb97b9751431c",
+      "bytes": 4557
+    }
+  },
+  "compilerCommit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "baselineCommit": "db2b9d73a3c6a21333478bc9ede0ef0b75b52a8d",
+  "freshJoinsOnly": true,
+  "rollback": {
+    "file": "violence-district-autoexec-v2.0.0-rc.40.lua",
+    "commit": "db2b9d73a3c6a21333478bc9ede0ef0b75b52a8d",
+    "sha256": "9554fda4df6cce3778f3de91a1d3de704705b33aeb41fa2b7bc27c46f1ecf3d0"
+  },
+  "liveAcceptance": {
+    "palletNoDamage": false,
+    "auraNoGaps": false,
+    "earlyStunAt1_5s": false,
+    "boostFourSeconds": false,
+    "normalRamPlus7Observed": false,
+    "chargedSpeedPlus5Observed": false,
+    "wallSelfStunShortened": false,
+    "qLeadPhysicalAccuracy": false,
+    "qPostReleaseHandoffLive": false,
+    "nativeIndicatorVisualMatch": false,
+    "nativeIndicatorActualServerStunReady": false,
+    "genuineKillerStunUnderThreeSeconds": false,
+    "earlyCarryDropWithoutStun": false,
+    "preAckIndicatorCorrelationLive": false
+  }
+}
