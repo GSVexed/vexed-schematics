@@ -163,7 +163,7 @@ function Ui.mount(hub,Config)
     stroke(liveChip,C.line,.22)
     local liveDot=dot(liveChip,12,11,C.mint,8)
     local liveLabel=text(liveChip,"LIVE",25,0,75,31,10,C.mint,true)
-    local version=text(nav,"",20,0,160,18,9,C.faint)
+    local version=text(header,"",26,94,450,13,9,C.faint,true)
     self.versionLabel=version
     local body=make("ScrollingFrame",{Name="Content",BackgroundTransparency=1,
         BorderSizePixel=0,ScrollingDirection=Enum.ScrollingDirection.Y,
@@ -344,7 +344,7 @@ function Ui.mount(hub,Config)
             fill.Size=UDim2.fromScale(ratio,1)
             handle.Position=UDim2.fromScale(ratio,.5)
             if not numeric:IsFocused() then
-                numeric.Text=string.format(step<1 and "%.1f" or "%.0f",value)..(suffix or "")
+                numeric.Text=string.format(step<.1 and "%.2f" or step<1 and "%.1f" or "%.0f",value)..(suffix or "")
             end
         end
         self.rows[#self.rows+1]=refresh
@@ -625,9 +625,9 @@ function Ui.mount(hub,Config)
     local drawers={Overview=overview,Visuals=visuals,Combat=combat,
         Movement=movement,Shield=shield,Camera=camera,Theme=theme}
     draw=function()
+        self:closePalette()
         if self.pageScope then self.pageScope:destroy() end
         self.pageScope=scope:child()
-        self:closePalette()
         table.clear(self.layouts)
         table.clear(self.rows)
         self.shieldStatusLabel,self.shieldEvidenceLabel=nil,nil
@@ -722,7 +722,7 @@ function Ui.mount(hub,Config)
         local camera=S.Workspace.CurrentCamera
         local viewport=camera and camera.ViewportSize or Vector2.new(1280,720)
         local w=math.clamp(hub.cfg.size.w,720,1180)
-        local h=math.clamp(hub.cfg.size.h,575,920)
+        local h=math.clamp(hub.cfg.size.h,600,920)
         local factor=math.max(.1,math.min(1,(viewport.X-18)/w,(viewport.Y-18)/h))
         scale.Scale=factor
         window.Size=UDim2.fromOffset(w,h)
@@ -748,7 +748,7 @@ function Ui.mount(hub,Config)
         saveBtn.Position=UDim2.fromOffset(w-272,12)
         unloadBtn.Position=UDim2.fromOffset(w-103,12)
         hint.Visible=w>=760
-        version.Position=UDim2.fromOffset(20,h-152)
+        version.Size=UDim2.fromOffset(w-348,13)
         self.width=w-242
         for _,fn in ipairs(self.layouts) do fn(self.width) end
         self:updateScrolling()
@@ -827,7 +827,7 @@ function Ui.mount(hub,Config)
             local r=self.resizing
             local delta=(pointer(input)-r.at)/r.factor
             local w=math.clamp(r.w+delta.X*r.dx,720,math.max(720,math.min(1180,viewport.X-24)))
-            local h=math.clamp(r.h+delta.Y*r.dy,575,math.max(575,math.min(920,viewport.Y-24)))
+            local h=math.clamp(r.h+delta.Y*r.dy,600,math.max(600,math.min(920,viewport.Y-24)))
             hub:set({"size"},{w=w,h=h},true)
             hub:set({"position"},{x=(r.x+(w-r.w)*r.dx*r.factor*.5)/viewport.X,
                 y=(r.y+(h-r.h)*r.dy*r.factor*.5)/viewport.Y},true)
