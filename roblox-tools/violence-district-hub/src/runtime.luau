@@ -322,6 +322,10 @@ local ok, failure = xpcall(function()
         local now=os.clock()
         hub:guard("menu-cursor",hub.ui.updateMouse,hub.ui)
         hub:guard("camera",hub.cameraStep,hub)
+        if hub.ui and now>=(hub.nextQHudDraw or 0) then
+            hub.nextQHudDraw=now+.08
+            hub:guard("shield-q-hud",hub.ui.updateHomingHud,hub.ui)
+        end
         -- Tight controls stay frame-synchronous. Text/status redraw is throttled.
         if hub.shieldCharge and now>=(hub.nextShieldDraw or 0) then
             hub.nextShieldDraw=now+.05
