@@ -104,9 +104,9 @@ local function constraint(root,speed)
         __index=function(_,key)
             if key=="IsA" then return function(_,kind) return kind=="LinearVelocity" end end
             if key=="IsDescendantOf" then return function(_,parent) return root.Parent==parent end end
-            if key=="Destroy" then return function()
+            if key=="Destroy" then return function(selfObject)
                 data.Parent=nil
-                if root.children.RushVelocity==object then root.children.RushVelocity=nil end
+                if root.children.RushVelocity==selfObject then root.children.RushVelocity=nil end
             end end
             return data[key]
         end,
