@@ -1,0 +1,286 @@
+local clock=0
+local os={clock=function() return clock end}
+local cases=0
+local function check(value,label)
+    assert(value,label)
+    cases+=1
+end
+local vectorMeta={}
+local Vector3={}
+function Vector3.new(x,y,z) return setmetatable({X=x,Y=y,Z=z},vectorMeta) end
+vectorMeta.__index=function(v,key)
+    if key=="Magnitude" then return math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z) end
+    if key=="Unit" then local n=v.Magnitude return Vector3.new(v.X/n,v.Y/n,v.Z/n) end
+    if key=="Dot" then return function(a,b) return a.X*b.X+a.Y*b.Y+a.Z*b.Z end end
+    if key=="Lerp" then return function(a,b,t) return a+(b-a)*t end end
+end
+vectorMeta.__add=function(a,b) return Vector3.new(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end
+vectorMeta.__sub=function(a,b) return Vector3.new(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
+vectorMeta.__mul=function(a,b)
+    if type(a)=="number" then a,b=b,a end
+    return Vector3.new(a.X*b,a.Y*b,a.Z*b)
+end
+local Enum={ActuatorRelativeTo={World="world"},VelocityConstraintMode={Vector="vector"},CameraType={Scriptable="scriptable"}}
+local introspection={}
+local debug={
+    getinfo=function(fn) return {source=introspection[fn].source} end,
+    getconstants=function(fn) return introspection[fn].constants end,
+    getupvalues=function(fn) return introspection[fn].upvalues end,
+    getupvalue=function(fn,index) return introspection[fn].upvalues[index] end,
+    setupvalue=function(fn,index,value)
+        local data=introspection[fn]
+        data.writes=data.writes or {}
+        data.writes[#data.writes+1]=index
+        data.upvalues[index]=value
+    end,
+}
+local function require(module)
+    assert(type(module)=="table" and module.nativeValues,"fixture only supports native shield module")
+    return module.nativeValues
+end
+-- @MODULES@
+
+local function scope()
+    local s={tasks={},children={},alive=true}
+    function s:child() local child=scope() self.children[#self.children+1]=child return child end
+    function s:add(fn) self.tasks[#self.tasks+1]=fn end
+    function s:connect(signal,fn) return signal:Connect(fn) end
+    function s:destroy()
+        if not self.alive then return end
+        self.alive=false
+        for _,child in ipairs(self.children) do child:destroy() end
+        for i=#self.tasks,1,-1 do self.tasks[i]() end
+    end
+    return s
+end
+local function folder(children)
+    return {children=children or {},FindFirstChild=function(self,name) return self.children[name] end}
+end
+local function makeHub()
+    local character=folder()
+    character.Parent={}
+    character.attrs={}
+    function character:GetAttribute(name) return self.attrs[name] end
+    function character:FindFirstChildOfClass(name) return name=="Humanoid" and self.children.Humanoid or nil end
+    local root=folder()
+    root.Parent=character root.Anchored=false
+    root.Position=Vector3.new(0,0,0)
+    root.AssemblyLinearVelocity=Vector3.new(0,0,-10)
+    root.CFrame={LookVector=Vector3.new(0,0,-1)}
+    function root:GetChildren() return {} end
+    character.children.HumanoidRootPart=root
+    character.children.Humanoid={Health=100,MoveDirection=Vector3.new(0,0,-1)}
+    character.children["Riot Shield"]={}
+    local player={Character=character}
+    function player:FindFirstChildOfClass() return nil end
+    function player:GetAttribute() return nil end
+    local charge,wallContact,tween={},{},{}
+    local remotes=folder({Charge=charge,WallContact=wallContact})
+    local nativeValues={STUN_READY_TIME=3,RAMP_TIME=4,CHARGE_TIME=3,START_SPEED=10,RUSH_SPEED=17,CHARGE_SPEED=22}
+    local nativeModule={nativeValues=nativeValues,IsA=function(_,kind) return kind=="ModuleScript" end}
+    local hub={scope=scope(),player=player,active=true,inputBlocked=false,
+        cfg={assist={shieldCharge=true,shieldChargeSeconds=1.5,shieldMotion=true,shieldSteer=true},menuVisible=false},
+        events={},heap={},round=true}
+    hub.S={Replicated=folder({Remotes=folder({Items=folder({["Riot Shield"]=remotes})}),
+        Modules=folder({Items=folder({RiotShield=folder({RiotShieldHitbox=nativeModule})})})}),
+        Tween=tween,Input={GetFocusedTextBox=function() return nil end},
+        Workspace={CurrentCamera=nil},Players={GetPlayers=function() return {player} end}}
+    function hub:record(kind,data) self.events[#self.events+1]={kind=kind,data=data} end
+    function hub:cover() end
+    function hub:roundActive() return self.round end
+    function hub:isFocused() return true end
+    function hub:api(name) if name=="getgc" then return function() return self.heap end end end
+    hub.shieldSteer=ShieldSteer.mount(hub)
+    hub.shieldCharge=ShieldMotion.mount(hub)
+    hub.shieldCharge:patch(clock)
+    return hub,character,root,charge,wallContact,tween
+end
+local function constraint(root,speed)
+    local data={Parent=root,Name="RushVelocity",VectorVelocity=Vector3.new(0,0,-speed),
+        RelativeTo="world",VelocityConstraintMode="vector",writes=0}
+    local object=setmetatable({}, {
+        __index=function(_,key)
+            if key=="IsA" then return function(_,kind) return kind=="LinearVelocity" end end
+            if key=="IsDescendantOf" then return function(_,parent) return root.Parent==parent end end
+            return data[key]
+        end,
+        __newindex=function(_,key,value)
+            if key=="VectorVelocity" then data.writes+=1 end
+            data[key]=value
+        end,
+    })
+    root.children.RushVelocity=object
+    return object,data
+end
+local guardConstants={"clock","FireServer","charge","startup","transition","loop","Back","Out","Set","IsPlaying","Stop","Play"}
+local renderConstants={"VectorVelocity","AssemblyAngularVelocity","charged","MoveDirection","clock","Raycast","Terrain",
+    "FireServer","task","delay","GetValue","AdjustSpeed",3}
+local cueConstants={"Clone","Frame","element","UIGradient","Offset","Create","TweenInfo","Play"}
+local stopConstants={"RushVelocity","RushAttachment","overridelookscript","Destroy","charged","wall","killerstun"}
+local function copy(t) local c={} for k,v in pairs(t) do c[k]=v end return c end
+
+check(ShieldMotion.stopReason("wall")=="wall","native wall reason preserved")
+check(ShieldMotion.stopReason("future-native-reason")=="future-native-reason","new native reason preserved")
+check(ShieldMotion.stopReason(false)=="unknown","invalid reason not invented")
+check(ShieldMotion.cooldownSeconds(50)==50,"server cooldown retained")
+check(ShieldMotion.cooldownSeconds(0)==0,"zero cooldown valid")
+check(ShieldMotion.cooldownSeconds(-1)==nil and ShieldMotion.cooldownSeconds(601)==nil,"invalid cooldown rejected")
+check(ShieldMotion.cooldownSeconds(0/0)==nil and ShieldMotion.cooldownSeconds(math.huge)==nil,"nonfinite cooldown rejected")
+check(ShieldMotion.burstEvidence(3.147)=="server-stop-too-early","rc26 duration remains too short")
+check(ShieldMotion.burstEvidence(4.05)=="extended-client-duration-observed","long receive interval is not timer proof")
+check(ShieldMotion.selectBurstTimerConstant(renderConstants,"RiotShieldClient")==nil,"terrain raycast constant never patched")
+check(not ShieldMotion.nativeProfile({STUN_READY_TIME=2,RAMP_TIME=4,CHARGE_TIME=3,
+    START_SPEED=10,RUSH_SPEED=17,CHARGE_SPEED=22}),"changed native defaults do not inherit captured timing layout")
+
+local hub,char,root,charge,wallContact,tween=makeHub()
+check(hub.shieldCharge.config.STUN_READY_TIME==1.5 and hub.shieldCharge.config.RAMP_TIME==3
+    and hub.shieldCharge.config.CHARGE_TIME==4,"real native table patch applies distinct requested timings")
+local c,data=constraint(root,10)
+local refs={character=char,root=root,constraint=c,charge=charge,wallContact=wallContact,tween=tween}
+local gu={[1]=true,[5]=3,[6]=charge,[7]=char,[8]=3}
+local slots=ShieldMotion.selectNativeSlots(guardConstants,"RiotShieldClient",gu,refs)
+check(slots and #slots==1 and slots[1].index==5,"readiness slot selected when serial ALSO equals three")
+gu[5]=1.5
+slots=ShieldMotion.selectNativeSlots(guardConstants,"RiotShieldClient",gu,refs)
+check(slots and slots[1].index==5,"serial three never becomes timing slot after readiness patched")
+gu[6]={}
+check(ShieldMotion.selectNativeSlots(guardConstants,"RiotShieldClient",gu,refs)==nil,"wrong native remote fails closed")
+gu[6]=charge
+check(ShieldMotion.selectNativeSlots(guardConstants,"UnrelatedClient",gu,refs)==nil,"wrong script fails closed")
+local ru={[1]=true,[2]=root,[5]=c,[8]=4,[9]=10,[10]=17,[12]=3,[15]=22,[28]=wallContact,[29]=char,[30]=3}
+slots=ShieldMotion.selectNativeSlots(renderConstants,"RiotShieldClient",ru,refs)
+check(slots and #slots==2 and slots[1].index==8 and slots[2].index==12,"separate real ramp and burst slots")
+local wrong=copy(ru) wrong[5]={}
+check(ShieldMotion.selectNativeSlots(renderConstants,"RiotShieldClient",wrong,refs)==nil,"wrong motion constraint fails closed")
+wrong=copy(ru) wrong[29]={}
+check(ShieldMotion.selectNativeSlots(renderConstants,"RiotShieldClient",wrong,refs)==nil,"other character fails closed")
+local cu={[4]=root,[5]=3,[6]=tween}
+slots=ShieldMotion.selectNativeSlots(cueConstants,"RiotShieldClient",cu,refs)
+check(slots and slots[1].kind=="cue" and slots[1].index==5,"native billboard timing independently fingerprinted")
+
+clock=1
+hub.shieldCharge:onOutgoing("rush",{char,1})
+hub.shieldSteer:step(clock)
+check(data.writes==0 and hub.shieldSteer.stats.rushes==0,"unaccepted native constraint never corrected")
+clock=1.1
+check(hub.shieldCharge:onResult(true,50,char,1,clock),"fresh request accepted")
+clock=1.14 hub.shieldSteer:step(clock)
+check(data.writes>0 and hub.shieldSteer.stats.rushes==1,"accepted attempt owns first native constraint")
+local writes=data.writes
+clock=1.16
+check(not hub.shieldCharge:onStop("wall",{},1,clock),"other player stop ignored")
+check(not hub.shieldCharge:onStop("wall",char,99,clock),"stale serial stop ignored")
+check(not hub.shieldCharge.rush.ended,"unmatched signals cannot revoke active attempt")
+check(hub.shieldCharge:onStop("wall",char,1,clock),"matching native wall stop accepted")
+check(data.writes==writes and not hub.shieldSteer.active,"synchronous stop performs zero velocity restoration writes")
+clock=1.3 hub.shieldSteer:step(clock)
+check(data.writes==writes and hub.shieldSteer.stats.rushes==1,"lingering constraint cannot restart attempt")
+c.Parent=nil
+local coast,coastData=constraint(root,22)
+clock=1.4 hub.shieldSteer:step(clock)
+check(coastData.writes==0 and hub.shieldSteer.stats.rushes==1,"post-stop coast never adopted")
+check(not hub.shieldCharge:onResult(true,50,char,1,1.5),"duplicate acceptance after stop cannot reopen")
+check(not hub.shieldCharge:onStop("killerstun",char,1,1.5),"duplicate stop not counted")
+check(hub.shieldCharge.lastStopReason=="wall" and hub.shieldCharge.stoppedRushes==1,"exact wall reason and once-only count")
+
+clock=51.5 hub.shieldCharge:onOutgoing("rush",{char,2})
+hub.shieldCharge:onResult(true,50,char,2,51.55)
+coast.Parent=nil
+local second,secondData=constraint(root,12)
+clock=51.6 hub.shieldSteer:step(clock)
+check(secondData.writes>0 and hub.shieldSteer.stats.rushes==2,"new matched acceptance opens exactly one epoch")
+second.Parent=nil
+clock=51.7 hub.shieldSteer:step(clock)
+local earlyCoast,earlyCoastData=constraint(root,22)
+clock=51.8 hub.shieldSteer:step(clock)
+check(earlyCoastData.writes==0 and hub.shieldSteer.stats.rushes==2,"coast before server-stop delivery is also excluded")
+clock=52 hub.shieldCharge:onOutgoing("charge",{char,2})
+clock=55.147 hub.shieldCharge:onStop("charged",char,2,clock)
+local status=hub.shieldCharge:status()
+check(math.abs(status.observedBurstSeconds-3.147)<.00001,"burst interval measured from matched native Charge")
+check(status.requestedBurstSeconds==4 and status.burstVerifiedByServer==false,"requested four seconds never fakes confirmation")
+check(status.burstEvidence=="server-stop-too-early","too-short burst status is explicit")
+
+local testHub,testChar,testRoot,testCharge,testWall,testTween=makeHub()
+local native,nativeData=constraint(testRoot,10)
+local guardFn=function() return "guard" end
+local renderFn=function() return "render" end
+local cueFn=function() return "cue" end
+local cleanupCalls=0
+local stopFn
+stopFn=function(reason)
+    check(reason=="wall","native cleanup gets exact received reason")
+    cleanupCalls+=1
+    native.Parent=nil testRoot.children.RushVelocity=nil
+    introspection[stopFn].upvalues[6]=false
+end
+introspection[guardFn]={source="RiotShieldClient",constants=guardConstants,
+    upvalues={[1]=true,[5]=3,[6]=testCharge,[7]=testChar,[8]=3}}
+introspection[renderFn]={source="RiotShieldClient",constants=renderConstants,
+    upvalues={[1]=true,[2]=testRoot,[3]=stopFn,[5]=native,[8]=4,[9]=10,[10]=17,[12]=3,[15]=22,
+        [28]=testWall,[29]=testChar,[30]=3}}
+introspection[cueFn]={source="RiotShieldClient",constants=cueConstants,upvalues={[4]=testRoot,[5]=3,[6]=testTween}}
+introspection[stopFn]={source="RiotShieldClient",constants=stopConstants,upvalues={[2]=testChar,[6]=true,[21]=testRoot}}
+testHub.heap={guardFn,renderFn,cueFn,stopFn}
+clock=100 testHub.shieldCharge:onOutgoing("rush",{testChar,3})
+testHub.shieldCharge:onResult(true,50,testChar,3,100.05)
+clock=100.1 testHub.shieldSteer:step(clock)
+testHub.shieldCharge:patchNativeClosures(clock)
+check(introspection[guardFn].upvalues[5]==1.5 and introspection[guardFn].upvalues[8]==3,"real patch changes gate without contaminating attempt serial")
+check(introspection[renderFn].upvalues[8]==3 and introspection[renderFn].upvalues[12]==4,"real patch changes correct native timer slots")
+check(introspection[renderFn].upvalues[30]==3 and renderConstants[#renderConstants]==3,"serial and terrain probe constant remain unchanged")
+check(testHub.shieldCharge:status().nativeBurstPatched,"local timing readback exposed separately")
+local beforeStop=nativeData.writes
+clock=101 testHub.shieldCharge:onStop("wall",testChar,3,clock)
+clock=101.1 testHub.shieldCharge:cleanupStopped(clock)
+check(cleanupCalls==0,"native stop handler given bounded cleanup grace")
+clock=101.3 testHub.shieldCharge:cleanupStopped(clock)
+check(cleanupCalls==1 and native.Parent==nil,"only verified active native stop retries stuck constraint cleanup")
+check(nativeData.writes==beforeStop,"native cleanup fallback introduces zero correction writes")
+clock=101.6 testHub.shieldCharge:cleanupStopped(clock)
+check(cleanupCalls==1,"native cleanup at most once per matched stop")
+introspection[guardFn].upvalues[5]=1.25
+testHub.scope:destroy()
+check(introspection[guardFn].upvalues[5]==1.25,"unload never overwrites a foreign timing change")
+check(introspection[renderFn].upvalues[8]==4 and introspection[renderFn].upvalues[12]==3,"unload restores owned native timers")
+check(introspection[renderFn].upvalues[30]==3,"unload preserves native protocol serial")
+
+local denied,dc,dr=makeHub()
+clock=200 denied.shieldCharge:onOutgoing("rush",{dc,1})
+check(not denied.shieldCharge:onResult(false,50,dc,1,200.1),"native rejection remains rejected")
+local deniedVelocity,deniedData=constraint(dr,10)
+clock=200.2 denied.shieldSteer:step(clock)
+check(deniedData.writes==0 and denied.shieldCharge.acceptedRushes==0,"rejected attempt never writes motion")
+local unknown={character=dc,sequence=2,ackAt=200,ended=false}
+check(not ShieldMotion.canApply(unknown,{},201) and not ShieldMotion.canApply(unknown,dc,238),"character changes and stale leases fail closed")
+local stalled,sc,sr=makeHub()
+clock=300 stalled.shieldCharge:onOutgoing("rush",{sc,1})
+stalled.shieldCharge:onResult(true,50,sc,1,300.05)
+local stallConstraint,stallData=constraint(sr,17)
+sr.AssemblyLinearVelocity=Vector3.new(0,0,-1)
+clock=300.7 stalled.shieldSteer:step(clock)
+clock=300.85 stalled.shieldSteer:step(clock)
+check(stalled.shieldSteer.collisionHold and stalled.shieldSteer.stats.collisionGuards==1,"sustained physical stall returns control to native")
+local stallWrites=stallData.writes
+clock=301.1 stalled.shieldSteer:step(clock)
+check(stallData.writes==stallWrites,"stall hold makes no repeated motion corrections")
+stalled.shieldCharge:onStop("wall",sc,1,301.2)
+check(stallData.writes==stallWrites,"server wall after stall still makes zero stop writes")
+local manual,mc,mr=makeHub()
+manual.cfg.assist.shieldCharge=false manual.cfg.assist.shieldMotion=false
+clock=400 manual.shieldCharge:patch(clock)
+check(manual.shieldCharge.profileVerified and manual.shieldCharge.hitbox.STUN_READY_TIME==3
+    and manual.shieldCharge.hitbox.CHARGE_TIME==3,"timing options OFF restore native values while retaining safe manual steering")
+manual.shieldCharge:onOutgoing("rush",{mc,1})
+manual.shieldCharge:onResult(true,50,mc,1,400.05)
+local manualConstraint,manualData=constraint(mr,12)
+clock=400.1 manual.shieldSteer:step(clock)
+check(manualData.writes>0,"manual shield handling remains independent of experimental timer toggles")
+manual.cfg.menuVisible=true
+clock=400.2 manual.shieldSteer:step(clock)
+local pausedWrites=manualData.writes
+clock=400.3 manual.shieldSteer:step(clock)
+check(manualData.writes==pausedWrites,"menu pauses shield corrections after releasing owned adjustment")
+manual.scope:destroy() stalled.scope:destroy()
+hub.scope:destroy() denied.scope:destroy()
+print("VD_RC27_SHIELD_BEHAVIOR=PASS_"..cases)

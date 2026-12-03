@@ -1,6 +1,6 @@
--- Small, bounded changes to native RiotShieldClient's *local* rush vector.
--- Player-led turning only. No targeting, teleport, stun/cooldown, remote,
--- hitbox, animation, camera-rotation or velocity-force changes.
+-- Bounded player-led correction of one native constraint per accepted rush.
+-- A matched stop permanently revokes this attempt. Never adopt native coast.
+-- No generated input/remote, targeting, teleport or contact-volume changes.
 local ShieldSteer={}
 local function flat(v) return Vector3.new(v.X,0,v.Z) end
 function ShieldSteer.mount(hub)
@@ -8,8 +8,9 @@ function ShieldSteer.mount(hub)
     local self={scope=scope,next=0,nextSearch=0,nextLog=0,nextRemote=0,nextChargeUi=0,root=nil,velocity=nil,rushSince=nil,
         bound=setmetatable({},{__mode="k"}),lastApplied=nil,nativeSpeed=nil,charge=false,
         serverStopped=false,serverStopAt=nil,stallSince=nil,collisionHold=false,
+        active=false,ownerAttempt=nil,
         stats={rushes=0,turnCorrections=0,speedCorrections=0,failedWrites=0,signals=0,
-            serverStopGuards=0,collisionGuards=0,
+            serverStopGuards=0,collisionGuards=0,postStopWrites=0,coastSuppressed=0,
             barObservations=0,barFound=0,lastAge=0,lastBarScale=0,
             lastErrorDegrees=0,lastBaseSpeed=0,lastRequestedSpeed=0}}
 
@@ -17,7 +18,10 @@ function ShieldSteer.mount(hub)
     -- the current vector. Never overwrite newer native velocity updates.
     local function clearCorrection(restore)
         local constraint=self.velocity
-        if restore and constraint and constraint.Parent and self.lastApplied and self.nativeSpeed then
+        local a=self.ownerAttempt
+        if restore and a and not a.ended and not self.serverStopped and self.active
+            and a.character==hub.player.Character and constraint and constraint.Parent
+            and self.lastApplied and self.nativeSpeed then
             local ok,native=pcall(function() return constraint.VectorVelocity end)
             if ok and (native-self.lastApplied).Magnitude<.1 then
                 local heading=flat(native)
@@ -30,13 +34,34 @@ function ShieldSteer.mount(hub)
         end
         self.lastApplied,self.nativeSpeed,self.charge=nil,nil,false
     end
-    local function finish(reason)
+    local function finish(reason,restore)
         if self.velocity then
-            clearCorrection(true)
+            clearCorrection(restore==true)
             hub:record("shield.rush-ended",{reason=reason,age=self.rushSince and os.clock()-self.rushSince},true)
         end
         self.velocity,self.rushSince=nil,nil
         self.stallSince,self.collisionHold=nil,false
+        self.active=false
+    end
+    function self:onAccepted(attempt,now)
+        if attempt==self.ownerAttempt then return end
+        finish("new-server-accepted-attempt",false)
+        self.ownerAttempt=attempt
+        self.serverStopped,self.serverStopAt=false,nil
+        self.nextSearch,self.lastStep=0,now
+    end
+    function self:onServerStop(attempt,reason,now)
+        if self.ownerAttempt~=attempt then return end
+        self.serverStopped,self.serverStopAt=true,now
+        if attempt.serverStopped then self.stats.serverStopGuards+=1 end
+        local physical=self.root and flat(self.root.AssemblyLinearVelocity).Magnitude or nil
+        hub:record("shield.server-stop-guard",{attempt=attempt.id,reason=reason,
+            physicalSpeed=physical,nativeConstraintPresent=self.velocity~=nil,
+            elapsedSinceObserved=self.rushSince and now-self.rushSince,
+            correctionRevoked=true,velocityWrite=false,authoritativeStop=attempt.serverStopped==true},true)
+        -- A restoration write here can revive stale native motion. Discard the
+        -- correction ownership synchronously; native cleanup owns the stop.
+        finish("server-stop:"..tostring(reason),false)
     end
     -- Observe the game's *real* shield GUI. Don't make this progress bar
     -- faster unless a shortened stun-ready time is actually server-accepted.
@@ -62,105 +87,71 @@ function ShieldSteer.mount(hub)
             parentVisible=gui:IsA("GuiObject") and gui.Visible or nil,
             source="ItemFrame.Gui.Bar",purpose="observed-not-assumed"},false)
     end
-    function self:observeRemotes(now)
-        if now<self.nextRemote then return end
-        self.nextRemote=now+2
-        local r=S.Replicated:FindFirstChild("Remotes")
-        local items=r and r:FindFirstChild("Items")
-        local group=items and items:FindFirstChild("Riot Shield")
-        if not group then return end
-        for _,name in ipairs({"RushResult","RushStop","Charge"}) do
-            local remote=group:FindFirstChild(name)
-            if remote and remote:IsA("RemoteEvent") and not self.bound[remote] then
-                self.bound[remote]=true
-                scope:connect(remote.OnClientEvent,function(...)
-                    self.stats.signals+=1
-                    local received=table.pack(...)
-                    if name=="RushStop" and received[2]==hub.player.Character then
-                        -- The rc23 server stop preceded removal of the native
-                        -- rush constraint by ~2.57s. Do not keep correcting it.
-                        self.serverStopped=true
-                        self.serverStopAt=os.clock()
-                        self.stats.serverStopGuards+=1
-                        clearCorrection(true)
-                        local physical=self.root and flat(self.root.AssemblyLinearVelocity).Magnitude or nil
-                        hub:record("shield.server-stop-guard",{
-                            reason=type(received[1])=="string" and received[1] or "unknown",
-                            physicalSpeed=physical,nativeConstraintPresent=self.velocity~=nil,
-                            elapsedSinceObserved=self.rushSince and os.clock()-self.rushSince},true)
-                    elseif name=="RushResult" and received[1]==true
-                        and received[3]==hub.player.Character then
-                        -- Only genuine server acceptance releases the previous
-                        -- stop guard, never a leftover RushVelocity object.
-                        self.serverStopped,self.serverStopAt=false,nil
-                        self.stallSince,self.collisionHold=nil,false
-                    end
-                    local args={}
-                    for i=1,math.min(select("#",...),3) do
-                        local value=select(i,...)
-                        if type(value)=="boolean" or type(value)=="number" or type(value)=="string" then
-                            args[tostring(i)]=value
-                        end
-                    end
-                    hub:record("shield.server-signal",{name=name,
-                        age=self.rushSince and os.clock()-self.rushSince,
-                        args=args},true)
-                end)
-            end
-        end
-    end
     function self:step(now)
         if now<self.next then return end
         local dt=math.clamp(now-(self.lastStep or now),0,.06)
         self.lastStep,self.next=now,now+1/45
-        self:observeRemotes(now)
         local character=hub.player.Character
         local root=character and character:FindFirstChild("HumanoidRootPart")
         if not root or not hub:roundActive() then
-            finish("round-ended") self.root=nil
+            finish("round-ended",false) self.root=nil
             hub:cover("shieldSteer","waiting-for-round") return
         end
-        if root~=self.root then finish("character-changed") self.root=root end
+        if root~=self.root then finish("character-changed",false) self.root=root end
+        local a=hub.shieldCharge and hub.shieldCharge.rush
+        local accepted=a and a.character==character and a.ackAt and not a.ended
+            and now>=a.ackAt and now-a.ackAt<=37
+        if not accepted then
+            finish(a and a.ended and "attempt-ended" or "awaiting-server-acceptance",false)
+            hub:cover("shieldSteer",a and a.ended and "server-ended-native-control" or "waiting-for-server-rush")
+            return
+        end
+        if a~=self.ownerAttempt then self:onAccepted(a,now) end
+        if self.serverStopped then return end
+        if not hub.shieldCharge.profileVerified then
+            clearCorrection(true)
+            hub:cover("shieldSteer","native-profile-unverified") return
+        end
         local constraint=self.velocity
-        if not constraint or not constraint:IsDescendantOf(character) then
-            if constraint then finish("rush-ended") end
+        if constraint and (not constraint.Parent or constraint.Parent~=root) then
+            finish("native-constraint-ended",false)
+            self.stats.coastSuppressed+=1
+            hub:record("shield.native-constraint-ended",{attempt=a.id,
+                awaitingServerStop=not a.ended,coastCorrectionSuppressed=true},false)
+            return
+        end
+        if not constraint then
+            -- Each accepted attempt can own only the first native constraint.
+            -- The subsequent same-name endlag/coast constraint is not a new rush.
+            if a.constraint then
+                hub:cover("shieldSteer","native-coast-unmodified") return
+            end
             if now<self.nextSearch then return end
-            self.nextSearch=now+.12
-            local found=character:FindFirstChild("RushVelocity",true)
+            self.nextSearch=now+.06
+            local found=root:FindFirstChild("RushVelocity")
             if not found or not found:IsA("LinearVelocity")
                 or found.RelativeTo~=Enum.ActuatorRelativeTo.World
                 or found.VelocityConstraintMode~=Enum.VelocityConstraintMode.Vector then
                 hub:cover("shieldSteer","waiting-for-native-rush") return
             end
-            self.velocity=found constraint=found self.stats.rushes+=1
-            self.rushSince=now
-            self.nextChargeUi=0
-            self.stats.barObservations=0
+            a.constraint=found
+            self.velocity,constraint=found,found
+            self.active=true self.stats.rushes+=1
+            self.rushSince=a.ackAt
+            self.nextChargeUi=0 self.stats.barObservations=0
             self.stallSince,self.collisionHold=nil,false
             clearCorrection(false)
-            hub:record("shield.rush-observed",{native="RiotShieldClient.RushVelocity",
-                source="actual-native-constraint",stunReadyTime="unverified-3s-client-reference"},true)
+            hub:record("shield.rush-observed",{attempt=a.id,native="RiotShieldClient.RushVelocity",
+                source="server-accepted-attempt",stunReadyTime="server-unverified"},true)
         end
         self:observeChargeUi(now)
-        local nativeRush=hub.shieldCharge and hub.shieldCharge.rush
-        if self.serverStopped or (nativeRush and nativeRush.character==character and nativeRush.ended) then
-            if not self.serverStopped then
-                self.serverStopped,self.serverStopAt=true,now
-                self.stats.serverStopGuards+=1
-                hub:record("shield.server-stop-guard",{
-                    reason="charge-module-end",nativeConstraintPresent=constraint~=nil,
-                    elapsedSinceObserved=self.rushSince and now-self.rushSince},true)
-            end
-            clearCorrection(true)
-            hub:cover("shieldSteer","server-ended-native-constraint-lingering")
-            return
-        end
         if not hub.cfg.assist.shieldSteer then
             clearCorrection(true)
             hub:cover("shieldSteer","disabled") return
         end
         if hub.cfg.menuVisible or hub.inputBlocked or not hub:isFocused()
             or S.Input:GetFocusedTextBox() or (hub.actionOwner and hub.actionOwner.untilAt>now) then
+            clearCorrection(true)
             hub:cover("shieldSteer","paused-input") return
         end
         local humanoid=character:FindFirstChildOfClass("Humanoid")
@@ -259,6 +250,9 @@ function ShieldSteer.mount(hub)
         end
         if not turned and math.abs(boosted-observedSpeed)<.025 then return end
         local proposed=heading*boosted+Vector3.new(0,native.Y,0)
+        -- Revalidate at the final write site. A stopped attempt never writes,
+        -- including restoration paths and delayed constraint discovery.
+        if a.ended or self.serverStopped or self.ownerAttempt~=a or a.constraint~=constraint then return end
         local ok=pcall(function() constraint.VectorVelocity=proposed end)
         if not ok then
             self.stats.failedWrites+=1
@@ -280,7 +274,7 @@ function ShieldSteer.mount(hub)
                 rampCorrectedSpeed=rampCorrectedSpeed,source="native-RushVelocity"},false)
         end
     end
-    scope:add(function() finish("unload") end)
+    scope:add(function() finish("unload",true) self.ownerAttempt=nil end)
     return self
 end
 return ShieldSteer
