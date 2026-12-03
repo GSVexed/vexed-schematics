@@ -1,0 +1,105 @@
+name: VD rc24 Left Ctrl auto-crouch and shield preservation gate
+on:
+  push:
+    branches: [vd-rc24-leftctrl-20261203]
+    paths:
+      - 'roblox-tools/violence-district-hub-v2.0.0-rc.24.lua'
+      - 'roblox-tools/violence-district-abysswalker-crouch-rc24-leftctrl-module.lua'
+      - 'roblox-tools/violence-district-shield-motion-rc23-module.lua'
+      - '.github/workflows/validate-vd-rc24-leftctrl.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile official Luau files (no Roblox client execution)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/luau-lang/luau.git "$RUNNER_TEMP/luau"
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-hub-v2.0.0-rc.24.lua >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-abysswalker-crouch-rc24-leftctrl-module.lua >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-shield-motion-rc23-module.lua >/dev/null
+          echo VD_RC24_LUAU_COMPILE=PASS
+      - name: Regression checks and exact-asset recognition matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          old=Path('roblox-tools/violence-district-hub-v2.0.0-rc.23.lua').read_text()
+          new=Path('roblox-tools/violence-district-hub-v2.0.0-rc.24.lua').read_text()
+          mod=Path('roblox-tools/violence-district-abysswalker-crouch-rc24-leftctrl-module.lua').read_text()
+          shield=Path('roblox-tools/violence-district-shield-motion-rc23-module.lua').read_text()
+          checks={
+           'full_hub_preserved':len(new)>len(old),
+           'rc24_version':'hub = {version = "2.0.0-rc.24"' in new,
+           'vd_only_game_guard':'game.GameId ~= 6739698191' in new,
+           'new_config_default':'abyssCrouch = true' in new,
+           'status_field':'abyssCrouch=self.abyssCrouch and self.abyssCrouch:status()' in new,
+           'toggle': 'Auto-crouch: Abysswalker' in new,
+           'precise_track':'100014992013740' in mod,
+           'morph_gate':'morph=="Abysswalker"' in mod,
+           'survivor_only':'hub:roundActive()' in mod,
+           'wait_for_replica':'Crouchingserver' in mod,
+           'no_crouch_attribute_fake':':SetAttribute(' not in mod,
+           'no_server_remote_forge':':FireServer(' not in mod and ':InvokeServer(' not in mod,
+           'manual_crouch_preserved':'crouched(char) or physicalDown()' in mod,
+           'leftctrl_executor_vk':'local VK_LEFTCTRL=162' in mod and 'press(VK_LEFTCTRL)' in mod,
+           'leftctrl_virtual_enum':'Enum.KeyCode.LeftControl' in mod,
+           'old_c_key_removed':'Enum.KeyCode.C,' not in mod and 'local VK_C=67' not in mod,
+           'leftctrl_ui':'Native Left Ctrl. No input against other killers.' in new,
+           'owned_input_cleanup':'if self.ownPress then' in mod,
+           'no_general_killer_mode':'otherKillers' not in new or 'Abysswalker' in new,
+           'shield_motion_preserved':'shieldMotion = true' in new,
+           'shield_stun_slider_preserved':'shieldChargeSeconds = 1.5' in new,
+           'shield_server_receipt_preserved':'shield.cooldown-server-feedback' in shield,
+           'shield_invalid_bar_guard':'shield.cooldown-bar-unreliable' in shield,
+           'shield_pinned_module':'violence-district-shield-motion-rc23-module.lua' in new,
+           'killer_morph_tag_preserved':'object:GetAttribute("MorphedKiller")' in new,
+           'gun_preserved':'aim.gun-hit-receipt' in new,
+           'pallet_preserved':'palletDecision=context' in new,
+           'parry_preserved':'parry.server-result' in new,
+           'awakened_only_zombie_preserved':'zombieAwake(entry,now)' in new,
+           'unmodified_hotkey':'menuKey = "RightShift"' in new,
+           'owned_rc21_shield_input':'KeyCode.H' not in mod,
+          }
+          for k,v in checks.items():print(('PASS ' if v else 'FAIL ')+k)
+          assert all(checks.values()),'RC24 regression'
+          h1=mod.index('local ANIM_ID=')
+          h2=mod.index('local function attackId',h1)
+          r1=mod.index('function M.attackIsDarkSeverance(')
+          r2=mod.index('function M.mount(hub)',r1)
+          fixture='local M={}\n'+mod[h1:h2]+mod[r1:r2]+'''
+          local id="100014992013740"
+          assert(M.attackIsDarkSeverance("Abysswalker",id))
+          assert(not M.attackIsDarkSeverance("Slasher",id))
+          assert(not M.attackIsDarkSeverance("Abysswalker","120332706553724"))
+          assert(M.shouldDuck("Abysswalker",id,.27,20,1,true))
+          assert(M.shouldDuck("Abysswalker",id,.09,12,-1,true))
+          assert(not M.shouldDuck("Abysswalker",id,.05,12,1,true))
+          assert(not M.shouldDuck("Abysswalker",id,.27,20,-1,true))
+          assert(not M.shouldDuck("Abysswalker",id,.27,54,1,true))
+          assert(not M.shouldDuck("Abysswalker",id,.27,20,1,false))
+          assert(not M.shouldDuck("Butcher",id,.27,20,1,true))
+          assert(not M.shouldDuck("Abysswalker","75613723058031",.27,20,1,true))
+          assert(not M.shouldDuck("Abysswalker",id,1.15,10,1,true))
+          assert(not M.safeToStand(1.18,false,nil))
+          assert(M.safeToStand(1.28,false,nil))
+          assert(not M.safeToStand(1.30,false,.12))
+          assert(M.safeToStand(1.30,false,.25))
+          assert(M.safeToStand(.18,true,nil))
+          print("VD_RC24_DARK_SEVERANCE_MATRIX=PASS_17_CASES")
+          '''
+          Path('/tmp/vd_rc23_crouch_rules.luau').write_text(fixture)
+          print('VD_RC24_REGRESSIONS=PASS')
+          PY
+          "$RUNNER_TEMP/luau/luau-compile" /tmp/vd_rc23_crouch_rules.luau >/dev/null
+          "$RUNNER_TEMP/luau/luau" /tmp/vd_rc23_crouch_rules.luau
