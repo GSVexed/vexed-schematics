@@ -325,6 +325,44 @@ local coastConstraint,coastData=constraint(staleRoot,22)
 clock=651.1 staleHub.shieldCharge:cleanupStopped(clock)
 check(coastConstraint.Parent==staleRoot and coastData.writes==0,
     "new coast constraint is not destroyed by prior attempt")
+-- A low-speed movement lock after a server stop must be observable
+-- even if the optional steering module was disabled for the whole rush.
+local independentHub,independentChar,independentRoot=makeHub()
+independentHub.cfg.assist.shieldSteer=false
+clock=800 independentHub.shieldCharge:onOutgoing("rush",{independentChar,53})
+independentHub.shieldCharge:onResult(true,50,independentChar,53,800.05)
+local independentConstraint=constraint(independentRoot,10)
+clock=800.14 independentHub.shieldCharge:observeConstraint(clock)
+check(independentHub.shieldCharge.rush.constraint==independentConstraint
+    and independentHub.shieldCharge.independentVelocityObservations==1,
+    "accepted rush tracks native velocity even without optional steering")
+clock=800.3 independentHub.shieldCharge:onStop("wall",independentChar,53,clock)
+clock=800.6 independentHub.shieldCharge:cleanupStopped(clock)
+check(independentConstraint.Parent==independentRoot,
+    "grace period preserves game-owned velocity before fallback")
+clock=801.05 independentHub.shieldCharge:cleanupStopped(clock)
+check(independentConstraint.Parent==nil and independentHub.shieldCharge.staleVelocityRemoved==1,
+    "server stopped same-identity velocity safely removed when steering disabled")
+local slowHum=independentChar.children.Humanoid
+slowHum.WalkSpeed=2
+slowHum.MoveDirection=Vector3.new(0,0,-1)
+independentRoot.AssemblyLinearVelocity=Vector3.new(0,0,-1)
+clock=801.2 independentHub.shieldCharge:observePostStopSlow(clock)
+clock=801.85 independentHub.shieldCharge:observePostStopSlow(clock)
+check(independentHub.shieldCharge.postStopSlowReports==1,
+    "walking slowly after a matched stop receives a shield-specific observation")
+clock=802.2 independentHub.shieldCharge:observePostStopSlow(clock)
+check(independentHub.shieldCharge.postStopSlowReports==1,
+    "slow recovery log emitted once per stopped attempt")
+local sawSlow=false
+for _,event in ipairs(independentHub.events) do
+    if event.kind=="shield.poststop-slow" then
+        sawSlow=event.data.walkSpeed==2 and event.data.physicalSpeed==1
+            and not event.data.nativeVelocityPresent and event.data.serverStopReason==nil
+    end
+end
+check(sawSlow,"slow evidence records physical speed, walk speed, and cleared native velocity")
+independentHub.scope:destroy()
 local carryHub,carryChar,carryRoot=makeHub()
 clock=700 carryHub.shieldCharge:onOutgoing("rush",{carryChar,21})
 carryHub.shieldCharge:onResult(true,50,carryChar,21,700.05)
