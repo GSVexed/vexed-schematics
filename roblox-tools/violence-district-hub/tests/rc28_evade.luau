@@ -41,6 +41,33 @@ for i=1,12 do repeated=Evade.steer(repeated,{x=1,z=0},.05,9) end
 verify(repeated.x>.95 and math.abs(repeated.z)<.3,"direction converges over consecutive updates")
 verify(Evade.steer(nil,{x=1,z=0},.05,9).x==1,"unowned initial direction is accepted")
 verify(Evade.steer({x=1,z=0},{x=0,z=0},.05,9)==nil,"zero desired direction fails closed")
+local pattern={}
+Evade.remember(pattern,"feint-left",1)
+Evade.remember(pattern,"feint-left",1.1)
+verify(#pattern==1,"one continuous held manoeuvre counts once")
+Evade.remember(pattern,"feint-left",2)
+Evade.remember(pattern,"feint-left",3.2)
+verify(Evade.patternPenalty("feint-left",pattern,3.3)>Evade.patternPenalty("feint-right",pattern,3.3),
+    "repeated left-feint is penalised more than a different safe side")
+local repeatPenalty=Evade.patternPenalty("feint-left",pattern,3.3)
+verify(Evade.patternPenalty("feint-left",pattern,30)==0,"old enemy history decays")
+verify(Evade.patternPenalty("escape",pattern,3.3)==0,
+    "necessary straight escape is never penalised for predictability")
+local alternating={}
+for index,mode in ipairs({"feint-left","feint-right","feint-left"}) do
+    Evade.remember(alternating,mode,index)
+end
+verify(Evade.patternPenalty("feint-right",alternating,3.5)>
+    Evade.patternPenalty("arc-right",alternating,3.5),
+    "ABAB fakes are punished independently of same-side turn choice")
+for index=1,16 do Evade.remember(pattern,index%2==0 and "spin-left" or "arc-right",40+index) end
+verify(#pattern==8,"bounded short-term memory")
+local novelty=frame(0,-8)
+novelty.windup=true novelty.facing={x=0,z=1} novelty.closing=12
+novelty.history=pattern novelty.now=55
+local cautious=Evade.choose(novelty,safe,ground)
+verify(cautious and cautious.queries<=20,"adaptation preserves geometric query budget")
+verify(repeatPenalty>0,"repetition penalty actually registered")
 local c={GetMoveVector=function() return "W" end}
 local wrapper,method=Evade.attach(c,function() return "evade" end)
 verify(c:GetMoveVector()=="evade","wrapper feeds native consumer")
