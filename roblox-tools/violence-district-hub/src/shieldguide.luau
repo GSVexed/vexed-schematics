@@ -71,7 +71,8 @@ function ShieldGuide.mount(hub)
     end
     function self:status()
         return {stage=self.stage,targetKind=self.targetKind,route=self.route,eta=self.eta,
-            readiness=self.readiness,serverConfirmed=false}
+            readiness=self.readiness,serverConfirmed=false,
+            advice="Pre-charge at least three seconds before impact; early server stun unverified"}
     end
     function self:step(now)
         if not scope.alive or now<self.next then return end
@@ -127,11 +128,23 @@ function ShieldGuide.mount(hub)
         local blocked=ok and hit~=nil or not ok and nil
         self.route,self.eta,self.distance,self.height=ShieldGuide.estimate(root.Position,anchor.Position,
             root.AssemblyLinearVelocity-anchor.AssemblyLinearVelocity,blocked)
-        self.readiness="Stun timing unverified"
+        self.readiness="Native 3s stun reference; server outcome unverified"
         if hub.shieldCharge and hub.shieldCharge.profileVerified then
             local age=locked and now-rush.ackAt or nil
-            self.readiness=age and (age<3 and string.format("~%.1fs to native reference",3-age)
-                or "3s reference elapsed; stun unverified") or "3s native reference; early stun unverified"
+            local remaining=age and math.max(0,3-age) or 3
+            if age then
+                if remaining<=0 then
+                    self.readiness="3s native reference elapsed; stun unverified"
+                elseif self.eta and self.eta+.15<remaining then
+                    self.readiness=string.format("~%.1fs to native reference; contact may be early",remaining)
+                else
+                    self.readiness=string.format("~%.1fs to native reference (estimate)",remaining)
+                end
+            elseif self.targetKind=="PICKUP OBSERVED" then
+                self.readiness="No rush yet; start charging before pickup for 3s reference"
+            else
+                self.readiness="3s native reference; pre-charge before impact"
+            end
         end
         local parent=hub.player:FindFirstChildOfClass("PlayerGui")
         if not parent then return end
