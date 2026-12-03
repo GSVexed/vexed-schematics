@@ -1,0 +1,162 @@
+name: VD rc32 official Luau regression and versioned release
+on:
+  push:
+    branches: [vd-rc32-hold-q-shield-homing-20261203]
+    paths:
+      - 'roblox-tools/violence-district-hub/**'
+      - 'roblox-tools/violence-district-hub-v2.0.0-rc.32.lua'
+      - 'roblox-tools/violence-district-autoexec-v2.0.0-rc.32.lua'
+      - 'roblox-tools/violence-district-rc32-release.json'
+      - 'roblox-tools/VD_RC32_*'
+      - '.github/workflows/validate-vd-rc32.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vd-rc32-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    outputs:
+      release: ${{ steps.identity.outputs.release }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build the pinned official Luau compiler and runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/vd-rc32-luau"
+          git -C "$RUNNER_TEMP/vd-rc32-luau" remote add origin https://github.com/luau-lang/luau.git
+          git -C "$RUNNER_TEMP/vd-rc32-luau" fetch --depth 1 origin 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
+          git -C "$RUNNER_TEMP/vd-rc32-luau" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/vd-rc32-luau" -j4 config=release luau luau-compile >/dev/null
+      - name: Compile every module and run actual mounted regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth 1 origin 16105c5a336ef4c3ee3fcbe6a81ac02d6d5ac668
+          python3 roblox-tools/violence-district-hub/build.py
+          python3 roblox-tools/violence-district-hub/tests/validate_rc32.py \
+            --luau "$RUNNER_TEMP/vd-rc32-luau/build/release/luau" \
+            --compile "$RUNNER_TEMP/vd-rc32-luau/build/release/luau-compile" \
+            --check-git-isolation --output "$RUNNER_TEMP/rc32-validation.json"
+      - name: Export and review compact UI fixture layouts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check Pillow==11.3.0
+          mkdir -p "$RUNNER_TEMP/vd-rc32-preview"
+          python3 roblox-tools/violence-district-hub/tests/rc32_ui_visuals.py \
+            --luau "$RUNNER_TEMP/vd-rc32-luau/build/release/luau" \
+            --export-dir "$RUNNER_TEMP/vd-rc32-preview"
+          python3 roblox-tools/violence-district-hub/tests/rc32_ui_visuals_render.py \
+            "$RUNNER_TEMP/vd-rc32-preview"
+      - name: Retain compact UI fixture previews
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vd-rc32-compact-ui-fixture-previews
+          path: ${{ runner.temp }}/vd-rc32-preview
+          if-no-files-found: error
+      - name: Retain the exact validation result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vd-rc32-validation
+          path: ${{ runner.temp }}/rc32-validation.json
+          if-no-files-found: error
+      - id: identity
+        name: Check whether the immutable bootstrap is ready to publish
+        shell: bash
+        run: |
+          if test -f roblox-tools/violence-district-rc32-release.json; then
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'release=false' >> "$GITHUB_OUTPUT"
+          fi
+  stage:
+    needs: validate
+    if: needs.validate.outputs.release == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: true
+      - name: Freeze the tested bundle then create its immutable verified loader
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'VD Release Builder'
+          git config user.email 'vd-release@users.noreply.github.com'
+          test ! -f roblox-tools/violence-district-rc32-release.json
+          python3 roblox-tools/violence-district-hub/build.py
+          git add roblox-tools/violence-district-hub-v2.0.0-rc.32.lua
+          git commit -m 'Freeze compiled rc32 hub payload'
+          hub_commit=$(git rev-parse HEAD)
+          python3 roblox-tools/violence-district-hub/build.py --bootstrap-ref "$hub_commit"
+          python3 - "$hub_commit" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          root=Path('roblox-tools')
+          hub=root/'violence-district-hub-v2.0.0-rc.32.lua'
+          bootstrap=root/'violence-district-autoexec-v2.0.0-rc.32.lua'
+          def entry(path):
+              raw=path.read_bytes()
+              return dict(name=path.name,sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw))
+          manifest={
+              'schema':'VD_IMMUTABLE_RELEASE_V1',
+              'version':'2.0.0-rc.32',
+              'build':'20261203-rc32.1',
+              'universe':6739698191,
+              'hubCommit':sys.argv[1],
+              'files':{'hub':entry(hub),'bootstrap':entry(bootstrap)},
+              'compilerCommit':'97b2f4bf9cd935bed666f3e643a3b749b4d22f38',
+              'baselineCommit':'16105c5a336ef4c3ee3fcbe6a81ac02d6d5ac668',
+              'freshJoinsOnly':True,
+              'rollback':{'file':'violence-district-autoexec-v2.0.0-rc.31.lua','commit':'16105c5a336ef4c3ee3fcbe6a81ac02d6d5ac668','sha256':'f835c79b5168b896de4567c74827c2af87deafee30ee9db0e1f09ea9f0ae6b8c'},
+              'liveAcceptance':{'earlyStun':False,'subThreeSecondCarryDrop':False,'fourSecondBurst':False,'zeroGhostHits':False},
+              'validation':'Official Luau compilation, strict native-rush-only Q killer tracking, non-carrier target, juke, LOS, key release and stop tests. No live server acceptance claimed.'
+          }
+          (root/'violence-district-rc32-release.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
+          PY
+          git add roblox-tools/violence-district-autoexec-v2.0.0-rc.32.lua roblox-tools/violence-district-rc32-release.json
+          git commit -m 'Pin and checksum rc32 Violence District-only bootstrap'
+          git push origin HEAD:vd-rc32-hold-q-shield-homing-20261203
+
+  release:
+    needs: validate
+    if: needs.validate.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Publish the validated prerelease without replacing an existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name vd-rc32-validation --dir "$RUNNER_TEMP/validated"
+          tag=vd-v2.0.0-rc.32
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo 'Release already exists; immutable tag/assets will not be overwritten.'
+            exit 1
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+            --title 'Violence District Hub 2.0.0-rc.32' \
+            --notes-file roblox-tools/VD_RC32_SHIELD_RELEASE_NOTES.md \
+            roblox-tools/violence-district-hub-v2.0.0-rc.32.lua \
+            roblox-tools/violence-district-autoexec-v2.0.0-rc.32.lua \
+            roblox-tools/violence-district-rc32-release.json \
+            "$RUNNER_TEMP/validated/rc32-validation.json"
