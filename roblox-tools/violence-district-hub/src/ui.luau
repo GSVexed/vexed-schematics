@@ -26,14 +26,13 @@ function Ui.assistState(hub,path)
     if (key=="shieldMotion" or key=="shieldCharge") and not hub.shieldCharge
         or key=="shieldGuide" and not hub.shieldGuide
         or key=="abyssCrouch" and not hub.abyssCrouch
-        or key=="adaptiveEvade" and not hub.evade
         or key=="parry" and not (hub.parry and hub.parry.capable)
         or hub:roundActive() and ((key=="gun" and not caps.gun)
             or (key=="flashlight" and not caps.flashFacing)
             or ((key=="haste" or key=="noFall") and not caps.haste)
             or key=="fastVault" and not caps.fastVault) then return "WAIT",false end
     if key=="shieldMotion" or key=="shieldCharge" or key=="haste" or key=="noFall"
-        or key=="abyssCrouch" or key=="adaptiveEvade" then return "TEST",false end
+        or key=="abyssCrouch" or key=="shieldSteer" then return "TEST",false end
     return "ON",true
 end
 function Ui.mount(hub,Config)
@@ -616,13 +615,10 @@ function Ui.mount(hub,Config)
             {"assist","haste"},1,2,105)
         addCard(161,"Shield steering +","Modest manual turn and speed assist, with stall guard.",
             {"assist","shieldSteer"},2,2,105)
-        addToggle(282,"Adaptive Evade / hold Q","Survivors only. Scores clear routes; releases to your native WASD movement.",
-            {"assist","adaptiveEvade"},true)
-        self.evadeStatusLabel=text(body,"Evade: Armed · hold Q  |  experimental",5,Y(357),510,18,10,C.dim)
-        bindLayout(function(w) self.evadeStatusLabel.Size=UDim2.fromOffset(w-10,18) end)
-        slider(390,"Aim selection radius",{"assist","radius"},30,2000,1," px")
-        note(485,"NATIVE MOVEMENT","Q yields to pallet, parry, crouch, aiming and shield. No speed or hitbox changes.",C.mint)
-        setCanvas(550)
+        note(280,"Q CONTROL REMOVED","Movement remains native. Focus on real shield saves and manual handling.",C.mint)
+        slider(359,"Aim selection radius",{"assist","radius"},30,2000,1," px")
+        note(449,"SHIELD STATUS","See the Riot Shield tab for wall cleanup and genuine server feedback.",C.accent)
+        setCanvas(514)
     end
     local function shield()
         heading(0,"RIOT SHIELD TELEMETRY","Experimental buffs, native rush and server confirmation")
@@ -696,7 +692,6 @@ function Ui.mount(hub,Config)
         table.clear(self.rows)
         self.shieldStatusLabel,self.shieldEvidenceLabel,self.shieldRequestLabel=nil,nil,nil
         self.shieldMotionLabel,self.shieldCooldownLabel,self.abyssStatusLabel=nil,nil,nil
-        self.evadeStatusLabel=nil
         self.liveMetrics=nil
         for _,child in ipairs(body:GetChildren()) do child:Destroy() end
         body.CanvasPosition=Vector2.zero
@@ -743,10 +738,6 @@ function Ui.mount(hub,Config)
             local cooldown=report and report.serverCooldownValue
             self.shieldCooldownLabel.Text=type(cooldown)=="number" and string.format("Cooldown: %.0fs from native server response",cooldown)
                 or "Cooldown: awaiting current-session response (rc.26: 50s)"
-        end
-        if self.evadeStatusLabel then
-            local evade=hub.evade and hub.evade:status()
-            self.evadeStatusLabel.Text="Evade: "..(evade and tostring(evade.state or "Armed") or "preparing").."  |  experimental"
         end
         if self.abyssStatusLabel then
             local crouch=hub.abyssCrouch and hub.abyssCrouch:status()
