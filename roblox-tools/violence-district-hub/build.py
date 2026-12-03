@@ -1,11 +1,11 @@
-"""Deterministically build the complete rc38 hub and immutable verified bootstrap."""
+"""Deterministically build the complete rc39 hub and immutable verified bootstrap."""
 from pathlib import Path
 import argparse
 import hashlib
 import re
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '2.0.0-rc.38'
+VERSION = '2.0.0-rc.39'
 MODULES = (
     ('config', 'Config'), ('scope', 'Scope'), ('rules', 'Rules'),
     ('bootstrap', 'Bootstrap'), ('recorder', 'Recorder'), ('inputs', 'Inputs'),
@@ -46,7 +46,7 @@ def main():
     else:
         output.write_bytes(text.encode())
     digest = hashlib.sha256(text.encode()).hexdigest()
-    print(f'VD_RC38_BUNDLE_SHA256={digest} bytes={len(text.encode())}')
+    print(f'VD_RC39_BUNDLE_SHA256={digest} bytes={len(text.encode())}')
     if args.bootstrap_ref:
         body = bootstrap(args.bootstrap_ref, digest)
         path = ROOT.parent/f'violence-district-autoexec-v{VERSION}.lua'
@@ -55,7 +55,7 @@ def main():
                 raise SystemExit('FAIL: bootstrap differs from immutable release identity')
         else:
             path.write_bytes(body.encode())
-        print(f'VD_RC38_BOOTSTRAP_SHA256={hashlib.sha256(body.encode()).hexdigest()}')
+        print(f'VD_RC39_BOOTSTRAP_SHA256={hashlib.sha256(body.encode()).hexdigest()}')
 
 
 if __name__ == '__main__':
