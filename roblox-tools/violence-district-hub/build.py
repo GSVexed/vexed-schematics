@@ -1,11 +1,11 @@
-"""Deterministically build the complete rc29 hub and immutable verified bootstrap."""
+"""Deterministically build the complete rc30 hub and immutable verified bootstrap."""
 from pathlib import Path
 import argparse
 import hashlib
 import re
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '2.0.0-rc.29'
+VERSION = '2.0.0-rc.30'
 MODULES = (
     ('config', 'Config'), ('scope', 'Scope'), ('rules', 'Rules'),
     ('bootstrap', 'Bootstrap'), ('recorder', 'Recorder'), ('inputs', 'Inputs'),
@@ -13,7 +13,7 @@ MODULES = (
     ('visuals', 'Visuals'), ('assist', 'Assist'), ('pallet', 'Pallet'),
     ('evidence', 'Evidence'), ('parry', 'Parry'), ('shieldsteer', 'ShieldSteer'),
     ('shieldmotion', 'ShieldMotion'), ('shieldguide', 'ShieldGuide'),
-    ('autocrouch', 'AutoCrouch'), ('evade', 'Evade'), ('ui', 'Ui'),
+    ('autocrouch', 'AutoCrouch'), ('ui', 'Ui'),
 )
 
 
