@@ -327,14 +327,14 @@ check(dangerConstraint.VectorVelocity.X>0
     "manual sharp turn and boosted forward magnitude survive approaching a wall")
 local beforeBoost=dangerConstraint.VectorVelocity.Magnitude
 safetyRoot.AssemblyLinearVelocity=Vector3.new(0,0,-1)
-clock=610.31 safetyHub.shieldSteer:step(clock)
-clock=610.45 safetyHub.shieldSteer:step(clock)
+clock=610.70 safetyHub.shieldSteer:step(clock)
+clock=610.86 safetyHub.shieldSteer:step(clock)
 check(safetyHub.shieldSteer.stats.stalledMovementObservations==1
     and safetyHub.shieldSteer.active and dangerConstraint.VectorVelocity.Magnitude>=beforeBoost-.1,
     "even actual physical contact retains directional assistance pending server stop")
-clock=610.48 safetyHub.shieldCharge:onStop("wall",safetyChar,12,clock)
+clock=610.95 safetyHub.shieldCharge:onStop("wall",safetyChar,12,clock)
 local countBefore=dangerData.writes
-clock=610.6 safetyHub.shieldSteer:step(clock)
+clock=611.10 safetyHub.shieldSteer:step(clock)
 check(dangerData.writes==countBefore and not safetyHub.shieldSteer.active,
     "server wall stop must revoke all owned writes synchronously")
 -- Right-to-left input of 180 degrees remains a bounded, non-instantaneous
