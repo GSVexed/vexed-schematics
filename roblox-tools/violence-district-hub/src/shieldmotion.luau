@@ -100,6 +100,7 @@ function M.mount(hub)
         acceptedRushes=0,stoppedRushes=0,staleSignals=0,nativeCleanupCalls=0,
          staleVelocityRemoved=0,staleVelocityRemovalFailures=0,earlyCarryDropsObserved=0,
          carryOutcomeSummary=nil,serverStunCount=0,
+         postStopSlowReports=0,independentVelocityObservations=0,
         bound=setmetatable({},{__mode="k"}),lastStopReason=nil,scanMaxSeconds=0,
         nativePatches=setmetatable({},{__mode="k"}),
         burstConstants=setmetatable({},{__mode="k"}),
@@ -346,10 +347,32 @@ function M.mount(hub)
     function o:newAttempt(character,sequence,now,source)
         self.epoch+=1
         local enabled,target=settings()
+        local root=character and character:FindFirstChild("HumanoidRootPart")
+        -- A pre-existing controller is not automatically owned by a new rush.
+        local existing=source=="outgoing" and root and root:FindFirstChild("RushVelocity") or nil
         return {id=self.epoch,character=character,sequence=sequence,requestAt=now,
             ackAt=nil,ended=false,source=source,target=enabled and target or 3,
             readyEnabled=enabled,motion=motionEnabled(),burstTarget=motionEnabled() and 4 or 3,
-            contactSamples=0,carried={}}
+            contactSamples=0,carried={},preexistingVelocity=existing}
+    end
+    function o:observeConstraint(now)
+        local a=self.rush
+        if not a or a.ended or not a.ackAt or a.constraint
+            or a.character~=hub.player.Character or now-a.ackAt>5 then return end
+        local root=a.character:FindFirstChild("HumanoidRootPart")
+        local found=root and root:FindFirstChild("RushVelocity")
+        if not found or found==a.preexistingVelocity
+            or not found:IsA("LinearVelocity")
+            or found.RelativeTo~=Enum.ActuatorRelativeTo.World
+            or found.VelocityConstraintMode~=Enum.VelocityConstraintMode.Vector then return end
+        -- Observed independently of optional steering; this exact object is
+        -- the only one eligible for post-server-stop stale-velocity cleanup.
+        a.constraint=found
+        a.constraintObservedAt=now
+        self.independentVelocityObservations+=1
+        hub:record("shield.native-constraint-observed",
+            {attempt=a.id,source="matched-accepted-active-rush",
+             sinceAck=now-a.ackAt,steeringEnabled=hub.cfg.assist.shieldSteer},false)
     end
     function o:onOutgoing(kind,args)
         local character=hub.player.Character
@@ -692,6 +715,42 @@ function M.mount(hub)
             afterStop=now-a.endAt,mode="matching-old-native-constraint-only",
             error=not ok and tostring(err):sub(1,120) or nil},true)
     end
+    -- Report slow movement *after* a matched server stop, including
+    -- crawling at 1-4 studs/s. Observations must not release a valid
+    -- native animation, action lock, slow debuff, or survivor state.
+    function o:observePostStopSlow(now)
+        local a=self.rush
+        if not a or not a.ended or not a.serverStopped or not a.endAt
+            or a.slowReported or a.character~=hub.player.Character then return end
+        local age=now-a.endAt
+        if age<.85 or age>8 then return end
+        local root=a.character:FindFirstChild("HumanoidRootPart")
+        local hum=a.character:FindFirstChildOfClass("Humanoid")
+        if not root or not hum or hum.Health<=0 or hum.MoveDirection.Magnitude<.35 then return end
+        local speed=Vector3.new(root.AssemblyLinearVelocity.X,0,root.AssemblyLinearVelocity.Z).Magnitude
+        local walk=hum.WalkSpeed
+        if speed>=math.min(4,math.max(2.8,walk*.4)) then return end
+        a.slowFirstAt=a.slowFirstAt or now
+        if now-a.slowFirstAt<.5 then return end
+        a.slowReported=true
+        self.postStopSlowReports+=1
+        local attr={}
+        for _,key in ipairs({"Rooted","MovementLocked","Immobile","PaceCap","Trapped",
+            "Ragdolled","IsCarried","IsHooked","IsBeingHealed","Sprinting","Aiming"}) do
+            attr[key]=a.character:GetAttribute(key)
+        end
+        local constraint=root:FindFirstChild("RushVelocity")
+        hub:record("shield.poststop-slow",{
+            attempt=a.id,stopReason=a.endReason,afterStop=age,walkSpeed=walk,
+            physicalSpeed=speed,moveIntent=hum.MoveDirection.Magnitude,
+            nativeVelocityPresent=constraint~=nil,
+            exactOldVelocityPresent=constraint~=nil and constraint==a.constraint,
+            staleCleanupComplete=a.staleCleanupChecked==true,
+            oldConstraintTracked=a.constraint~=nil,
+            autoRotate=hum.AutoRotate,rootAnchored=root.Anchored,
+            flags=attr,actionOwner=hub.actionOwner and hub.actionOwner.owner or nil,
+            category="poststop-slow-observation-not-verified-cause"},true)
+    end
     -- ItemFrame's Bar is the recharge UI, distinct from the rush-stun
     -- readiness billboard. Observe bounded samples after server RushResult.
     -- This never writes the cooldown bar or assumes it uses shield-specific
@@ -755,8 +814,10 @@ function M.mount(hub)
             self:bind(now)
             self:patch(now)
             self:observeCooldown(now)
+            self:observeConstraint(now)
             self:cleanupStopped(now)
             self:observeRelease(now)
+            self:observePostStopSlow(now)
             if M.canApply(self.rush,hub.player.Character,now) then
                 self:captureContact(self.rush,"near-contact",now,false)
             end
@@ -815,6 +876,8 @@ function M.mount(hub)
             nativeCleanupCalls=self.nativeCleanupCalls,staleVelocityRemoved=self.staleVelocityRemoved,
              staleVelocityRemovalFailures=self.staleVelocityRemovalFailures,
              serverStunCount=self.serverStunCount,earlyCarryDropsObserved=self.earlyCarryDropsObserved,
+              postStopSlowReports=self.postStopSlowReports,
+              independentVelocityObservations=self.independentVelocityObservations,
              lastCarryOutcome=self.carryOutcomeSummary,maxIntrospectionSliceSeconds=self.scanMaxSeconds,
             nativeBurstConstantPatches=self.nativeBurstConstantPatches,
             nativeBurstConstantCandidates=self.nativeBurstConstantCandidates,
