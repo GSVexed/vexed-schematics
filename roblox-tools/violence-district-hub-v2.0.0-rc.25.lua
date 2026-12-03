@@ -3143,8 +3143,8 @@ function Ui.mount(hub)
             local shieldEvidence=label(body,"Verified early stun: NO (requires server feedback)",3,722,510,19,10,C.dim)
             layout(function(w) shieldStatus.Size=UDim2.fromOffset(w-15,22) shieldEvidence.Size=UDim2.fromOffset(w-15,19) end)
             self.shieldStatusLabel,self.shieldEvidenceLabel=shieldStatus,shieldEvidence
-            toggle(752,"Faster shield motion","Normal top speed in 3s; secondary burst lasts 4s (experimental).",{"assist","shieldMotion"},true)
-            local motionStatus=label(body,"Motion: 3.0s ramp / 4.0s burst target",3,811,510,18,10,C.accent)
+            toggle(752,"Faster shield motion","Normal top speed in 3s; server-controlled burst stays 3s for reliability.",{"assist","shieldMotion"},true)
+            local motionStatus=label(body,"Motion: 3.0s ramp / 3.0s server burst",3,811,510,18,10,C.accent)
             local cooldownStatus=label(body,"Cooldown: 50s listed; server feedback not yet observed",3,834,510,18,10,C.dim)
             layout(function(w)
                 motionStatus.Size=UDim2.fromOffset(w-15,18)
@@ -3520,10 +3520,10 @@ local ok, failure = xpcall(function()
     -- Isolated experimental module. If unavailable, retain every rc18 feature.
     do
         local okModule,moduleText=pcall(function()
-            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/abb26e73a0ee662e7d69b2f3465f50bd18167f2b/roblox-tools/violence-district-shield-motion-rc23-module.lua")
+            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/b1459442a164c3950e88f69580e313170e67aa72/roblox-tools/violence-district-shield-motion-rc25-module.lua")
         end)
         if okModule and type(moduleText)=="string" then
-            local chunk,compileErr=loadstring(moduleText,"VD-shield-motion-rc21")
+            local chunk,compileErr=loadstring(moduleText,"VD-shield-motion-rc25")
             if chunk then
                 local loaded,ShieldCharge=pcall(chunk)
                 if loaded and type(ShieldCharge)=="table" and type(ShieldCharge.mount)=="function" then
@@ -3608,7 +3608,7 @@ local ok, failure = xpcall(function()
                     or ("SERVER: early stun unverified  |  client gate: "..(report.activeNativeGatePatched and "PATCHED" or "NOT CONFIRMED"))
                 if hub.ui.shieldMotionLabel then
                     hub.ui.shieldMotionLabel.Text=report.motionConfigured
-                        and ("Motion: 3s ramp / 4s burst  |  config: "..
+                        and ("Motion: 3s ramp / 3s server burst  |  config: "..
                             (report.motionModulePatched and "YES" or "NOT CONFIRMED")..
                             "  | live closures: "..tostring(report.liveRampPatches).."/"..tostring(report.liveBurstPatches))
                         or "Motion boost disabled: standard 4s ramp / 3s burst"
