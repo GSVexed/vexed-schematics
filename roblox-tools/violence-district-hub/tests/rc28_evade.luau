@@ -34,6 +34,13 @@ verify(last and last.queries<=20,"last-resort facing/windup decision stays bound
 chase.previous="feint-left" chase.phase=.12
 local heldRoute=Evade.choose(chase,safe,ground)
 verify(heldRoute~=nil,"short feint commitment remains evaluable")
+local smooth=Evade.steer({x=0,z=1},{x=0,z=-1},.05,9)
+verify(smooth and smooth.z>.75,"180-degree flip cannot occur in one planning frame")
+local repeated={x=0,z=1}
+for i=1,12 do repeated=Evade.steer(repeated,{x=1,z=0},.05,9) end
+verify(repeated.x>.95 and math.abs(repeated.z)<.3,"direction converges over consecutive updates")
+verify(Evade.steer(nil,{x=1,z=0},.05,9).x==1,"unowned initial direction is accepted")
+verify(Evade.steer({x=1,z=0},{x=0,z=0},.05,9)==nil,"zero desired direction fails closed")
 local c={GetMoveVector=function() return "W" end}
 local wrapper,method=Evade.attach(c,function() return "evade" end)
 verify(c:GetMoveVector()=="evade","wrapper feeds native consumer")
