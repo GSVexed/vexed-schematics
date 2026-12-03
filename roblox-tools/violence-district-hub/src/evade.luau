@@ -158,7 +158,8 @@ function Evade.choose(ctx, blocked, grounded)
 
     local continuing=ctx.previous
     for _,mode in ipairs(MODES) do
-        if not (mode:sub(1,4)=="spin" and (ctx.spinCooldown or 0)>0 and continuing~=mode) then
+        if not ((mode:sub(1,4)=="spin" or mode:sub(1,10)=="feint-spin")
+            and (ctx.spinCooldown or 0)>0 and continuing~=mode) then
             local phase=(mode==continuing and (ctx.phase or 0) or 0)
             local x,z=ctx.player.x,ctx.player.z
             local score=0
