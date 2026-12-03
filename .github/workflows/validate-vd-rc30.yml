@@ -155,7 +155,7 @@ jobs:
           fi
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
             --title 'Violence District Hub 2.0.0-rc.30' \
-            --notes-file roblox-tools/VD_RC30_RELEASE_NOTES.md \
+            --notes-file roblox-tools/VD_RC30_SHIELD_RELEASE_NOTES.md \
             roblox-tools/violence-district-hub-v2.0.0-rc.30.lua \
             roblox-tools/violence-district-autoexec-v2.0.0-rc.30.lua \
             roblox-tools/violence-district-rc30-release.json \
