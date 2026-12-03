@@ -1,0 +1,123 @@
+name: VD rc25 shield stall safety and auto-pallet early-drop regression
+on:
+  push:
+    branches: [vd-rc25-shield-stall-pallet-20261203]
+    paths:
+      - 'roblox-tools/violence-district-hub-v2.0.0-rc.25.lua'
+      - 'roblox-tools/violence-district-shield-motion-rc25-module.lua'
+      - '.github/workflows/validate-vd-rc25-shield-pallet.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile full hub and dependent native shield + crouch modules with official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/luau-lang/luau.git "$RUNNER_TEMP/luau"
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-hub-v2.0.0-rc.25.lua >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-shield-motion-rc25-module.lua >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-abysswalker-crouch-rc24-leftctrl-module.lua >/dev/null
+          echo RC25_LUAU_SYNTAX=PASS
+      - name: Preserve existing features and prepare real Pallet.decide fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          old=Path('roblox-tools/violence-district-hub-v2.0.0-rc.24.lua').read_text()
+          new=Path('roblox-tools/violence-district-hub-v2.0.0-rc.25.lua').read_text()
+          mod=Path('roblox-tools/violence-district-shield-motion-rc25-module.lua').read_text()
+          checks={
+           "full_hub_preserved":len(new)>len(old),
+           "version":'version = "2.0.0-rc.25"' in new,
+           "native_server_stop_event":'name=="RushStop" and received[2]==hub.player.Character' in new,
+           "server_stop_guard":'shield.server-stop-guard' in new,
+           "collision_detection":'shield.collision-guard' in new and 'physicalSpeed<3.25' in new,
+           "collision_releases_owned_movement":'hub:cover("shieldSteer","collision-hold-native-control-restored")' in new,
+           "faster_normal_ramp":'rampCorrectedSpeed=10+7*math.clamp(age/3,0,1)' in new,
+           "no_fake_stun":'shieldChargeSeconds = 1.5' in new,
+           "native_charge_duration_restored":'CHARGE_TIME=self.original.CHARGE_TIME' in mod,
+           "no_burst_client_desync":'kind="burst",old=3,new=4' not in mod,
+           "server_3s_burst_ui":'3s server burst' in new,
+           "server_cooldown_recording":'shield.cooldown-server-feedback' in mod,
+           "guarded_cooldown_bar":'shield.cooldown-bar-unreliable' in mod,
+           "early_native_attack_drop":'committed-attack-early-prearm' in new,
+           "no_fake_pallet_remote":'self.actions.startPalletDrop(ctx,point)' in new,
+           "native_rejection_tracking":'reason="native-PalletDropEvent"' in new,
+           "pallet_extended_reach_guard":'base+1' in new and 'self.extensionRejected[model]' in new,
+           "crouch_module_left_ctrl":'violence-district-abysswalker-crouch-rc24-leftctrl-module.lua' in new,
+           "killer_character_tag":'object:GetAttribute("MorphedKiller")' in new,
+           "awake_zombie":'zombieAwake(entry,now)' in new,
+           "flashlight_aim":'aim.gun-hit-receipt' in new,
+           "parry":'parry.server-result' in new,
+           "game_scoped":'game.GameId ~= 6739698191' in new,
+           "menu_hotkey":'menuKey = "RightShift"' in new,
+           "unchanged_no_new_key":'KeyCode.H' not in mod,
+          }
+          for name,value in checks.items():print(('PASS ' if value else 'FAIL ')+name)
+          assert all(checks.values()),"Full rc25 feature regression"
+          def rule(text):
+            i=text.index('function Pallet.decide(s)')
+            j=text.index('local attackIds = {',i)
+            return text[i:j]
+          fixture="""local oldPallet={}
+          local Pallet=oldPallet
+          """+rule(old)+"""
+          local newPallet={}
+          Pallet=newPallet
+          """+rule(new)+'''
+          local s={
+            available=true,height=0,maxHeight=3.5,
+            delay=.57,x=0,z=-3.5,vx=0,vz=12,hx=1.5,hz=1.5,
+            confidence=.91,reversed=false,history=.16,speed=13,
+            insideFor=0,attacking=true,facing=true,distance=11,
+            hitTime=.28,relativeClosing=12,holding=false
+          }
+          local before,oldReason=oldPallet.decide(s)
+          assert(before==false,"Old baseline should wait too long in attack-commit fixture")
+          local now,why=newPallet.decide(s)
+          assert(now and why=="committed-attack-early-prearm","Attack prearm must be early")
+          s.reversed=true
+          local yes,reason=newPallet.decide(s)
+          assert(reason~="committed-attack-early-prearm","Never prearm on reversing killer")
+          s.reversed=false
+          s.attacking=false
+          yes,reason=newPallet.decide(s)
+          assert(reason~="committed-attack-early-prearm","Never prearm nonattacking killer")
+          s.attacking=true;s.confidence=.61
+          yes,reason=newPallet.decide(s)
+          assert(reason~="committed-attack-early-prearm","Never prearm uncertain trajectory")
+          s.confidence=.91;s.distance=14.1
+          yes,reason=newPallet.decide(s)
+          assert(reason~="committed-attack-early-prearm","Threat outside radius")
+          s.distance=11;s.height=4
+          yes,reason=newPallet.decide(s)
+          assert(not yes and reason=="unavailable-or-height","Respect height")
+          s.height=0;s.available=false
+          yes,reason=newPallet.decide(s)
+          assert(not yes and reason=="unavailable-or-height","Respect native availability")
+          s.available=true;s.relativeClosing=0
+          yes,reason=newPallet.decide(s)
+          assert(reason~="committed-attack-early-prearm","No closing, no prearm")
+          s.relativeClosing=12;s.delay=.82
+          yes,reason=newPallet.decide(s)
+          assert(reason~="committed-attack-early-prearm","Avoid outside actionable delay")
+          s.delay=.57;s.facing=false
+          yes,reason=newPallet.decide(s)
+          assert(reason~="committed-attack-early-prearm","No wrong-facing prearm")
+          print("RC25_EARLY_PALLET_RULE_CASES=PASS_10")
+          '''
+          Path('/tmp/rc25_pallet_fixture.luau').write_text(fixture)
+          print("RC25_REGRESSION=PASS")
+          PY
+          "$RUNNER_TEMP/luau/luau-compile" /tmp/rc25_pallet_fixture.luau >/dev/null
+          "$RUNNER_TEMP/luau/luau" /tmp/rc25_pallet_fixture.luau
