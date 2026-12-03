@@ -441,7 +441,7 @@ test("overview identifies toggles as configured, not confirmed server effects",f
     F:object("Page_Overview").Activated:Fire()
     hub.ui:updateLive()
     local metric=hub.ui.liveMetrics and hub.ui.liveMetrics.features
-    check(metric and metric.title.Text=="Configured" and metric.desc.Text=="Assists configured ON",
+    check(metric and metric.box.Name=="Metric_Configured" and metric.desc.Text=="Assists configured ON",
         "Overview implies configured assists are proven active on the server")
 end)
 
