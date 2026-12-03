@@ -437,6 +437,14 @@ test("teammate visibility transitions are diagnosed without per-frame spam",func
     check(visibilityEvents()>hidden and e.highlight,"Teammate restoration produced no visibility transition")
 end)
 
+test("overview identifies toggles as configured, not confirmed server effects",function()
+    F:object("Page_Overview").Activated:Fire()
+    hub.ui:updateLive()
+    local metric=hub.ui.liveMetrics and hub.ui.liveMetrics.features
+    check(metric and metric.title.Text=="Configured" and metric.desc.Text=="Assists configured ON",
+        "Overview implies configured assists are proven active on the server")
+end)
+
 test("UI and visual lifecycle disposes all owned objects",function()
     hub:Destroy()
     check(not F.services.Workspace:FindFirstChild("VexedVD_Visuals"),"ESP folder survived unload")

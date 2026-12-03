@@ -664,7 +664,7 @@ function Ui.mount(hub,Config)
         heading(0,"AT A GLANCE","Your current VD session, without leaving the match")
         self.liveMetrics={
             match=metric(45,1,3,"Match","LOBBY","Current round"),
-            features=metric(45,2,3,"Enabled","--","Assistance toggles"),
+            features=metric(45,2,3,"Configured","--","Assistance toggles"),
             errors=metric(45,3,3,"Errors","0","Hub runtime")}
         section(156,"Quick actions")
         addToggle(192,"Auto pallet","Hold left mouse to arm. Native drop with early attack anticipation.",
@@ -928,7 +928,7 @@ function Ui.mount(hub,Config)
                 if type(value)=="boolean" and value then count+=1 end
             end
             m.features.value.Text=tostring(count)
-            m.features.desc.Text="Assist features enabled"
+            m.features.desc.Text="Assists configured ON"
         end
         if m.errors then
             local count=0
