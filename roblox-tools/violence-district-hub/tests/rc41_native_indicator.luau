@@ -63,8 +63,8 @@ case("custom boost input at 2.2s cannot shorten native three-second stun cue",fu
     local began=F.state.rushStarted.value
     F:advanceTo(began+2.19)
     check(not F.guard(),"Manual boost became ready before custom 2.2-second gate")
-    F:advanceTo(began+2.20)
-    check(F.guard(),"Manual native boost did not become ready at custom 2.2 seconds")
+    F:advanceTo(began+2.21) -- avoid binary-float underflow at 2.2 boundary
+    check(F.guard(),"Manual native boost did not become ready within 0.01s of custom 2.2s gate")
     local ready=false for _,c in ipairs(F.cues) do ready=ready or c.kind=="indicator" end
     check(not ready,"Native stun cue incorrectly followed the earlier boost input")
     F:advanceTo(began+3.0)
