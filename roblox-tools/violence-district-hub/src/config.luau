@@ -8,15 +8,15 @@ local function clone(value)
     return result
 end
 local defaults = {
-    schema = 5, page = "Overview", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5}, size = {w = 650, h = 485},
+    schema = 6, page = "Overview", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5}, size = {w = 650, h = 485},
     modes = {killer = 2, survivors = 2, generators = 2, pallets = 1, windows = 1, hooks = 1, exits = 2, traps = 1, zombies = 2},
     colours = {killer = "FF687D", survivors = "70BDFF", generators = "F4CD69", pallets = "E9C95E", windows = "B69B46",
         hooks = "EEA56D", exits = "83E9C1", traps = "FF9369", zombies = "B3D378", carrying = "FFBD55"},
     style = {strength = .24, tagSize = 13, distance = 800, playerDistance = 3000, states = true, carryCue = true, health = false},
     assist = {gun = false, flashlight = false, skillCheck = false, pallet = false, parry = false,
         fastVault = false, noFall = false, haste = false, shieldSteer = true, shieldGuide = true,
-        shieldCharge = true, shieldChargeSeconds = 1.5, shieldMotion = true,
-        abyssCrouch = true, adaptiveEvade = true, radius = 240},
+        shieldCharge = false, shieldChargeSeconds = 1.5, shieldMotion = false,
+        abyssCrouch = true, radius = 240},
     camera = {zoom = false, zoomDistance = 100000, fov = false, fovValue = 80, preserveAim = true},
 }
 function Config.defaults() return clone(defaults) end
@@ -42,7 +42,7 @@ function Config.sanitize(raw)
     end
     if type(raw.size) == "table" then
         local w,h=raw.size.w,raw.size.h
-        if raw.schema ~= 5 and type(w)=="number" and type(h)=="number" then
+        if type(raw.schema)=="number" and raw.schema<5 and type(w)=="number" and type(h)=="number" then
             -- One-time compact-window migration. The exact previous default
             -- becomes the new stock footprint; resized windows keep their
             -- custom relative proportions, simply at a smaller scale.
@@ -60,6 +60,12 @@ function Config.sanitize(raw)
         for key, default in pairs(template) do
             if type(default) == "boolean" and type(supplied[key]) == "boolean" then result[group][key] = supplied[key] end
         end
+    end
+    -- Remove the failed Q feature and reset only the two unverified timer
+    -- requests on the first rc30 migration; preserve manual shield steering.
+    if type(raw.schema)=="number" and raw.schema<6 then
+        result.assist.shieldCharge=false
+        result.assist.shieldMotion=false
     end
     local s, a, c = type(raw.style) == "table" and raw.style or {}, type(raw.assist) == "table" and raw.assist or {}, type(raw.camera) == "table" and raw.camera or {}
     result.style.strength = finite(s.strength, result.style.strength, .05, 1)
@@ -82,7 +88,7 @@ function Config.sanitize(raw)
             end
         end
     end
-    if raw.schema ~= 3 and raw.schema ~= 4 and raw.schema ~= 5 then
+    if raw.schema ~= 3 and raw.schema ~= 4 and raw.schema ~= 5 and raw.schema ~= 6 then
         -- Only migrate old stock values. Explicit OFFs and custom colours survive.
         if result.colours.pallets == "78DDB8" then result.colours.pallets = defaults.colours.pallets end
         if result.colours.windows == "AFA4FF" then result.colours.windows = defaults.colours.windows end
@@ -97,7 +103,7 @@ function Config.load(io)
             local ok, text = pcall(io.read, path)
             if ok and type(text) == "string" and #text <= 131072 then
                 local decoded, value = pcall(io.decode, text)
-                if decoded and type(value) == "table" and (value.schema == 1 or value.schema == 2 or value.schema == 3 or value.schema == 4 or value.schema == 5) then return Config.sanitize(value), path end
+                if decoded and type(value) == "table" and (value.schema == 1 or value.schema == 2 or value.schema == 3 or value.schema == 4 or value.schema == 5 or value.schema == 6) then return Config.sanitize(value), path end
             end
         end
     end
@@ -119,7 +125,7 @@ function Config.save(io, value)
             if readOk and type(old) == "string" and #old <= 131072 then
                 local decoded, raw = pcall(io.decode, old)
                 if decoded and type(raw) == "table" and type(raw.schema) == "number"
-                    and raw.schema >= 1 and raw.schema <= 5 then previous = old end
+                    and raw.schema >= 1 and raw.schema <= 6 then previous = old end
             end
         end
         io.write(Config.file .. ".pending", encoded)
@@ -136,7 +142,7 @@ function Config.save(io, value)
                 if readOk and type(old) == "string" and #old <= 131072 then
                     local decoded, raw = pcall(io.decode, old)
                     keepBackup = decoded and type(raw) == "table" and type(raw.schema) == "number"
-                        and raw.schema >= 1 and raw.schema <= 5
+                        and raw.schema >= 1 and raw.schema <= 6
                 end
             end
             if not keepBackup then io.write(Config.file .. ".backup", encoded) end
