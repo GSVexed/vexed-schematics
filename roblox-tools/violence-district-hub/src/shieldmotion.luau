@@ -795,6 +795,10 @@ function M.mount(hub)
                 self:captureContact(a,"native-charge",now,true)
             end
             hub:record("shield.early-native-charge",{attempt=a and a.id,sameSequence=matched,
+                nativeIndicatorLaunchSeen=a and a.indicatorLaunchAt~=nil,
+                nativeIndicatorCueSeconds=a and a.indicatorLaunchSeconds,
+                nativeIndicatorLaunchMatched=a and a.indicatorLaunchMatched==true,
+                nativeIndicatorVisualSamples=a and a.indicatorGradientSamples or 0,
                 ageFromRequest=a and a.requestAt and now-a.requestAt or nil,
                 ageFromAck=a and a.ackAt and now-a.ackAt or nil,
                 currentBurstSeconds=state and state.burstSeconds,nativeChargeAge=state and state.chargeAge,
@@ -948,6 +952,24 @@ function M.mount(hub)
         self.lastAge=elapsed or (now-a.ackAt)
         self.last=reason=="killerstun" and "Server killerstun received; rescue is separate"
             or ("Server stop: "..reason)
+        hub:record("shield.native-indicator-outcome",{
+            attempt=a.id,selectedSeconds=a.target,
+            indicatorNativeFunctionLocated=a.indicatorOriginal~=nil,
+            indicatorLaunched=a.indicatorLaunchAt~=nil,
+            indicatorCueSeconds=a.indicatorLaunchSeconds,
+            indicatorLaunchMatched=a.indicatorLaunchMatched==true,
+            indicatorVisualSamples=a.indicatorSamples or 0,
+            nativeUIGradientFound=(a.indicatorGradientSamples or 0)>0,
+            indicatorGradientSamples=a.indicatorGradientSamples or 0,
+            nativeChargeRequested=a.burstRequestedAt~=nil,
+            nativeGateReadbackSeconds=state and state.readySeconds,
+            nativeGateClockMatched=state and state.gateClockMatched or false,
+            nativeRushElapsed=state and state.rushAge,
+            sinceOutboundRequest=elapsed,serverStopReason=reason,
+            serverStunReceipt=reason=="killerstun",
+            selectedWindowReceipt=evidence.withinSelectedWindow,
+            stopOrigin=a.stopOrigin,
+            note="local UI duration is distinct from actual server stun eligibility"},true)
         hub:record("shield.early-stop",{attempt=a.id,reason=reason,sequenceMatched=true,
             sinceRequest=elapsed,sinceAck=now-a.ackAt,nativeControls=true,
             candidateEarlyServerFeedback=candidate,target=a.target,
@@ -1155,7 +1177,10 @@ function M.mount(hub)
         a.indicatorSamples=(a.indicatorSamples or 0)+1
         self.nativeIndicatorSamples+=1
         local visual,source=indicatorVisualSnapshot(a.indicatorOriginal)
-        if visual then self.nativeIndicatorGradientSamples+=1 end
+        if visual then
+            self.nativeIndicatorGradientSamples+=1
+            a.indicatorGradientSamples=(a.indicatorGradientSamples or 0)+1
+        end
         local gateSeconds=state and state.readySeconds or nil
         local matchingGate=state and state.gateClockMatched and gateSeconds==a.target or false
         local launched=a.indicatorLaunchAt~=nil
@@ -1195,6 +1220,28 @@ function M.mount(hub)
             self.scanHeap,self.scanIndex=nil,0
             self.scanPriority,self.scanPriorityIndex=nil,0
             self.scanRequested,self.nextGc=true,now
+        end
+        -- Restore the exact original native indicator callback on a changed
+        -- character or disabled early timing, even if shield motion remains
+        -- enabled. This prevents stale visual-timing ownership.
+        if not enabled or selected>=3 or not self.profileVerified then
+            for factory,owned in pairs(self.indicatorFactories) do
+                local ok,current=pcall(d.getupvalue,factory,9)
+                if ok and current==owned.wrapper then
+                    pcall(d.setupvalue,factory,9,owned.original)
+                end
+                self.indicatorFactories[factory]=nil
+            end
+        else
+            for factory,owned in pairs(self.indicatorFactories) do
+                if owned.character~=character then
+                    local ok,current=pcall(d.getupvalue,factory,9)
+                    if ok and current==owned.wrapper then
+                        pcall(d.setupvalue,factory,9,owned.original)
+                    end
+                    self.indicatorFactories[factory]=nil
+                end
+            end
         end
         -- Restore only values this instance still owns, even while disabled.
         for fn,entries in pairs(self.nativePatches) do
@@ -1353,9 +1400,18 @@ function M.mount(hub)
                                                 or M.selectNativeCaptures(constantsChild,childSource,childUps,childRefs)
                                             if childSlots then
                                                 self:applyNativeRules(linked[1],childUps,childSlots,character,now,enabled,selected,motion,a)
-                                                if linked[2]=="indicator" and childSlots[1].kind=="cue"
-                                                    and enabled and selected<3 then
-                                                    self:prepareIndicatorFactory(fn,linked[1],character)
+                                                if linked[2]=="indicator" and childSlots[1].kind=="cue" then
+                                                    if eligible and a and a.character==character
+                                                        and not a.indicatorOriginal then
+                                                        -- An already-launched first rush cannot be
+                                                        -- retimed retroactively. Retain its exact
+                                                        -- native callback for post-match diagnosis.
+                                                        a.indicatorOriginal=linked[1]
+                                                        a.indicatorDiscoveredAfterLaunch=true
+                                                    end
+                                                    if enabled and selected<3 then
+                                                        self:prepareIndicatorFactory(fn,linked[1],character)
+                                                    end
                                                 end
                                             end
                                         end
@@ -1674,6 +1730,8 @@ function M.mount(hub)
             nativeIndicatorGradientSamples=self.nativeIndicatorGradientSamples,
             activeIndicatorLaunchMatched=a and a.indicatorLaunchMatched==true or false,
             activeIndicatorLaunchSeconds=a and a.indicatorLaunchSeconds or nil,
+            activeIndicatorDiscoveredLate=a and a.indicatorDiscoveredAfterLaunch==true or false,
+            activeIndicatorGradientSamples=a and a.indicatorGradientSamples or 0,
             motionConfigured=motionEnabled(),motionModulePatched=self.motionTablePatched,
             normalRampTarget=motionEnabled() and 3 or 4,
             burstDurationTarget=motionEnabled() and 4 or 3,

@@ -765,10 +765,10 @@ function Ui.mount(hub,Config)
                 {"assist","shieldCharge"},false)
             slider(370,"Charge readiness target",{"assist","shieldChargeSeconds"},1,3,.1," s")
             section(465,"Testing boundaries")
-            note(490,"TWO TIMING BARS IN MATCH",
-                "Top shows stock 3s; below shows the current local timing.",C.mint)
+            note(490,"ORIGINAL NATIVE INDICATOR",
+                "Selected charge time also patches its original visual cue before launch when verified.",C.mint)
             note(565,"STUN FEEDBACK IS SEPARATE",
-                "Early charge readiness does not confirm early server stuns.",C.accent)
+                "Native green/ready animation is LOCAL; server stun still needs a real receipt.",C.accent)
         end
         local switch=btn(body,advanced and "BACK TO SHIELD PURSUIT" or "ADVANCED STUN / BURST SETTINGS",
             0,Y(659),self.width-5,30,C.raised)
@@ -881,13 +881,16 @@ function Ui.mount(hub,Config)
         if self.shieldStatusLabel then
             self.shieldStatusLabel.Text=report and ("Rush: "..tostring(report.lifecycleState or "observing")..
                 "  |  last stop: "..tostring(report.lastStopReason or "none")) or "Shield module unavailable"
+            local gateSynced=report and report.nativeGateClockMatched
+                and report.currentNativeReadySeconds
+                and math.abs(report.currentNativeReadySeconds-hub.cfg.assist.shieldChargeSeconds)<.001
+            local nativeCue=report and report.activeIndicatorLaunchMatched==true
             self.shieldRequestLabel.Text=hub.cfg.assist.shieldCharge
-                and string.format("Charge input %.1fs: %s | stock 3s reference",
+                and string.format("Charge %.1fs: gate %s / native cue %s (local, not server)",
                     hub.cfg.assist.shieldChargeSeconds,
-                    report and report.nativeGateClockMatched and report.currentNativeReadySeconds
-                        and math.abs(report.currentNativeReadySeconds-hub.cfg.assist.shieldChargeSeconds)<.001
-                        and "APPLIED LOCALLY" or "PENDING")
-                or "Charge input: stock 3s reference; stun receipt required"
+                    gateSynced and "MATCH" or "PENDING",
+                    nativeCue and "MATCH" or "UNVERIFIED")
+                or "Charge: stock 3s; native indicator unchanged"
             local count=report and report.serverStunCount or 0
             self.shieldEvidenceLabel.Text="Server stuns: "..tostring(count)..
                 " | under 3s: "..tostring(report and report.underThreeStunReceipts or 0)..
