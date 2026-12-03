@@ -11,7 +11,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.32", build="20261203-rc32.1", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.33", build="20261203-rc33.1", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 hub.metrics=Metrics.new()
 env.VEXED_VD_HUB = hub
@@ -325,6 +325,7 @@ local ok, failure = xpcall(function()
         if hub.ui and now>=(hub.nextQHudDraw or 0) then
             hub.nextQHudDraw=now+.08
             hub:guard("shield-q-hud",hub.ui.updateHomingHud,hub.ui)
+            hub:guard("shield-timing-hud",hub.ui.updateTimingHud,hub.ui)
         end
         -- Tight controls stay frame-synchronous. Text/status redraw is throttled.
         if hub.shieldCharge and now>=(hub.nextShieldDraw or 0) then
