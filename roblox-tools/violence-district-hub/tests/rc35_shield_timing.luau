@@ -195,11 +195,11 @@ case("settings changed mid-rush apply only after the owned attempt",function()
     local F=fixture() F:begin() F:scan()
     F.hub.cfg.assist.shieldChargeSeconds=2 F.hub.cfg.assist.shieldMotion=false
     F.motion.nextModule=0 F.motion:patch(clock) F:scan()
-    check(F.nativeValues.STUN_READY_TIME==1.5 and F.nativeValues.CHARGE_TIME==4
+    check(F.nativeValues.STUN_READY_TIME==3 and F.nativeValues.CHARGE_TIME==4
         and debug.getupvalue(F.guard,5)==1.5 and debug.getupvalue(F.renderer,12)==4,
         "Mid-rush settings rewrote this attempt's selected native timing")
     F:serverStop("wall") F.motion.nextModule=0 F.motion:patch(clock) F:scan()
-    check(F.nativeValues.STUN_READY_TIME==2 and debug.getupvalue(F.factory,32)==3,
+    check(F.nativeValues.STUN_READY_TIME==3 and debug.getupvalue(F.factory,32)==3,
         "New settings did not apply to the next native factory capture") F:close()
 end)
 

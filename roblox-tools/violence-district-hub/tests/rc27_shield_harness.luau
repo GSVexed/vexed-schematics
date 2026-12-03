@@ -184,7 +184,7 @@ check(not ShieldMotion.nativeProfile({STUN_READY_TIME=2,RAMP_TIME=4,CHARGE_TIME=
     START_SPEED=10,RUSH_SPEED=17,CHARGE_SPEED=22}),"changed native defaults do not inherit captured timing layout")
 
 local hub,char,root,charge,wallContact,tween=makeHub()
-check(hub.shieldCharge.config.STUN_READY_TIME==1.5 and hub.shieldCharge.config.RAMP_TIME==2
+check(hub.shieldCharge.config.STUN_READY_TIME==3 and hub.shieldCharge.config.RAMP_TIME==2
     and hub.shieldCharge.config.CHARGE_TIME==4,"real native table patch applies distinct requested timings")
 local c,data=constraint(root,10)
 local refs={character=char,root=root,constraint=c,charge=charge,wallContact=wallContact,tween=tween,sequence=3,rushStartedAt=0}
@@ -285,7 +285,7 @@ introspection[renderFn].upvalues[5]=native
 clock=100.1 testHub.shieldSteer:step(clock)
 testHub.shieldCharge:patchNativeClosures(clock)
 check(introspection[guardFn].upvalues[5]==1.5 and introspection[guardFn].upvalues[8]==3,"real patch changes gate without contaminating attempt serial")
-check(introspection[renderFn].upvalues[8]==3 and introspection[renderFn].upvalues[12]==4,"real patch changes correct native timer slots")
+check(introspection[renderFn].upvalues[8]==2 and introspection[renderFn].upvalues[12]==4,"real patch changes native ramp without shortening the stock stun clock")
 check(introspection[renderFn].upvalues[30]==3 and renderConstants[#renderConstants]==3,"serial and terrain probe constant remain unchanged")
 check(testHub.shieldCharge:status().nativeBurstPatched,"local timing readback exposed separately")
 local cachedBefore=testHub.shieldCharge.cachedNativeChecks
