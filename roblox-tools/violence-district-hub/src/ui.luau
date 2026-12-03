@@ -725,7 +725,7 @@ function Ui.mount(hub,Config)
     local function shield()
         local advanced=self.shieldAdvanced==true
         heading(0,advanced and "SHIELD TIMING" or "RIOT SHIELD",
-            advanced and "Charge readiness and burst duration; separate live stun feedback"
+            advanced and "Accelerate early travel; burst and stun readiness stay separate"
                 or "Hold Q during an active rush to steer toward the killer")
         self.liveMetrics={
             cooldown=metric(43,1,3,"Cooldown","--","Server receipt"),
@@ -757,18 +757,20 @@ function Ui.mount(hub,Config)
                 end
             end)
         else
-            note(140,"LOCAL TIMING / LIVE OUTCOMES",
-                "Charge input readiness and successful killer stuns are separate.",C.accent)
-            addToggle(216,"4-second charged burst","Extends the local phase timer; native stops still end the rush.",
+            note(130,"THREE INDEPENDENT SHIELD CONTROLS",
+                "Startup speed, second activation, and 3s stun eligibility are distinct.",C.accent)
+            addToggle(190,"Fast-start shield ramp","Shorten the original 4s windup; smooth native acceleration, no teleport.",
+                {"assist","shieldFastRamp"},true)
+            slider(253,"Time to normal max speed",{"assist","shieldRampSeconds"},1.5,4,.1," s")
+            addToggle(326,"4-second charged burst","Experimental local duration; server stops remain authoritative.",
                 {"assist","shieldMotion"},false)
-            addToggle(291,"Early charge readiness","Allows the native second activation at your selected time.",
+            addToggle(388,"Early boost activation","Changes native Charge input timing; not guaranteed server acceptance.",
                 {"assist","shieldCharge"},false)
-            slider(370,"Charge readiness target",{"assist","shieldChargeSeconds"},1,3,.1," s")
-            section(465,"Testing boundaries")
-            note(490,"ORIGINAL NATIVE INDICATOR",
-                "Selected charge time also patches its original visual cue before launch when verified.",C.mint)
-            note(565,"STUN FEEDBACK IS SEPARATE",
-                "Native green/ready animation is LOCAL; server stun still needs a real receipt.",C.accent)
+            slider(451,"Charge readiness target",{"assist","shieldChargeSeconds"},1,3,.1," s")
+            note(525,"RAMP IS NOT THE STUN CLOCK",
+                "A 2s speed ramp does not remove the original 3s stun requirement.",C.mint)
+            note(586,"SECOND CHARGE / SERVER FEEDBACK",
+                "Trigger manually. The hub records real speed and stun outcomes separately.",C.accent)
         end
         local switch=btn(body,advanced and "BACK TO SHIELD PURSUIT" or "ADVANCED STUN / BURST SETTINGS",
             0,Y(659),self.width-5,30,C.raised)
@@ -951,8 +953,10 @@ function Ui.mount(hub,Config)
             m.burst.desc.Text=hub.cfg.assist.shieldMotion and "Local phase target" or "Stock reference"
         end
         if m.ramp then
-            m.ramp.value.Text=hub.cfg.assist.shieldMotion and "3s?" or "4s"
-            m.ramp.desc.Text=hub.cfg.assist.shieldMotion and "Local only" or "Native reference"
+            m.ramp.value.Text=hub.cfg.assist.shieldFastRamp
+                and string.format("%.1fs?",hub.cfg.assist.shieldRampSeconds or 2) or "4s"
+            m.ramp.desc.Text=hub.cfg.assist.shieldFastRamp
+                and "Native local target" or "Stock reference"
         end
     end
     function self:refresh()

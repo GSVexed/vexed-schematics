@@ -49,11 +49,12 @@ function ShieldGuide.pickup(character)
     return false
 end
 -- Three-second run-up is a placement heuristic, not an early stun.
--- Using the native client reference 10 -> 17 studs/s over 4 seconds,
--- a straight unobstructed 3s rush covers ~37.875 studs before latency.
+-- Using the captured 10 -> 17 studs/s native client speed profile:
+-- 4s ramp -> ~37.875 studs by 3s, 3s -> 40.5, 2s -> 44.
+-- These are ideal local straight-line integrals, not server acceptance.
 function ShieldGuide.rampTravel(seconds,ramp)
     if not number(seconds) or seconds<0 or seconds>35 then return nil end
-    ramp=number(ramp) and math.clamp(ramp,3,4) or 4
+    ramp=number(ramp) and math.clamp(ramp,1.5,4) or 4
     local active=math.min(seconds,ramp)
     return 10*active+7*active*active/(2*ramp)
         +math.max(0,seconds-ramp)*17
@@ -142,6 +143,9 @@ function ShieldGuide.mount(hub)
         local blocked=ok and hit~=nil or not ok and nil
         self.route,self.eta,self.distance,self.height=ShieldGuide.estimate(root.Position,anchor.Position,
             root.AssemblyLinearVelocity-anchor.AssemblyLinearVelocity,blocked)
+        local selectedRamp=hub.cfg.assist.shieldFastRamp
+            and (hub.cfg.assist.shieldRampSeconds or 2) or 4
+        self.runupReference=ShieldGuide.rampTravel(3,selectedRamp)
         self.readiness="3s native reference; server stun unverified"
         self.nativeRushAge,self.stockReferenceRemaining,self.localCueReady=nil,nil,nil
         if hub.shieldCharge and hub.shieldCharge.profileVerified then

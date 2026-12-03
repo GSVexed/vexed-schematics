@@ -6,13 +6,14 @@ local function flat(v) return Vector3.new(v.X,0,v.Z) end
 local function number(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
 -- Use the exact same requested phase speed to predict Q's approach and
 -- write native RushVelocity. Never treat this value as accepted physical speed.
-function ShieldSteer.requestedSpeed(base,charged,enabled,motion,age)
+function ShieldSteer.requestedSpeed(base,charged,enabled,fastRamp,age,rampSeconds)
     if not number(base) or base<0 then return nil end
     local multiplier=charged and 1.05 or 1.07
     local ceiling=charged and 23.4 or 18.9
     local requested=enabled and math.min(base*multiplier,ceiling) or base
-    if enabled and motion and not charged and number(age) and age>=0 and age<=4.25 then
-        local ramp=10+7*math.clamp(age/3,0,1)
+    if enabled and fastRamp and not charged and number(age) and age>=0 and age<=4.25 then
+        local seconds=number(rampSeconds) and math.clamp(rampSeconds,1.5,4) or 2
+        local ramp=10+7*math.clamp(age/seconds,0,1)
         return math.min(math.max(base,ramp)*multiplier,ceiling),ramp
     end
     return requested,nil
@@ -250,9 +251,13 @@ function ShieldSteer.mount(hub)
         end
         local baseSpeed=self.nativeSpeed or observedSpeed
         local charged=self.charge
+        -- Use the native rush clock rather than RushResult acknowledgement.
+        -- Both Q lead and the velocity correction share this same profile.
+        local rampAge=a.nativeRushStartedAt and number(a.nativeRushStartedAt)
+            and math.max(0,now-a.nativeRushStartedAt) or math.max(0,now-a.ackAt)
         local requestedSpeed,rampCorrectedSpeed=ShieldSteer.requestedSpeed(
             baseSpeed,charged,hub.cfg.assist.shieldSteer,
-            hub.cfg.assist.shieldMotion,now-a.ackAt)
+            a.fastRamp,rampAge,a.rampTarget)
         -- Rush consumes MoveDirection with Humanoid:Move(zero). Read the
         -- pre-Rush sample, including a genuine zero when WASD is released.
         -- Camera movement alone must never countersteer native manual input.
@@ -370,8 +375,9 @@ function ShieldSteer.mount(hub)
                 charged=charged,qHoming=guided~=nil,
                 nativeHeadingSynchronized=turned,nativeControllerAvailable=nativeHeading~=nil,
                 lockTarget=guided and hub.shieldHoming.targetName or nil,
-                rampTarget=hub.cfg.assist.shieldMotion and 3 or 4,
-                rampCorrectedSpeed=rampCorrectedSpeed,source="native-RushVelocity"},false)
+                rampTarget=a.rampTarget,
+                rampCorrectedSpeed=rampCorrectedSpeed,
+                nativeRampAge=rampAge,source="native-RushVelocity"},false)
         end
     end
     if S.Run and type(S.Run.BindToRenderStep)=="function" then
