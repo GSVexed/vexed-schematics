@@ -27,12 +27,13 @@ function Ui.assistState(hub,path)
         or key=="shieldGuide" and not hub.shieldGuide
         or key=="abyssCrouch" and not hub.abyssCrouch
         or key=="parry" and not (hub.parry and hub.parry.capable)
+        or key=="shieldHoming" and not hub.shieldHoming
         or hub:roundActive() and ((key=="gun" and not caps.gun)
             or (key=="flashlight" and not caps.flashFacing)
             or ((key=="haste" or key=="noFall") and not caps.haste)
             or key=="fastVault" and not caps.fastVault) then return "WAIT",false end
     if key=="shieldMotion" or key=="shieldCharge" or key=="haste" or key=="noFall"
-        or key=="abyssCrouch" or key=="shieldSteer" then return "TEST",false end
+        or key=="abyssCrouch" or key=="shieldSteer" or key=="shieldHoming" then return "TEST",false end
     return "ON",true
 end
 function Ui.mount(hub,Config)
@@ -621,35 +622,42 @@ function Ui.mount(hub,Config)
         setCanvas(514)
     end
     local function shield()
-        heading(0,"RIOT SHIELD","Real collision cleanup, server receipts and pickup saves")
+        heading(0,"RIOT SHIELD","Press Q while rushing to pursue the killer")
         self.liveMetrics={
-            cooldown=metric(43,1,3,"Cooldown","--","Native reply"),
+            cooldown=metric(43,1,3,"Cooldown","--","Server receipt"),
             ramp=metric(43,2,3,"Ramp","4s","Native reference"),
             burst=metric(43,3,3,"Burst","3s","Native reference")}
-        addToggle(148,"Wall-safe steering","Manual control only; yields before solid contact and on server stop.",
+        addToggle(141,"Hold Q / Killer pursuit","Only in an active shield rush. Tracks killers whether carrying or not.",
+            {"assist","shieldHoming"},true)
+        self.shieldHomingLabel=text(body,"Q: ARMED - press and hold during a native rush",
+            5,Y(208),505,19,10,C.mint,true)
+        addToggle(239,"Full-speed shield steering","Forward correction and sharp turning remain active near walls.",
             {"assist","shieldSteer"},true)
-        addToggle(218,"Pickup save guide","Uses actual downed body and carried survivor position.",
+        addToggle(311,"Pickup save guide","Uses the actual downed body and carried-survivor position.",
             {"assist","shieldGuide"},false)
-        section(291,"Unverified client timing experiments")
-        addToggle(324,"Experimental 4s burst","Past server Charge-to-stop interval was 3.147s.",
+        slider(390,"Q acquisition distance",{"assist","shieldHomingRange"},40,300,5," studs")
+        slider(468,"Q tracking turn rate",{"assist","shieldHomingTurnRate"},80,240,5," deg/s")
+        section(547,"Experimental native timing")
+        addToggle(577,"Experimental 4-second burst","Earlier server stop was 3.147s; unverified.",
             {"assist","shieldMotion"},false)
-        addToggle(390,"Experimental early-ready gate","Local 1.5s gate has NOT proven an earlier server stun.",
+        addToggle(650,"Experimental early-ready gate","Local 1.5s readiness is not a proven earlier server stun.",
             {"assist","shieldCharge"},false)
-        slider(460,"Local target (not server stun)",{"assist","shieldChargeSeconds"},1,3,.1," s")
-        section(540,"Live server receipts")
-        self.shieldStatusLabel=text(body,"Rush: awaiting server acceptance",5,Y(565),505,20,11,C.accent,true)
-        self.shieldRequestLabel=text(body,"Stun: native 3s reference, not 1.5s verified",5,Y(588),505,18,10,C.dim)
-        self.shieldEvidenceLabel=text(body,"Server stuns: no current-session receipt",5,Y(611),505,18,10,C.dim)
-        self.shieldMotionLabel=text(body,"Last stop: waiting",5,Y(634),505,18,10,C.dim)
-        self.shieldCooldownLabel=text(body,"Cooldown: awaiting server result",5,Y(657),505,18,10,C.dim)
-        self.shieldImpactLabel=text(body,"Carry drop: none observed this session",5,Y(680),505,18,10,C.dim)
+        slider(725,"Local readiness target",{"assist","shieldChargeSeconds"},1,3,.1," s")
+        section(806,"Actual server receipts")
+        self.shieldStatusLabel=text(body,"Rush: awaiting server acceptance",5,Y(830),505,20,11,C.accent,true)
+        self.shieldRequestLabel=text(body,"Stun: native 3s reference; local target unverified",5,Y(854),505,18,10,C.dim)
+        self.shieldEvidenceLabel=text(body,"Server stuns: no current-session receipt",5,Y(878),505,18,10,C.dim)
+        self.shieldMotionLabel=text(body,"Last stop: waiting",5,Y(902),505,18,10,C.dim)
+        self.shieldCooldownLabel=text(body,"Cooldown: awaiting server reply",5,Y(926),505,18,10,C.dim)
+        self.shieldImpactLabel=text(body,"Carry drop: none observed this session",5,Y(950),505,18,10,C.dim)
         bindLayout(function(w)
+            self.shieldHomingLabel.Size=UDim2.fromOffset(w-10,19)
             for _,v in ipairs({self.shieldStatusLabel,self.shieldRequestLabel,self.shieldEvidenceLabel,
                 self.shieldMotionLabel,self.shieldCooldownLabel,self.shieldImpactLabel}) do
                 v.Size=UDim2.fromOffset(w-10,v.Size.Y.Offset)
             end
         end)
-        setCanvas(705) -- Keep the full status visible in an expanded compact window.
+        setCanvas(1010)
     end
     local function camera()
         heading(0,"YOUR CAMERA","All changes are local and revert on unload")
@@ -695,6 +703,7 @@ function Ui.mount(hub,Config)
         table.clear(self.rows)
         self.shieldStatusLabel,self.shieldEvidenceLabel,self.shieldRequestLabel=nil,nil,nil
         self.shieldMotionLabel,self.shieldCooldownLabel,self.shieldImpactLabel,self.abyssStatusLabel=nil,nil,nil
+        self.shieldHomingLabel=nil
         self.liveMetrics=nil
         for _,child in ipairs(body:GetChildren()) do child:Destroy() end
         body.CanvasPosition=Vector2.zero
@@ -727,6 +736,25 @@ function Ui.mount(hub,Config)
         liveLabel.Text=roundActive and "IN MATCH" or "LOBBY"
         liveLabel.TextColor3=roundActive and C.mint or C.accent
         local report=hub.shieldCharge and hub.shieldCharge:status()
+        if self.shieldHomingLabel then
+            local homing=hub.shieldHoming and hub.shieldHoming:status()
+            if not hub.cfg.assist.shieldHoming then
+                self.shieldHomingLabel.Text="Q: OFF - enable killer pursuit above"
+                self.shieldHomingLabel.TextColor3=C.dim
+            elseif homing and homing.tracking then
+                self.shieldHomingLabel.Text=string.format("Q: LOCKED / %s%s / %.0f studs",
+                    tostring(homing.target or "killer"):sub(1,22),
+                    homing.carrying and " [CARRYING]" or "",
+                    homing.distance or 0)
+                self.shieldHomingLabel.TextColor3=C.mint
+            elseif homing and homing.held then
+                self.shieldHomingLabel.Text="Q: "..tostring(homing.state)
+                self.shieldHomingLabel.TextColor3=C.accent
+            else
+                self.shieldHomingLabel.Text="Q: ARMED - hold during any native Riot Shield rush"
+                self.shieldHomingLabel.TextColor3=C.dim
+            end
+        end
         if self.shieldStatusLabel then
             self.shieldStatusLabel.Text=report and ("Rush: "..tostring(report.lifecycleState or "observing")..
                 "  |  last stop: "..tostring(report.lastStopReason or "none")) or "Shield module unavailable"
