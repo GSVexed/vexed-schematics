@@ -1,0 +1,193 @@
+-- Hold-Q Riot Shield guidance. Only selects a real enemy killer during a
+-- server-accepted, native RushVelocity-owned rush. Never initiates a rush,
+-- moves the character directly, changes hitboxes, or fabricates stun receipts.
+local ShieldHoming={}
+local function flat(v) return Vector3.new(v.X,0,v.Z) end
+local function number(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
+
+function ShieldHoming.predict(origin,position,velocity,rushSpeed,previousVelocity,age)
+    if not origin or not position or not velocity or not number(rushSpeed)
+        or rushSpeed<1 then return nil,0 end
+    local delta=flat(position-origin)
+    local distance=delta.Magnitude
+    if not number(distance) or distance<.001 then return flat(position),0 end
+    local speed=math.min(flat(velocity).Magnitude,24)
+    local direction=speed>.01 and flat(velocity).Unit or Vector3.new(0,0,0)
+    local changed=previousVelocity and flat(previousVelocity).Magnitude>2 and speed>2
+        and flat(previousVelocity).Unit:Dot(direction)<.15
+    -- When the killer reverses sharply, reduce lead rather than chasing
+    -- their previous direction. Close contact prioritizes their true body.
+    local horizon=math.clamp((distance-3)/math.max(rushSpeed,10)*.22,.035,.32)
+    if distance<9 then horizon*=.38 end
+    if changed then horizon=math.min(horizon,.045) end
+    if number(age) and age>.16 then horizon=math.min(horizon,.065) end
+    local offset=direction*math.min(speed*horizon,7)
+    return flat(position)+offset,horizon
+end
+
+function ShieldHoming.mount(hub)
+    local S,scope=hub.S,hub.scope:child()
+    local self={scope=scope,held=false,target=nil,root=nil,nextScan=0,
+        state="ARMED",targetName=nil,carrying=false,distance=nil,leadTime=0,
+        previousVelocity=nil,previousSample=nil,lockedAt=nil,lockedSince=nil,
+        stats={holds=0,locks=0,trackingFrames=0,occluded=0,noKiller=0,
+            released=0,serverStops=0,invalidRush=0,predictedJukes=0}}
+    local function resetTarget(state)
+        self.target,self.root,self.targetName=nil,nil,nil
+        self.previousVelocity,self.previousSample=nil,nil
+        self.carrying,self.distance,self.leadTime=false,nil,0
+        self.lockedAt,self.lockedSince=nil,nil
+        self.nextScan=0
+        self.state=state or "ARMED"
+    end
+    function self:release(why)
+        if self.held then self.stats.released+=1 end
+        self.held=false
+        resetTarget(why or "RELEASED")
+    end
+    local function inputAllowed()
+        return hub.active and hub.cfg.assist.shieldHoming==true and not hub.cfg.menuVisible
+            and not hub.inputBlocked and hub:isFocused()
+            and not S.Input:GetFocusedTextBox()
+    end
+    scope:connect(S.Input.InputBegan,function(input,processed)
+        if input.KeyCode~=Enum.KeyCode.Q or processed then return end
+        if not inputAllowed() then return end
+        if not self.held then self.stats.holds+=1 end
+        self.held=true self.state="WAITING FOR RUSH"
+    end)
+    scope:connect(S.Input.InputEnded,function(input)
+        if input.KeyCode==Enum.KeyCode.Q then self:release("RELEASED") end
+    end)
+    scope:connect(S.Input.WindowFocusReleased,function() self:release("FOCUS LOST") end)
+    scope:add(function() self:release("UNLOADED") end)
+    function self:onAccepted()
+        resetTarget(self.held and "ACQUIRING" or "ARMED")
+    end
+    function self:onServerStop()
+        self.stats.serverStops+=1
+        resetTarget(self.held and "RUSH ENDED" or "ARMED")
+    end
+    local function validLease(root,now)
+        local a=hub.shieldCharge and hub.shieldCharge.rush
+        local steer=hub.shieldSteer
+        return a and not a.ended and not a.serverStopped and a.ackAt
+            and a.character==hub.player.Character and now>=a.ackAt
+            and now-a.ackAt<=37 and steer and steer.active
+            and not steer.serverStopped and steer.ownerAttempt==a
+            and steer.velocity==a.constraint and a.constraint and a.constraint.Parent==root
+    end
+    local function sightClear(origin,enemyRoot,enemyChar)
+        local workspace=S.Workspace
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={hub.player.Character,enemyChar}
+        params.IgnoreWater=true
+        params.RespectCanCollide=true
+        local from=origin+Vector3.new(0,1.1,0)
+        local to=enemyRoot.Position+Vector3.new(0,1.1,0)-from
+        local ok,hit=pcall(workspace.Raycast,workspace,from,to,params)
+        return ok and hit==nil
+    end
+    local function killerCandidate(player,origin,range)
+        if player==hub.player or Rules.role(player)~="killer" then return nil end
+        local character=player.Character
+        if not character or character==hub.player.Character then return nil end
+        local root=character:FindFirstChild("HumanoidRootPart")
+        local humanoid=character:FindFirstChildOfClass("Humanoid")
+        if not root or not humanoid or humanoid.Health<=0 then return nil end
+        local distance=flat(root.Position-origin).Magnitude
+        if distance<1 or distance>range or not number(distance) then return nil end
+        return {player=player,character=character,root=root,distance=distance,
+            carrying=character:GetAttribute("IsCarrying")==true}
+    end
+    function self:direction(root,now,rushSpeed)
+        if hub.cfg.assist.shieldHoming~=true then
+            if self.held then self:release("DISABLED") end
+            return nil
+        end
+        if not self.held then self.state="ARMED" return nil end
+        if not inputAllowed() then self:release("INPUT UNAVAILABLE") return nil end
+        -- Real physical release is authoritative even if an InputEnded
+        -- callback was lost (e.g. executor focus transition).
+        if type(S.Input.IsKeyDown)=="function" then
+            local ok,down=pcall(S.Input.IsKeyDown,S.Input,Enum.KeyCode.Q)
+            if ok and down==false then self:release("KEY RELEASED") return nil end
+        end
+        if not root or not validLease(root,now) then
+            self.stats.invalidRush+=1
+            resetTarget("WAITING FOR NATIVE RUSH")
+            return nil
+        end
+        if now>=self.nextScan then
+            self.nextScan=now+.075
+            local chosen,score
+            local blocked=false
+            local maxRange=hub.cfg.assist.shieldHomingRange or 140
+            for _,player in ipairs(S.Players:GetPlayers()) do
+                local candidate=killerCandidate(player,root.Position,maxRange)
+                if candidate then
+                    if sightClear(root.Position,candidate.root,candidate.character) then
+                        -- Carrying gives modest priority when multiple killer
+                        -- candidates exist, but is NEVER required for lock.
+                        local weight=candidate.distance-(candidate.carrying and 22 or 0)
+                            -(candidate.player==self.target and 10 or 0)
+                        if not score or weight<score then chosen,score=candidate,weight end
+                    else blocked=true end
+                end
+            end
+            if chosen then
+                if self.target~=chosen.player then
+                    self.stats.locks+=1 self.previousVelocity=nil
+                    self.previousSample=nil self.lockedSince=now
+                    hub:record("shield.q-lock",{target=chosen.player.Name,
+                        carrying=chosen.carrying,dist=math.floor(chosen.distance),
+                        serverStunConfirmed=false},true)
+                end
+                self.target,self.root=chosen.player,chosen.root
+                self.targetName=chosen.player.Name
+                self.carrying=chosen.carrying
+                self.distance=chosen.distance self.lockedAt=now
+                self.state="TRACKING"
+            else
+                if blocked then self.stats.occluded+=1
+                else self.stats.noKiller+=1 end
+                resetTarget(blocked and "LINE OF SIGHT BLOCKED" or "NO KILLER IN RANGE")
+            end
+        end
+        local enemy=self.target
+        local enemyRoot=self.root
+        if not enemy or not enemyRoot or not enemy.Character
+            or enemy.Character:FindFirstChild("HumanoidRootPart")~=enemyRoot then
+            resetTarget("TARGET LOST") return nil
+        end
+        local hum=enemy.Character:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health<=0 then resetTarget("TARGET LOST") return nil end
+        local position=enemyRoot.Position
+        local velocity=enemyRoot.AssemblyLinearVelocity or Vector3.new(0,0,0)
+        local reversed=self.previousVelocity and flat(self.previousVelocity).Magnitude>2
+            and flat(velocity).Magnitude>2
+            and flat(self.previousVelocity).Unit:Dot(flat(velocity).Unit)<.15
+        local aim,horizon=ShieldHoming.predict(root.Position,position,velocity,rushSpeed,
+            self.previousVelocity,self.previousSample and now-self.previousSample or 0)
+        if reversed then self.stats.predictedJukes+=1 end
+        self.previousVelocity,self.previousSample=velocity,now
+        local heading=aim and flat(aim-root.Position)
+        if not heading or heading.Magnitude<.2 then
+            resetTarget("AT TARGET") return nil
+        end
+        self.distance=flat(position-root.Position).Magnitude
+        self.leadTime=horizon
+        self.carrying=enemy.Character:GetAttribute("IsCarrying")==true
+        self.stats.trackingFrames+=1
+        return heading.Unit
+    end
+    function self:status()
+        return {state=self.state,held=self.held,tracking=self.state=="TRACKING",
+            target=self.targetName,carrying=self.carrying,
+            distance=self.distance,leadSeconds=self.leadTime,
+            stats=self.stats}
+    end
+    return self
+end
+return ShieldHoming
