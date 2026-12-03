@@ -126,7 +126,7 @@ jobs:
           PY
           git add roblox-tools/violence-district-autoexec-v2.0.0-rc.31.lua roblox-tools/violence-district-rc31-release.json
           git commit -m 'Pin and checksum rc31 Violence District-only bootstrap'
-          git push origin HEAD:vd-rc31-shield-reliability-no-q-20261203
+          git push origin HEAD:vd-rc31-shield-corridor-and-timing-20261203
 
   release:
     needs: validate
