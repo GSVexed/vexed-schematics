@@ -467,11 +467,13 @@ function M.mount(hub)
         self.cooldownRaw,self.cooldownOrigin=cooldown,"RushResult argument 2"
         self.cooldownReceivedAt,self.nextCooldownSample=now,now
         self.cooldownSamples,self.firstBarFullAt,self.barSeenEmpty=0,nil,false
-        -- Do not throw away an already-started outgoing-request scan.
-        -- Once RushVelocity appears, a separate exact-identity rescan below
-        -- retries any renderer previously missed due to absent constraint.
-        self.scanRequested=true
-        if not self.scanHeap then self.nextGc=now end
+        -- Do not force a redundant getgc() heap scan when the original
+        -- outgoing-request scan is already underway. A one-time rescan after
+        -- the exact native RushVelocity appears handles renderer discovery.
+        if not self.scanHeap then
+            self.scanRequested=true
+            self.nextGc=now
+        end
         self.nextSlice=now
         self.last="Server accepted rush; stun readiness unverified"
         if hub.shieldSteer and hub.shieldSteer.onAccepted then hub.shieldSteer:onAccepted(a,now) end
