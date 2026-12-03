@@ -154,7 +154,7 @@ function ShieldGuide.mount(hub)
             elseif self.targetKind=="PICKUP OBSERVED" then
                 self.readiness="Pickup seen; 3s charge needs earlier start"
             else
-                self.readiness=string.format("3s native reference; ~%.0f studs clear run-up (estimate)",
+                self.readiness=string.format("3s native reference; ~%.0f-stud run-up; stun unverified",
                     self.runupReference)
             end
         end
