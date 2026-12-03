@@ -1,24 +1,24 @@
 -- Standalone rc.42 native-indicator launch and bounded visual evidence.
 -- @INDICATOR_FIXTURE@
-case("actual native indicator factory applies selected cue duration before first tween",function()
+case("native stun-ready indicator stays three seconds even when boost input is early",function()
     local F=fixture()
     F:scan()
     local wrapped=debug.getupvalue(F.factory,9)
     check(wrapped~=F.indicator,"Exact factory did not prepare native indicator before launch")
     local a=F:begin()
     check(a.indicatorLaunchMatched and a.indicatorOriginal==F.indicator,
-        "The actual native indicator did not launch with configured 1.5s")
-    check(near(a.indicatorLaunchSeconds,1.5),
-        "The native UIGradient duration was not synchronized at invocation")
+        "Exact native stock stun indicator callback was not launched")
+    check(near(a.indicatorLaunchSeconds,3),
+        "Stock native UIGradient duration was shortened to boost timing")
     local began=F.state.rushStarted.value
-    F:advanceTo(began+1.49)
+    F:advanceTo(began+2.99)
     for _,c in ipairs(F.cues) do
         check(c.kind~="indicator","Native UIGradient completed early")
     end
-    F:advanceTo(began+1.5)
+    F:advanceTo(began+3)
     local count=0
     for _,c in ipairs(F.cues) do if c.kind=="indicator" then count+=1 end end
-    check(count==1,"Native original indicator did not complete at selected 1.5 seconds")
+    check(count==1,"Native original stun indicator did not complete at stock three seconds")
     check(#F.sent==0 and F.serverStuns==0,"Native indicator fabricated a Charge or server stun")
     F:close()
 end)
@@ -35,7 +35,7 @@ case("native indicator launches before RushResult and preserves its exact reques
     F.factory() -- actual RiotShieldClient calls indicator before result ack
     check(a.indicatorLaunchPreAck and a.indicatorLaunchMatched,
         "Pre-ack native indicator launch was silently discarded")
-    check(near(a.indicatorLaunchSeconds,1.5),"Native pre-ack cue had wrong duration")
+    check(near(a.indicatorLaunchSeconds,3),"Pre-ack stun cue was not stock three seconds")
     F.motion:onResult(true,50,F.character,sequence,clock)
     check(F.motion.rush==a and a.ackAt and a.indicatorLaunchMatched
         and a.indicatorLaunchPreAck,"Acknowledgement lost exact native indicator evidence")
@@ -51,21 +51,25 @@ case("native indicator launches before RushResult and preserves its exact reques
     F:close()
 end)
 
-case("selected slider value 2.2s changes the native cue without new fake UI",function()
+case("custom boost input at 2.2s cannot shorten native three-second stun cue",function()
     local F=fixture()
     F.hub.cfg.assist.shieldChargeSeconds=2.2
     F.motion.nextModule=0 F.motion:patch(clock)
     F:scan()
     local a=F:begin()
-    check(a.indicatorLaunchMatched and near(a.indicatorLaunchSeconds,2.2),
-        "Non-default slider value failed to synchronize native cue")
+    F:scan() -- guard binds to the actual newly accepted native rush clock
+    check(a.indicatorLaunchMatched and near(a.indicatorLaunchSeconds,3),
+        "Custom boost timing was allowed to shorten native stun indicator")
     local began=F.state.rushStarted.value
     F:advanceTo(began+2.19)
+    check(not F.guard(),"Manual boost became ready before custom 2.2-second gate")
+    F:advanceTo(began+2.21) -- avoid binary-float underflow at 2.2 boundary
+    check(F.guard(),"Manual native boost did not become ready within 0.01s of custom 2.2s gate")
     local ready=false for _,c in ipairs(F.cues) do ready=ready or c.kind=="indicator" end
-    check(not ready,"Native cue fired before changed target")
-    F:advanceTo(began+2.20)
+    check(not ready,"Native stun cue incorrectly followed the earlier boost input")
+    F:advanceTo(began+3.0)
     for _,c in ipairs(F.cues) do ready=ready or c.kind=="indicator" end
-    check(ready,"Native cue did not follow selected 2.2s duration")
+    check(ready,"Real native stun cue did not complete at three seconds")
     F:close()
 end)
 
