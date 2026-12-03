@@ -148,7 +148,7 @@ function Evade.attach(controller,provider)
             pcall(function() rawset(controller,"GetMoveVector",owned) end)
         end
     end
-    return restore,wrapper
+    return restore,wrapper,original
 end
 local function down(input,key)
     local ok,value=pcall(input.IsKeyDown,input,key)
@@ -196,7 +196,7 @@ function Evade.mount(hub)
     end
     function self:detach(reason,requirePress)
         if self.restore then self.restore() end
-        self.restore,self.controller=nil,nil
+        self.restore,self.controller,self.nativeGetter=nil,nil,nil
         neutral(reason,requirePress)
     end
     local function focusReady()
@@ -261,13 +261,13 @@ function Evade.mount(hub)
         end
         if self.controller~=controller then
             self:detach("controller-changed",self.controller~=nil)
-            local restore=Evade.attach(controller,function(original)
+            local restore,_,nativeGetter=Evade.attach(controller,function(original)
                 if not self.down or not focusReady() or self.controller~=controller
                     or not self.output or os.clock()-self.outputAt>.15 then return nil end
                 return self.output
             end)
             if not restore then return false end
-            self.restore,self.controller=restore,controller
+            self.restore,self.controller,self.nativeGetter=restore,controller,nativeGetter
         end
         return true
     end
@@ -385,7 +385,7 @@ function Evade.mount(hub)
         local controller=self.controller
         local restore=self.restore
         if not controller or not restore then neutral("controller") return end
-        local ok,input=pcall(controls.GetMoveVector,controls)
+        local ok,input=pcall(self.nativeGetter,self.controller)
         if not ok or typeof(input)~="Vector3" then neutral("native-input") return end
         native=input
         local b=basis()
@@ -432,7 +432,7 @@ function Evade.mount(hub)
             controllerOwned=self.restore~=nil}
     end
     scope:connect(S.Input.InputBegan,function(input,processed)
-        if processed or input.KeyCode~=Enum.KeyCode.Q or self.down or not focusReady() then return end
+        if input.KeyCode~=Enum.KeyCode.Q or self.down or not focusReady() then return end
         self.down=true self.nextAt=0 self.stats.holds+=1
         self.statusText="Preparing movement" emit(self.statusText)
     end)

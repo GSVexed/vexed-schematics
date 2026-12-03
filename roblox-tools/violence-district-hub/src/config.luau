@@ -16,7 +16,7 @@ local defaults = {
     assist = {gun = false, flashlight = false, skillCheck = false, pallet = false, parry = false,
         fastVault = false, noFall = false, haste = false, shieldSteer = true, shieldGuide = true,
         shieldCharge = true, shieldChargeSeconds = 1.5, shieldMotion = true,
-        abyssCrouch = true, radius = 240},
+        abyssCrouch = true, adaptiveEvade = true, radius = 240},
     camera = {zoom = false, zoomDistance = 100000, fov = false, fovValue = 80, preserveAim = true},
 }
 function Config.defaults() return clone(defaults) end
