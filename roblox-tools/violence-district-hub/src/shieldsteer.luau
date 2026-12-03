@@ -3,6 +3,7 @@
 -- No generated input/remote, targeting, teleport or contact-volume changes.
 local ShieldSteer={}
 local function flat(v) return Vector3.new(v.X,0,v.Z) end
+local function number(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
 -- Physical collision detection is game-owned. No anticipatory wall raycast:
 -- forward speed and bounded manual turning remain available in corridors,
 -- next to walls, and until a matched native stop closes the rush.
@@ -17,13 +18,17 @@ function ShieldSteer.mount(hub)
             barObservations=0,barFound=0,lastAge=0,lastBarScale=0,
             lastErrorDegrees=0,lastBaseSpeed=0,lastRequestedSpeed=0,
             stalledMovementObservations=0,preCollisionSpeedSuppression=0,
-            emergencyTurnCorrections=0}}
+            emergencyTurnCorrections=0,nativeHeadingUnavailable=0}}
 
     -- Restore the original speed magnitude only when our last write is still
     -- the current vector. Never overwrite newer native velocity updates.
     local function clearCorrection(restore)
         local constraint=self.velocity
         local a=self.ownerAttempt
+        if restore and a and hub.shieldCharge then
+            local _,state=hub.shieldCharge:readNativeHeading(a,self.root,os.clock())
+            restore=state=="native-controller-ready" or state=="waiting-for-native-controller"
+        end
         if restore and a and not a.ended and not self.serverStopped and self.active
             and a.character==hub.player.Character and constraint and constraint.Parent
             and self.lastApplied and self.nativeSpeed then
@@ -53,6 +58,7 @@ function ShieldSteer.mount(hub)
         finish("new-server-accepted-attempt",false)
         self.ownerAttempt=attempt
         self.serverStopped,self.serverStopAt=false,nil
+        self.intent,self.intentRoot,self.intentAt=nil,nil,nil
         if hub.shieldHoming then hub.shieldHoming:onAccepted(attempt,now) end
         self.nextSearch,self.lastStep=0,now
     end
@@ -69,6 +75,21 @@ function ShieldSteer.mount(hub)
         -- A restoration write here can revive stale native motion. Discard the
         -- correction ownership synchronously; native cleanup owns the stop.
         finish("server-stop:"..tostring(reason),false)
+    end
+    function self:captureIntent(now)
+        local character=hub.player.Character
+        local a=hub.shieldCharge and hub.shieldCharge.rush
+        local root=character and character:FindFirstChild("HumanoidRootPart")
+        local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+        if not hub.active or not a or a.ended or not a.ackAt or a.character~=character
+            or not root or not humanoid then
+            self.intent,self.intentRoot,self.intentAt=nil,nil,nil return
+        end
+        local input=humanoid.MoveDirection
+        if not number(input.X) or not number(input.Y) or not number(input.Z) then
+            self.intent,self.intentRoot,self.intentAt=nil,nil,nil return
+        end
+        self.intent,self.intentRoot,self.intentAt=flat(input),root,now
     end
     -- Observe the game's *real* shield GUI. Don't make this progress bar
     -- faster unless a shortened stun-ready time is actually server-accepted.
@@ -139,12 +160,13 @@ function ShieldSteer.mount(hub)
             end
             if now<self.nextSearch then return end
             self.nextSearch=now+.06
-            if not found or not found:IsA("LinearVelocity")
+            if not found or found==a.preexistingVelocity or not found:IsA("LinearVelocity")
                 or found.RelativeTo~=Enum.ActuatorRelativeTo.World
                 or found.VelocityConstraintMode~=Enum.VelocityConstraintMode.Vector then
                 hub:cover("shieldSteer","waiting-for-native-rush") return
             end
             a.constraint=found
+            a.constraintObservedAt=a.constraintObservedAt or now
             self.velocity,constraint=found,found
             self.active=true self.stats.rushes+=1
             self.rushSince=a.ackAt
@@ -171,7 +193,14 @@ function ShieldSteer.mount(hub)
         local native=constraint.VectorVelocity
         local horizontal=flat(native)
         local observedSpeed=horizontal.Magnitude
-        if observedSpeed<9 or observedSpeed>25 then
+        local nativeHeading,nativeState=hub.shieldCharge:readNativeHeading(a,root,now)
+        if nativeState=="native-impact-pause" or nativeState=="native-controller-ended"
+            or nativeState=="native-ownership-ended" then
+            clearCorrection(false)
+            if hub.shieldHoming then hub.shieldHoming:suspend("NATIVE RUSH PAUSED") end
+            hub:cover("shieldSteer",nativeState) return
+        end
+        if not number(observedSpeed) or not number(native.Y) or observedSpeed<9 or observedSpeed>25 then
             clearCorrection(false) return -- native cooldown / anomalous movement
         end
         -- A low physical speed against a wall is diagnostic only.
@@ -208,24 +237,28 @@ function ShieldSteer.mount(hub)
         end
         local baseSpeed=self.nativeSpeed or observedSpeed
         local charged=self.charge
-        local desired=flat(humanoid.MoveDirection)
-        if desired.Magnitude<.2 then
-            local camera=S.Workspace.CurrentCamera
-            if camera and camera.CameraType~=Enum.CameraType.Scriptable then
-                desired=flat(camera.CFrame.LookVector)
-            end
-        end
+        -- Rush consumes MoveDirection with Humanoid:Move(zero). Read the
+        -- pre-Rush sample, including a genuine zero when WASD is released.
+        -- Camera movement alone must never countersteer native manual input.
+        local desired=self.intentRoot==root and self.intentAt and now>=self.intentAt
+            and now-self.intentAt<=.12 and self.intent or flat(humanoid.MoveDirection)
         if desired.Magnitude<.05 then desired=horizontal end
-        local guided=hub.shieldHoming and hub.shieldHoming:direction(root,now,baseSpeed)
+        local guided=nativeHeading and hub.shieldHoming and hub.shieldHoming:direction(root,now,baseSpeed)
+        if not nativeHeading and qHeld and hub.shieldHoming then
+            self.stats.nativeHeadingUnavailable+=1
+            hub.shieldHoming:suspend("WAITING FOR NATIVE CONTROLLER")
+        end
         if guided then desired=guided end
-        local current,target=horizontal.Unit,desired.Unit
+        if not number(desired.Magnitude) or desired.Magnitude<.05 then desired=horizontal end
+        local current,target=nativeHeading or horizontal.Unit,desired.Unit
         local dot=math.clamp(current:Dot(target),-1,1)
         local yaw=math.acos(dot)
         -- Keep manual turning active even for 90-180 degree escape input.
         -- Bounded rotational velocity avoids instantaneous reversals and
         -- never uses physical wall proximity to reduce steering.
         local emergency=yaw>=math.rad(32)
-        local autoRate=hub.cfg.assist.shieldHomingTurnRate or 160
+        local configuredRate=hub.cfg.assist.shieldHomingTurnRate
+        local autoRate=number(configuredRate) and math.clamp(configuredRate,80,240) or 160
         if guided and hub.shieldHoming and type(hub.shieldHoming.distance)=="number" then
             local distance=hub.shieldHoming.distance
             if distance<18 then autoRate=math.min(240,autoRate*1.25)
@@ -235,7 +268,7 @@ function ShieldSteer.mount(hub)
             (emergency and (charged and 36 or 32) or (charged and 24 or 20)))
         local heading=current
         local turned=false
-        if yaw>=math.rad(.75) and dt>0 then
+        if nativeHeading and yaw>=math.rad(.75) and dt>0 then
             local crossY=current.Z*target.X-current.X*target.Z
             if math.abs(crossY)>.0001 then
                 self.lastTurnSign=crossY>0 and 1 or -1
@@ -250,7 +283,6 @@ function ShieldSteer.mount(hub)
             if rotated.Magnitude>.1 then
                 heading=rotated.Unit
                 turned=true
-                if emergency then self.stats.emergencyTurnCorrections+=1 end
             end
         end
 
@@ -282,32 +314,57 @@ function ShieldSteer.mount(hub)
         -- onServerStop irrevocably revokes both corrections; a separate,
         -- attempt-owned cleanup handles any stale post-stop native velocity.
         if not turned and math.abs(boosted-observedSpeed)<.025 then return end
-        local proposed=heading*boosted+Vector3.new(0,native.Y,0)
+        -- The native render loop applies its private heading to root facing,
+        -- collision sweeps and velocity together. Keep this frame's velocity
+        -- on its already-rendered course; never introduce sideways drift by
+        -- writing the next heading into velocity ahead of the native body.
+        local proposed=horizontal.Unit*boosted+Vector3.new(0,native.Y,0)
         -- Revalidate at the final write site. A stopped attempt never writes,
         -- including restoration paths and delayed constraint discovery.
         if a.ended or self.serverStopped or self.ownerAttempt~=a or a.constraint~=constraint then return end
-        local ok=pcall(function() constraint.VectorVelocity=proposed end)
-        if not ok then
-            self.stats.failedWrites+=1
-            clearCorrection(false)
-            hub:cover("shieldSteer","write-unavailable")
-            return
+        if turned then
+            local wrote,reason=hub.shieldCharge:writeNativeHeading(a,root,heading,nativeHeading,now)
+            if not wrote then
+                hub:cover("shieldSteer",reason) return
+            end
+            self.stats.turnCorrections+=1
+            if emergency then self.stats.emergencyTurnCorrections+=1 end
         end
-        self.lastApplied=proposed
-        if turned then self.stats.turnCorrections+=1 end
-        if math.abs(boosted-observedSpeed)>.025 then self.stats.speedCorrections+=1 end
+        if math.abs(boosted-observedSpeed)>.025 then
+            if a.ended or self.serverStopped or self.ownerAttempt~=a
+                or a.constraint~=constraint or constraint.Parent~=root
+                or root:FindFirstChild("RushVelocity")~=constraint then return end
+            local ok=pcall(function() constraint.VectorVelocity=proposed end)
+            if not ok then
+                self.stats.failedWrites+=1
+                clearCorrection(false)
+                hub:cover("shieldSteer","write-unavailable")
+                return
+            end
+            self.lastApplied=proposed
+            self.stats.speedCorrections+=1
+        end
         self.stats.lastErrorDegrees,self.stats.lastBaseSpeed,self.stats.lastRequestedSpeed=math.deg(yaw),baseSpeed,boosted
-        hub:cover("shieldSteer",guided and "q-homing-killer" or "manual-course-adjustment")
+        hub:cover("shieldSteer",guided and "q-homing-killer"
+            or nativeHeading and "manual-course-adjustment" or "native-forward-only")
         if now>=self.nextLog then
             self.nextLog=now+1.75
             hub:record("shield.manual-turn",{nativeSpeed=baseSpeed,requestedSpeed=boosted,
-                errorDegrees=math.deg(yaw),addedDegrees=math.deg(math.min(yaw,rate*dt)),
+                errorDegrees=math.deg(yaw),addedDegrees=turned and math.deg(math.min(yaw,rate*dt)) or 0,
                 physicalSpeed=flat(root.AssemblyLinearVelocity).Magnitude,
                 charged=charged,qHoming=guided~=nil,
+                nativeHeadingSynchronized=turned,nativeControllerAvailable=nativeHeading~=nil,
                 lockTarget=guided and hub.shieldHoming.targetName or nil,
                 rampTarget=hub.cfg.assist.shieldMotion and 3 or 4,
                 rampCorrectedSpeed=rampCorrectedSpeed,source="native-RushVelocity"},false)
         end
+    end
+    if S.Run and type(S.Run.BindToRenderStep)=="function" then
+        local intentName="VexedVD_ShieldIntent"
+        S.Run:BindToRenderStep(intentName,Enum.RenderPriority.Character.Value,function()
+            self:captureIntent(os.clock())
+        end)
+        scope:add(function() S.Run:UnbindFromRenderStep(intentName) end)
     end
     scope:add(function() finish("unload",true) self.ownerAttempt=nil end)
     return self

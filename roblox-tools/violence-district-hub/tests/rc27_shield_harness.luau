@@ -138,10 +138,33 @@ local function constraint(root,speed)
 end
 local guardConstants={"clock","FireServer","charge","startup","transition","loop","Back","Out","Set","IsPlaying","Stop","Play"}
 local renderConstants={"VectorVelocity","AssemblyAngularVelocity","charged","MoveDirection","clock","Raycast","Terrain",
-    "FireServer","task","delay","GetValue","AdjustSpeed",3}
+    "FireServer","task","delay","GetValue","AdjustSpeed","CFrame","lookAt","Angles",3}
 local cueConstants={"Clone","Frame","element","UIGradient","Offset","Create","TweenInfo","Play"}
 local stopConstants={"RushVelocity","RushAttachment","overridelookscript","Destroy","charged","wall","killerstun"}
 local function copy(t) local c={} for k,v in pairs(t) do c[k]=v end return c end
+-- The native renderer owns its heading separately from VectorVelocity.
+-- Fixture callers choose when to render so tests can detect one-frame
+-- sideways drift or a correction overwritten by the next native render.
+local function nativeRenderer(hub,character,root,velocity,sequence,speed)
+    local remotes=hub.S.Replicated.children.Remotes.children.Items.children["Riot Shield"]
+    local upvalues={[1]=true,[2]=root,[5]=velocity,[8]=4,[9]=10,[10]=17,[12]=3,[15]=22,
+        [16]=character.children.Humanoid,[17]=root.CFrame.LookVector,
+        [28]=remotes.children.WallContact,[29]=character,[30]=sequence}
+    local render=function()
+        if not upvalues[1] or velocity.Parent~=root then return end
+        if upvalues[4] then velocity.VectorVelocity=Vector3.new(0,0,0) return end
+        root.CFrame={LookVector=upvalues[17]}
+        velocity.VectorVelocity=upvalues[17]*speed
+    end
+    introspection[render]={source="RiotShieldClient",constants=renderConstants,upvalues=upvalues}
+    hub.heap[#hub.heap+1]=render
+    local now=math.max(clock,hub.shieldCharge.rush.ackAt+.001)
+    hub.shieldCharge:observeConstraint(now)
+    hub.shieldCharge.scanHeap=nil hub.shieldCharge.scanRequested=true
+    hub.shieldCharge.nextGc=0 hub.shieldCharge.nextSlice=0
+    hub.shieldCharge:patchNativeClosures(now)
+    return render,upvalues
+end
 
 check(ShieldMotion.stopReason("wall")=="wall","native wall reason preserved")
 check(ShieldMotion.stopReason("future-native-reason")=="future-native-reason","new native reason preserved")
@@ -191,6 +214,10 @@ hub.shieldSteer:step(clock)
 check(data.writes==0 and hub.shieldSteer.stats.rushes==0,"unaccepted native constraint never corrected")
 clock=1.1
 check(hub.shieldCharge:onResult(true,50,char,1,clock),"fresh request accepted")
+-- Native startRushVisual removes an existing coast then creates a fresh
+-- constraint only after this matching acceptance.
+c:Destroy()
+c,data=constraint(root,10)
 clock=1.14 hub.shieldSteer:step(clock)
 check(data.writes>0 and hub.shieldSteer.stats.rushes==1,"accepted attempt owns first native constraint")
 local writes=data.writes
@@ -229,7 +256,7 @@ check(status.requestedBurstSeconds==4 and status.burstVerifiedByServer==false,"r
 check(status.burstEvidence=="server-stop-too-early","too-short burst status is explicit")
 
 local testHub,testChar,testRoot,testCharge,testWall,testTween=makeHub()
-local native,nativeData=constraint(testRoot,10)
+local native,nativeData
 local guardFn=function() return "guard" end
 local renderFn=function() return "render" end
 local cueFn=function() return "cue" end
@@ -251,6 +278,8 @@ introspection[stopFn]={source="RiotShieldClient",constants=stopConstants,upvalue
 testHub.heap={guardFn,renderFn,cueFn,stopFn}
 clock=100 testHub.shieldCharge:onOutgoing("rush",{testChar,3})
 testHub.shieldCharge:onResult(true,50,testChar,3,100.05)
+native,nativeData=constraint(testRoot,10)
+introspection[renderFn].upvalues[5]=native
 clock=100.1 testHub.shieldSteer:step(clock)
 testHub.shieldCharge:patchNativeClosures(clock)
 check(introspection[guardFn].upvalues[5]==1.5 and introspection[guardFn].upvalues[8]==3,"real patch changes gate without contaminating attempt serial")
@@ -349,15 +378,16 @@ end
 clock=610 safetyHub.shieldCharge:onOutgoing("rush",{safetyChar,12})
 safetyHub.shieldCharge:onResult(true,50,safetyChar,12,610.05)
 local dangerConstraint,dangerData=constraint(safetyRoot,17)
+local _,dangerRenderer=nativeRenderer(safetyHub,safetyChar,safetyRoot,dangerConstraint,12,17)
 -- Even with a wall straight ahead, keep forward assistance and directional
 -- correction while the game still owns an acknowledged, running rush.
 safetyChar.children.Humanoid.MoveDirection=Vector3.new(1,0,0)
 clock=610.12 safetyHub.shieldSteer:step(clock)
 check(wallQueries==0 and dangerData.writes>0,
     "no pre-impact wall raycast may disable forward speed or emergency steering")
-check(dangerConstraint.VectorVelocity.X>0
+check(dangerRenderer[17].X>0 and dangerConstraint.VectorVelocity.X==0
     and dangerConstraint.VectorVelocity.Magnitude>17,
-    "manual sharp turn and boosted forward magnitude survive approaching a wall")
+    "manual turn reaches native body heading without premature sideways velocity at a wall")
 local beforeBoost=dangerConstraint.VectorVelocity.Magnitude
 safetyRoot.AssemblyLinearVelocity=Vector3.new(0,0,-1)
 clock=610.70 safetyHub.shieldSteer:step(clock)
@@ -376,6 +406,7 @@ local reverseHub,reverseChar,reverseRoot=makeHub()
 clock=620 reverseHub.shieldCharge:onOutgoing("rush",{reverseChar,13})
 reverseHub.shieldCharge:onResult(true,50,reverseChar,13,620.05)
 local reverseConstraint,reverseData=constraint(reverseRoot,17)
+nativeRenderer(reverseHub,reverseChar,reverseRoot,reverseConstraint,13,17)
 reverseChar.children.Humanoid.MoveDirection=Vector3.new(0,0,1)
 clock=620.13 reverseHub.shieldSteer:step(clock)
 check(reverseData.writes>0 and reverseHub.shieldSteer.stats.emergencyTurnCorrections>0,
@@ -420,7 +451,7 @@ slowHum.WalkSpeed=2
 slowHum.MoveDirection=Vector3.new(0,0,-1)
 independentRoot.AssemblyLinearVelocity=Vector3.new(0,0,-1)
 clock=801.2 independentHub.shieldCharge:observePostStopSlow(clock)
-clock=801.85 independentHub.shieldCharge:observePostStopSlow(clock)
+for i=1,6 do clock=801.2+i*.11 independentHub.shieldCharge:observePostStopSlow(clock) end
 check(independentHub.shieldCharge.postStopSlowReports==1,
     "walking slowly after a matched stop receives a shield-specific observation")
 clock=802.2 independentHub.shieldCharge:observePostStopSlow(clock)
@@ -555,9 +586,13 @@ check(reverseHorizon<=.045 and reversed.X<killerRoot.Position.X,
 clock=850.20 qHub.shieldCharge:onOutgoing("rush",{qChar,71})
 qHub.shieldCharge:onResult(true,50,qChar,71,850.25)
 local qNative,qData=constraint(qRoot,17)
+local qRender,qNativeState=nativeRenderer(qHub,qChar,qRoot,qNative,71,17)
 clock=850.32 qHub.shieldSteer:step(clock)
-check(qData.writes>0 and qNative.VectorVelocity.X>0,
-    "Q steers accepted native shield towards killer without cancelling forward boost")
+check(qData.writes>0 and qNativeState[17].X>0 and qNative.VectorVelocity.X==0,
+    "Q steers native body heading while forward boost stays on rendered course")
+qRender()
+check(qNative.VectorVelocity.X>0 and qRoot.CFrame.LookVector.X>0,
+    "next native renderer applies Q heading to velocity and facing together")
 check(qHub.shieldHoming:status().tracking and not qHub.shieldHoming:status().carrying,
     "Q acquires killer when they are NOT carrying anyone")
 killerChar.attrs.IsCarrying=true

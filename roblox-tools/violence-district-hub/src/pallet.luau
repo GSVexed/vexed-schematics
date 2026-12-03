@@ -13,8 +13,8 @@ function Pallet.decide(s)
     for _,key in ipairs(decisionNumbers) do
         if not finite(s[key]) then return false,"invalid-timing" end
     end
+    if s.steadyFor~=nil and (not finite(s.steadyFor) or s.steadyFor<0) then return false,"invalid-timing" end
     if s.delay<0 or s.delay>.8 or s.hx<=0 or s.hz<=0 then return false,"invalid-timing" end
-    if s.reversed then return false,"feint-reversal" end
     local inside = math.abs(s.x) <= s.hx and math.abs(s.z) <= s.hz
     local enter,leave = 0,math.clamp(s.delay+.15,.32,.7)
     for _,axis in ipairs({{s.x,s.vx,s.hx},{s.z,s.vz,s.hz}}) do
@@ -28,6 +28,19 @@ function Pallet.decide(s)
     end
     local stable = s.confidence >= .72 and not s.reversed
     local deep = math.abs(s.x) < s.hx-.35 and math.abs(s.z) < s.hz-.35
+    -- A reversal invalidates the projected approach, but must not suppress a
+    -- newly observed close swing after the killer has actually re-entered.
+    -- Current deep occupancy, a settled heading and closing motion are required;
+    -- a shallow edge or an outside prediction never bypasses the feint guard.
+    if s.reversed then
+        if deep and s.attacking and s.facing and s.confidence>=.85 and s.history>=.12
+            and finite(s.steadyFor) and s.steadyFor>=.06 and s.insideFor>=.03
+            and s.distance<=6 and s.height<=3 and finite(s.relativeClosing) and s.relativeClosing>=2
+            and finite(s.hitTime) and s.hitTime<=.15 and leave>=.07 then
+            return true,"recommitted-close-attack",{enter=enter,leave=leave,delay=s.delay,hitTime=s.hitTime}
+        end
+        return false,"feint-reversal"
+    end
     -- In the rc24 trade the pallet dropped in 63ms but damage resolved
     -- 217ms after request and stun only at 418ms. Request earlier whenever
     -- an actually attacking killer approaches the legitimate native footprint.
@@ -44,6 +57,21 @@ function Pallet.decide(s)
             distance=s.distance,relativeClosing=s.relativeClosing,
             hitTime=s.hitTime}
     end
+    -- The rc33 trade had no replicated attack cue when requested: damage was
+    -- observed 149 ms later, before the stun observation at 175 ms. A close,
+    -- sustained fast approach therefore gets a bounded 60 ms lead even without
+    -- the animation. Require an actual lane crossing and enough occupancy;
+    -- motion toward the survivor alone is not a pallet contact prediction.
+    local closeCommitment=not inside and stable and s.facing and s.history>=.18 and s.confidence>=.82
+        and (s.steadyFor==nil or s.steadyFor>=.09)
+        and s.height<=3.2 and s.distance<=11 and s.speed>=14
+        and finite(s.relativeClosing) and s.relativeClosing>=12 and s.delay<=.4
+        and finite(enter) and enter>0 and enter<=s.delay+.06
+        and leave-enter>=.09 and leave>=s.delay+.025
+    if closeCommitment then
+        return true,"committed-closing-early-prearm",{enter=enter,leave=leave,delay=s.delay,confidence=s.confidence,
+            distance=s.distance,relativeClosing=s.relativeClosing,lead=.06}
+    end
     -- A fixed 160 ms entry horizon was shorter than the measured drop delay
     -- at higher ping, making the useful early contact window unreachable.
     local horizon=math.clamp(s.delay+.06,.16,.45)
@@ -53,6 +81,13 @@ function Pallet.decide(s)
     -- near an edge. The leave-time test still requires occupancy at impact.
     local settled = stable and s.confidence >= .85 and s.history >= .12
     local credible = (inside and (deep or s.insideFor >= .05 or settled)) or predictive
+    -- The other rc33 drop was a distant, non-attacking outside projection and
+    -- produced no observed stun. Keep that speculative path within a contact
+    -- distance scaled by the native windup; real overlap and observed attacks
+    -- continue through their own checks.
+    if not inside and not s.attacking and s.distance>math.clamp(7+s.speed*s.delay,11,13) then
+        return false,"waiting-for-committed-contact"
+    end
     local window = credible and s.delay >= enter+.015 and s.delay <= leave-.025
     if inside and s.speed < .4 and deep then window = s.delay < .6 end
     local beforeHit = not s.attacking or s.hitTime == nil or s.delay+.025 < s.hitTime
@@ -110,7 +145,8 @@ end
 function Pallet.mount(hub)
     local S,scope = hub.S,hub.scope:child()
     local self = {scope = scope,next = 0,nextCandidate = 0,history = {},cooldown = setmetatable({},{__mode="k"}),
-        extensionRejected = setmetatable({},{__mode="k"}),latencies={drop={},stun={},reaction={}},ping = .06,nextPing = 0,held = false,stats = {requests = 0,accepted = 0,rejected = 0,stuns = 0,trades = 0},remoteScopes = {}}
+        extensionRejected = setmetatable({},{__mode="k"}),rejections = setmetatable({},{__mode="k"}),press = 0,
+        latencies={drop={},stun={},reaction={}},ping = .06,nextPing = 0,held = false,stats = {requests = 0,accepted = 0,rejected = 0,stuns = 0,trades = 0},remoteScopes = {}}
     local function record(kind,data,important) hub:record("pallet."..kind,data,important) end
     function self:mountModules()
         if not hub:roundActive() then return end
@@ -134,15 +170,27 @@ function Pallet.mount(hub)
         -- is observed separately. No global reach patch or survivor relocation.
         ctx.proximity.findBestPalletDropPoint = function(proximity,radius,preferred)
             ctx.extraReach = false
-            local ordinary = nativeFind(proximity,radius,preferred)
-            if ordinary then return ordinary end
             local base = self.config and self.config.TRAVERSAL_DETECTION_RADIUS or 5
+            local ordinary = nativeFind(proximity,radius,preferred)
+            if ordinary then
+                -- The native preferred-side fallback accepts points beyond its
+                -- initial search radius. Preserve the origin of an expanded
+                -- candidate through the final/native rechecks so a refusal
+                -- still disables that extension for this pallet.
+                local inherited=ctx.extendedPoint==ordinary and (ordinary.Position-root.Position).Magnitude>base
+                if inherited then
+                    local model=ordinary.Parent
+                    if model and model.Name=="Intact" then model=model.Parent end
+                    if self.extensionRejected[model] then return nil end
+                else ctx.extendedPoint=nil end
+                ctx.extraReach=inherited return ordinary
+            end
             local expanded = nativeFind(proximity,base+1,preferred)
             if not expanded or (expanded.Position-root.Position).Magnitude > base+1 then return nil end
             local model = expanded.Parent
             if model and model.Name == "Intact" then model = model.Parent end
             if not model or self.extensionRejected[model] then return nil end
-            ctx.extraReach = true return expanded
+            ctx.extendedPoint,ctx.extraReach = expanded,true return expanded
         end
         self.ctx = ctx return ctx
     end
@@ -167,11 +215,11 @@ function Pallet.mount(hub)
     scope:connect(S.Input.InputBegan,function(input,processed)
         if input.UserInputType == Enum.UserInputType.MouseButton1 then
             self.held = not processed and not hub.cfg.menuVisible
-            if self.held then self.next = 0 end
+            if self.held then self.next = 0 self.press+=1 end
             record("armed-input",{held=self.held,processed=processed==true},false)
         end
     end)
-    scope:connect(S.Input.InputEnded,function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 then self.held = false self.rejectedUntilRelease = nil end end)
+    scope:connect(S.Input.InputEnded,function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 then self.held = false end end)
     scope:connect(S.Input.WindowFocusReleased,function() self.held = false end)
     local function modelFor(point)
         local node = point and point.Parent
@@ -203,14 +251,43 @@ function Pallet.mount(hub)
         end
         if not best then return nil end
         local old = self.history[best.character]
-        local velocity = vector(best.root.AssemblyLinearVelocity) and flat(best.root.AssemblyLinearVelocity) or Vector3.new()
+        if not vector(best.root.Position) then return nil end
+        local nativeVelocity = vector(best.root.AssemblyLinearVelocity) and flat(best.root.AssemblyLinearVelocity) or nil
+        local velocity = nativeVelocity or Vector3.new()
         if velocity.Magnitude>65 then return nil end
-        local reversed,confidence,history = false,.4,0
+        local reversed,confidence,history,steadyFor = false,.4,0,0
         if old and now-old.at <= .2 and now > old.at then
-            local measured = flat(best.root.Position-old.position)/(now-old.at)
-            if measured.Magnitude <= 65 then
-                velocity = velocity.Magnitude < .1 and measured or velocity:Lerp(measured,.4)
+            local dt=now-old.at
+            local moved=flat(best.root.Position-old.position).Magnitude>.02
+            if moved then old.movedAt=now end
+            -- Position replication can arrive in 50-ms batches while this
+            -- controller runs at 60 Hz. Blending each frame's zero/burst delta
+            -- with native velocity manufactured brakes, accelerations and low
+            -- confidence. Measure displacement over a real sampling window and
+            -- keep valid native velocity as the primary direction/speed signal.
+            local sampleAt,samplePosition=old.sampleAt or old.at,old.samplePosition or old.position
+            local span=now-sampleAt
+            local measured,discontinuous
+            discontinuous=flat(best.root.Position-old.position).Magnitude>math.max(6,65*dt)
+            if span>=.05 and (moved or span>=.12) then
+                measured=flat(best.root.Position-samplePosition)/span
+                old.sampleAt,old.samplePosition=now,best.root.Position
+                if measured.Magnitude>65 then measured=nil discontinuous=true end
+            end
+            local inconsistent=false
+            if measured then
+                if not nativeVelocity then velocity=measured
+                elseif nativeVelocity.Magnitude<.1 and measured.Magnitude>1 then
+                    velocity=measured inconsistent=true
+                elseif nativeVelocity.Magnitude>1 and measured.Magnitude>1
+                    and nativeVelocity.Unit:Dot(measured.Unit)<.25 then
+                    inconsistent=true
+                end
+            end
+            if nativeVelocity or measured then
                 reversed = velocity.Magnitude > 1 and old.velocity.Magnitude > 1 and velocity.Unit:Dot(old.velocity.Unit) < .25
+                if inconsistent and measured and measured.Magnitude>1 and old.velocity.Magnitude>1
+                    and measured.Unit:Dot(old.velocity.Unit)<.25 then reversed=true end
                 if reversed then old.reversalUntil = now+.22 end
                 local variance = (velocity-old.velocity).Magnitude
                 confidence = math.clamp(1-variance/18,.1,1)
@@ -221,14 +298,26 @@ function Pallet.mount(hub)
                 if not reversed and before>=2 and after>=before and velocity.Unit:Dot(old.velocity.Unit)>=.97 then
                     confidence = math.max(confidence,math.clamp(1-(after-before)/math.max(after*3,1),.1,.94))
                 end
-                history = math.min(.5,old.history+now-old.at)
+                if inconsistent or (velocity.Magnitude>1 and now-(old.movedAt or old.at)>.14) then confidence=math.min(confidence,.4) end
+                history = math.min(.5,old.history+dt)
+                if not reversed and confidence>=.72 then steadyFor=math.min(.5,(old.steadyFor or 0)+dt) end
+            end
+            if discontinuous then
+                -- A position correction/teleport is not evidence of traversal
+                -- into the pallet. Restart confidence rather than pairing its
+                -- new position with the old, still-replicated velocity.
+                reversed,confidence,history,steadyFor=true,.1,0,0
+                old.reversalUntil,old.sampleAt,old.samplePosition=now+.22,now,best.root.Position
             end
         end
         best.velocity,best.reversed,best.confidence,best.history,best.distance = velocity,reversed or (old and now<(old.reversalUntil or 0)) or false,confidence,history,bestDistance
+        best.steadyFor=steadyFor
         if self.historyCharacter and self.historyCharacter~=best.character then self.history[self.historyCharacter]=nil end
         self.historyCharacter=best.character
         old=old or {} self.history[best.character]=old
-        old.at,old.position,old.velocity,old.history=now,best.root.Position,velocity,history
+        old.sampleAt,old.samplePosition=old.sampleAt or now,old.samplePosition or best.root.Position
+        old.movedAt=old.movedAt or now
+        old.at,old.position,old.velocity,old.history,old.steadyFor=now,best.root.Position,velocity,history,steadyFor
         best.attackCue=Pallet.cue(best.character)
         best.attacking,best.holding,best.stunned,best.cue=best.attackCue.attacking,best.attackCue.holding,best.attackCue.stunned,best.attackCue.id
         return best
@@ -251,7 +340,22 @@ function Pallet.mount(hub)
     end
     function self:estimate(ctx,point,enemy,now)
         local model = modelFor(point)
-        if not model or model == self.rejectedUntilRelease or not upright(model) or (self.cooldown[model] or 0) > now then return nil end
+        if not model or not upright(model) or (self.cooldown[model] or 0) > now then return nil end
+        local rejected=self.rejections[model]
+        if rejected and rejected.press==self.press then
+            if rejected.failures>=2 then return nil end
+            if rejected.reason=="native-action-did-not-start" then
+                if now-rejected.at<.35 then return nil end
+            else
+                -- A server refusal may recover after moving to a valid side or
+                -- back into ordinary reach. Time alone never repeats it, and
+                -- one press permits at most one corrected-geometry retry.
+                local radius=self.config and self.config.TRAVERSAL_DETECTION_RADIUS or 5
+                local corrected=point~=rejected.point or rejected.position
+                    and flat(ctx.humanoidRootPart.Position-rejected.position).Magnitude>=.75
+                if not corrected or (point.Position-ctx.humanoidRootPart.Position).Magnitude>radius then return nil end
+            end
+        end
         local box = model:FindFirstChild("hitbox")
         if not box or not box:IsA("BasePart") or box.Size.X > 24 or box.Size.Z > 24 or box.Size.Y > 18 then return nil end
         local localPosition = box.CFrame:PointToObjectSpace(enemy.root.Position)
@@ -273,6 +377,9 @@ function Pallet.mount(hub)
             if ok and finite(base) and finite(boost) and base>0 and boost>0 then speed = math.clamp(base*boost,1,40) end
         end
         local config = self.config or {}
+        -- Keep the estimate tied to native windup + ping. Observed stun latency
+        -- also includes when the killer enters, so sparse outcome samples are
+        -- diagnostics, not a reliable learned transport/arming delay.
         local delay = math.max(approach/speed-math.max(config.PALLET_DROP_LEAD or .15,(config.PALLET_DROP_START_RADIUS or 2)/speed),0)
             +(config.PALLET_STUN_ARM or .1)+self.ping+.035
         local toOwn = flat(ctx.humanoidRootPart.Position-enemy.root.Position)
@@ -285,7 +392,7 @@ function Pallet.mount(hub)
         local hitTime = enemy.attacking and facing and math.max(0,(enemy.distance-5.5)/math.max(closing,1)) or nil
         local state = {available = true,x = localPosition.X,z = localPosition.Z,vx = localVelocity.X,vz = localVelocity.Z,hx = hx,hz = hz,
             height = math.abs(enemy.root.Position.Y-ctx.humanoidRootPart.Position.Y),maxHeight = 3.5,delay = delay,
-            confidence = enemy.confidence,reversed = enemy.reversed,history = enemy.history,speed = enemy.velocity.Magnitude,
+            confidence = enemy.confidence,reversed = enemy.reversed,history = enemy.history,steadyFor=enemy.steadyFor,speed = enemy.velocity.Magnitude,
             ownVelocity = ownVelocity,relativeClosing = closing,windupSpeed = speed,holding = enemy.holding,
             insideFor = now-(self.insideAt or now),attacking = enemy.attacking,facing = facing,distance = enemy.distance,hitTime = hitTime}
         local drop,reason,window = Pallet.decide(state)
@@ -299,6 +406,14 @@ function Pallet.mount(hub)
         local attempt = self.pending if not attempt then return end
         if hub.player.Character ~= attempt.character then self:finishAttempt("character-changed") return end
         if not attempt.model.Parent then self:finishAttempt("target-removed") return end
+        local controller=hub.assist and hub.assist.controller
+        if attempt.started and attempt.script and not attempt.script:GetAttribute("isDroppingPallet")
+            and not (controller and controller.character==attempt.character and controller.isDroppingPallet)
+            and not (attempt.root and attempt.root:HasTag("doing action")) then
+            if hub.actionOwner==attempt.owner then
+                hub.actionOwner=nil record("native-action-ended",{id=attempt.id,elapsed=now-attempt.at},false)
+            end
+        end
         local health = attempt.humanoid.Health
         if health < attempt.health then
             attempt.damage,attempt.damageAt=true,attempt.damageAt or now
@@ -319,8 +434,13 @@ function Pallet.mount(hub)
     end
     function self:finishAttempt(reason)
         local a = self.pending if not a then return end self.pending = nil
-        if hub.actionOwner and hub.actionOwner.kind=="pallet" then hub.actionOwner=nil end
-        if not a.dropped then self.rejectedUntilRelease = a.model end
+        if a.owner and hub.actionOwner==a.owner then hub.actionOwner=nil end
+        if not a.dropped and (reason=="rejected" or reason=="native-action-did-not-start" or reason=="observation-complete") then
+            local previous=self.rejections[a.model]
+            local failures=previous and previous.press==a.press and previous.failures or 0
+            self.rejections[a.model]={at=os.clock(),press=a.press,failures=failures+1,reason=reason,point=a.point,position=a.positionAtRequest}
+            if reason=="native-action-did-not-start" then self.cooldown[a.model]=os.clock()+.35 end
+        elseif a.dropped then self.rejections[a.model]=nil end
         local outcome = a.dropped and (a.stun and (a.damage and "stun-with-damage" or a.recentDamage and "stun-after-recent-damage" or "stun-no-damage-observed") or "drop-stun-unconfirmed") or "drop-unconfirmed"
         if a.stun and a.dropped then self.stats.stuns += 1 if a.damage then self.stats.trades += 1 end end
         local function sample(kind,value)
@@ -347,8 +467,12 @@ function Pallet.mount(hub)
                 local observer = scope:child() self.remoteScopes[name] = {remote = remote,scope = observer}
                 observer:connect(remote.OnClientEvent,function(...)
                     local args = table.pack(...) local a = self.pending if not a then return end
+                    if not a.id and a.script then
+                        local id=a.script:GetAttribute("PalletDropRequestId")
+                        if id and id~=a.previousRequestId then a.id=id end
+                    end
                     if name == "PalletDropEvent" then
-                        if args[1] == a.id and (args[2] == nil or args[2] == a.character) then
+                        if a.id and args[1] == a.id and (args[2] == nil or args[2] == a.character) then
                             if a.extraReach then self.extensionRejected[a.model] = true end
                             self.stats.rejected += 1
                             record("rejected",{id=a.id,reason="native-PalletDropEvent",
@@ -356,7 +480,7 @@ function Pallet.mount(hub)
                                 distanceAtRequest=a.distanceAtRequest},true)
                             self.cooldown[a.model] = os.clock()+1 self:finishAttempt("rejected")
                         end
-                    elseif args[3] == a.id and (args[4] == nil or args[4] == a.character) then a.animationAck = true record("animation-ack",{id = a.id},true) end
+                    elseif a.id and args[3] == a.id and (args[4] == nil or args[4] == a.character) then a.animationAck = true record("animation-ack",{id = a.id},true) end
                 end)
             end
         end
@@ -417,7 +541,9 @@ function Pallet.mount(hub)
         local box=decision.model:FindFirstChild("hitbox")
         if not box or not self:clearPaths(ctx,point,enemy,decision.model,box) then self.candidate=nil return end
         self.cooldown[decision.model] = now+2
-        local a = {at = now,character = character,model = decision.model,enemy = enemy,humanoid = ctx.humanoid,health = ctx.humanoid.Health,delay = decision.state.delay,extraReach = ctx.extraReach}
+        local a = {at = now,character = character,model = decision.model,point=point,enemy = enemy,humanoid = ctx.humanoid,health = ctx.humanoid.Health,delay = decision.state.delay,extraReach = ctx.extraReach,
+            script=ctx.script,root=ctx.humanoidRootPart,positionAtRequest=ctx.humanoidRootPart.Position,press=self.press,
+            previousRequestId=ctx.script:GetAttribute("PalletDropRequestId")}
         a.healthAtRequest=a.health
         a.recognizedAt=self.threat and self.threat.at or now
         a.distanceAtRequest=(point.Position-ctx.humanoidRootPart.Position).Magnitude
@@ -426,14 +552,20 @@ function Pallet.mount(hub)
             a.recentDamage={secondsBeforeRequest=now-damage.at,amount=damage.amount}
         end
         self.pending = a
-        hub.actionOwner={kind="pallet",untilAt=now+2}
+        a.owner={kind="pallet",untilAt=now+2} hub.actionOwner=a.owner
         record("action-start",{point=point,reason=decision.reason},true)
         local ok,err = xpcall(function() self.actions.startPalletDrop(ctx,point) end,function(e) return tostring(e).."\n"..debug.traceback() end)
-        a.id = ctx.script:GetAttribute("PalletDropRequestId")
-        if not ok or not a.id or not ctx.script:GetAttribute("isDroppingPallet") then
+        local requestId=ctx.script:GetAttribute("PalletDropRequestId")
+        a.id=a.id or (requestId~=a.previousRequestId and requestId or nil)
+        if not a.id or a.id==a.previousRequestId then
             record("request-error",{error = tostring(err),id = a.id,stage="native-action"},true)
-            hub.actionOwner=nil self:finishAttempt("native-action-did-not-start") return
+            if self.pending==a then self:finishAttempt("native-action-did-not-start") end return
         end
+        -- Once the native method created a fresh request ID it may already have
+        -- sent the request even if a later local animation call failed. Observe
+        -- that attempt instead of issuing a duplicate to compensate for error.
+        a.started=true
+        if not ok then record("request-error",{error=tostring(err),id=a.id,stage="after-native-request"},true) end
         self.stats.requests += 1 record("request",{id = a.id,point = point,reason = decision.reason,delay = a.delay,ping = self.ping,extraReach = a.extraReach,
             healthAtRequest=a.healthAtRequest,recentDamage=a.recentDamage,distanceToPoint = (point.Position-ctx.humanoidRootPart.Position).Magnitude,
             killerDistance=enemy.distance,killerSpeed=enemy.velocity.Magnitude,

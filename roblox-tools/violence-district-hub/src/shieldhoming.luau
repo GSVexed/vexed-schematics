@@ -4,16 +4,21 @@
 local ShieldHoming={}
 local function flat(v) return Vector3.new(v.X,0,v.Z) end
 local function number(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
+local function finiteVector(v)
+    local kind=typeof(v)
+    return (kind=="Vector3" or type(v)=="table")
+        and number(v.X) and number(v.Y) and number(v.Z)
+end
 
 function ShieldHoming.predict(origin,position,velocity,rushSpeed,previousVelocity,age)
-    if not origin or not position or not velocity or not number(rushSpeed)
+    if not finiteVector(origin) or not finiteVector(position) or not finiteVector(velocity) or not number(rushSpeed)
         or rushSpeed<1 then return nil,0 end
     local delta=flat(position-origin)
     local distance=delta.Magnitude
     if not number(distance) or distance<.001 then return flat(position),0 end
     local speed=math.min(flat(velocity).Magnitude,24)
     local direction=speed>.01 and flat(velocity).Unit or Vector3.new(0,0,0)
-    local changed=previousVelocity and flat(previousVelocity).Magnitude>2 and speed>2
+    local changed=finiteVector(previousVelocity) and flat(previousVelocity).Magnitude>2 and speed>2
         and flat(previousVelocity).Unit:Dot(direction)<.15
     -- When the killer reverses sharply, reduce lead rather than chasing
     -- their previous direction. Close contact prioritizes their true body.
@@ -31,7 +36,8 @@ function ShieldHoming.mount(hub)
         state="ARMED",targetName=nil,carrying=false,distance=nil,leadTime=0,
         previousVelocity=nil,previousSample=nil,lockedAt=nil,lockedSince=nil,
         stats={holds=0,locks=0,trackingFrames=0,occluded=0,noKiller=0,
-            released=0,serverStops=0,invalidRush=0,predictedJukes=0}}
+            released=0,serverStops=0,invalidRush=0,predictedJukes=0,invalidTargets=0,
+            leadPathFallbacks=0}}
     local function resetTarget(state)
         self.target,self.root,self.targetName=nil,nil,nil
         self.previousVelocity,self.previousSample=nil,nil
@@ -44,6 +50,9 @@ function ShieldHoming.mount(hub)
         if self.held then self.stats.released+=1 end
         self.held=false
         resetTarget(why or "RELEASED")
+    end
+    function self:suspend(why)
+        resetTarget(self.held and why or "ARMED")
     end
     local function inputAllowed()
         return hub.active and hub.cfg.assist.shieldHoming==true and not hub.cfg.menuVisible
@@ -86,8 +95,9 @@ function ShieldHoming.mount(hub)
             and now-a.ackAt<=37 and steer and steer.active
             and not steer.serverStopped and steer.ownerAttempt==a
             and steer.velocity==a.constraint and a.constraint and a.constraint.Parent==root
+            and root.Parent==a.character and root:FindFirstChild("RushVelocity")==a.constraint
     end
-    local function sightClear(origin,enemyRoot,enemyChar)
+    local function sightClear(origin,position,enemyChar)
         local workspace=S.Workspace
         local params=RaycastParams.new()
         params.FilterType=Enum.RaycastFilterType.Exclude
@@ -95,17 +105,21 @@ function ShieldHoming.mount(hub)
         params.IgnoreWater=true
         params.RespectCanCollide=true
         local from=origin+Vector3.new(0,1.1,0)
-        local to=enemyRoot.Position+Vector3.new(0,1.1,0)-from
+        local to=position+Vector3.new(0,1.1,0)-from
         local ok,hit=pcall(workspace.Raycast,workspace,from,to,params)
         return ok and hit==nil
     end
     local function killerCandidate(player,origin,range)
         if player==hub.player or Rules.role(player)~="killer" then return nil end
+        if player:GetAttribute("IsDead")==true or player:GetAttribute("HasEscaped")==true then return nil end
         local character=player.Character
-        if not character or character==hub.player.Character then return nil end
+        if not character or not character.Parent or character==hub.player.Character
+            or character:GetAttribute("IsDead")==true then return nil end
         local root=character:FindFirstChild("HumanoidRootPart")
         local humanoid=character:FindFirstChildOfClass("Humanoid")
-        if not root or not humanoid or humanoid.Health<=0 then return nil end
+        if not root or root.Parent~=character or not humanoid or not number(humanoid.Health)
+            or humanoid.Health<=0 or not finiteVector(root.Position) or not finiteVector(origin)
+            or math.abs(root.Position.Y-origin.Y)>3.5 then return nil end
         local distance=flat(root.Position-origin).Magnitude
         if distance<1 or distance>range or not number(distance) then return nil end
         return {player=player,character=character,root=root,distance=distance,
@@ -129,15 +143,18 @@ function ShieldHoming.mount(hub)
             resetTarget("WAITING FOR NATIVE RUSH")
             return nil
         end
+        local configuredRange=hub.cfg.assist.shieldHomingRange
+        local maxRange=number(configuredRange) and math.clamp(configuredRange,40,300) or 160
+        local checkedTarget
         if now>=self.nextScan then
             self.nextScan=now+.075
             local chosen,score
             local blocked=false
-            local maxRange=hub.cfg.assist.shieldHomingRange or 140
-            for _,player in ipairs(S.Players:GetPlayers()) do
+            for index,player in ipairs(S.Players:GetPlayers()) do
+                if index>64 then break end
                 local candidate=killerCandidate(player,root.Position,maxRange)
                 if candidate then
-                    if sightClear(root.Position,candidate.root,candidate.character) then
+                    if sightClear(root.Position,candidate.root.Position,candidate.character) then
                         -- Carrying gives modest priority when multiple killer
                         -- candidates exist, but is NEVER required for lock.
                         local weight=candidate.distance-(candidate.carrying and 22 or 0)
@@ -159,6 +176,7 @@ function ShieldHoming.mount(hub)
                 self.carrying=chosen.carrying
                 self.distance=chosen.distance self.lockedAt=now
                 self.state="TRACKING"
+                checkedTarget=chosen
             else
                 if blocked then self.stats.occluded+=1
                 else self.stats.noKiller+=1 end
@@ -169,21 +187,33 @@ function ShieldHoming.mount(hub)
         end
         local enemy=self.target
         local enemyRoot=self.root
-        if not enemy or not enemyRoot or not enemy.Character
-            or enemy.Character:FindFirstChild("HumanoidRootPart")~=enemyRoot then
+        local current=checkedTarget or enemy and killerCandidate(enemy,root.Position,maxRange)
+        if not current or current.root~=enemyRoot then
+            self.stats.invalidTargets+=1
             resetTarget("TARGET LOST") return nil
         end
-        local hum=enemy.Character:FindFirstChildOfClass("Humanoid")
-        if not hum or hum.Health<=0 then resetTarget("TARGET LOST") return nil end
+        -- Selection stays throttled; the selected target's validity and clear
+        -- route do not. A corner, death, respawn or floor change revokes the
+        -- next correction even inside the 75ms acquisition interval.
+        if not checkedTarget and not sightClear(root.Position,enemyRoot.Position,current.character) then
+            self.stats.occluded+=1
+            resetTarget("LINE OF SIGHT BLOCKED") return nil
+        end
         local position=enemyRoot.Position
         local velocity=enemyRoot.AssemblyLinearVelocity or Vector3.new(0,0,0)
-        local reversed=self.previousVelocity and flat(self.previousVelocity).Magnitude>2
+        if not finiteVector(velocity) then resetTarget("TARGET MOTION UNAVAILABLE") return nil end
+        local reversed=finiteVector(self.previousVelocity) and flat(self.previousVelocity).Magnitude>2
             and flat(velocity).Magnitude>2
             and flat(self.previousVelocity).Unit:Dot(flat(velocity).Unit)<.15
         local aim,horizon=ShieldHoming.predict(root.Position,position,velocity,rushSpeed,
             self.previousVelocity,self.previousSample and now-self.previousSample or 0)
         if reversed then self.stats.predictedJukes+=1 end
         self.previousVelocity,self.previousSample=velocity,now
+        if aim and (aim-flat(position)).Magnitude>.2
+            and not sightClear(root.Position,Vector3.new(aim.X,position.Y,aim.Z),current.character) then
+            aim=flat(position) horizon=0
+            self.stats.leadPathFallbacks+=1
+        end
         local heading=aim and flat(aim-root.Position)
         if not heading or heading.Magnitude<.2 then
             resetTarget("AT TARGET") return nil

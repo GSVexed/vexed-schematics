@@ -2,6 +2,14 @@
 -- matching character + sequence. No generated gameplay remote or synthetic input.
 local M={}
 local function validNumber(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
+local function headingVector(v)
+    local kind=typeof(v)
+    if kind~="Vector3" and type(v)~="table" then return false end
+    if not validNumber(v.X) or not validNumber(v.Y) or not validNumber(v.Z)
+        or math.abs(v.Y)>.001 then return false end
+    local size=v.X*v.X+v.Z*v.Z
+    return size>.98 and size<1.02
+end
 function M.stopReason(value)
     -- Keep native reasons, including `wall`; do not normalize an unknown reason
     -- into an outcome. Slot 1 is the reason, not an arbitrary string argument.
@@ -90,6 +98,18 @@ function M.selectNativeStop(constants,source,upvalues,refs)
         and upvalues[2]==refs.character and upvalues[21]==refs.root
         and type(upvalues[6])=="boolean"
 end
+-- Renderer73 U16 (debug slot17) is the heading used by native lookAt,
+-- velocity and collision sweeps. Correcting velocity alone gets overwritten
+-- next render and can move the body sideways relative to its contact volume.
+function M.selectNativeHeading(constants,source,upvalues,refs)
+    local slots=M.selectNativeSlots(constants,source,upvalues,refs)
+    if not slots or slots[1].kind~="ramp" then return false end
+    local f=flagsOf(constants)
+    return f.CFrame==true and f.lookAt==true and f.Angles==true
+        and refs.humanoid~=nil and upvalues[16]==refs.humanoid
+        and headingVector(upvalues[17])
+        and (upvalues[4]==nil or validNumber(upvalues[4]))
+end
 -- Retained for older external audits; a numeric constant is never a burst timer.
 function M.selectBurstTimerConstant(_constants,_source) return nil end
 local function basic(v)
@@ -114,6 +134,7 @@ function M.mount(hub)
          staleVelocityRemoved=0,staleVelocityRemovalFailures=0,earlyCarryDropsObserved=0,
          carryOutcomeSummary=nil,serverStunCount=0,
          postStopSlowReports=0,independentVelocityObservations=0,
+        nativeHeadingBindings=0,nativeHeadingWrites=0,nativeHeadingFailures=0,
         bound=setmetatable({},{__mode="k"}),lastStopReason=nil,scanMaxSeconds=0,
         nativePatches=setmetatable({},{__mode="k"}),
         burstConstants=setmetatable({},{__mode="k"}),
@@ -387,6 +408,50 @@ function M.mount(hub)
             {attempt=a.id,source="matched-accepted-active-rush",
              sinceAck=now-a.ackAt,steeringEnabled=hub.cfg.assist.shieldSteer},false)
     end
+    function o:readNativeHeading(a,root,now)
+        if self.rush~=a or not M.canApply(a,hub.player.Character,now)
+            or a.serverStopped or not root or not a.constraint
+            or a.constraint.Parent~=root or root:FindFirstChild("RushVelocity")~=a.constraint then
+            return nil,"native-ownership-ended"
+        end
+        local controller=a.nativeController
+        local d=debug
+        if not controller or controller.character~=a.character or controller.root~=root
+            or controller.constraint~=a.constraint or controller.sequence~=a.sequence
+            or not d or type(d.getupvalues)~="function" then
+            return nil,"waiting-for-native-controller"
+        end
+        local ok,u=pcall(d.getupvalues,controller.fn)
+        if not ok or type(u)~="table" or u[1]~=true or u[2]~=root
+            or u[5]~=a.constraint or u[16]~=controller.humanoid
+            or u[29]~=a.character or u[30]~=a.sequence or not headingVector(u[17]) then
+            return nil,"native-controller-ended"
+        end
+        -- Native impact prediction briefly owns a zero-velocity pause while
+        -- the server answers WallContact. Never rotate or revive that pause.
+        if u[4]~=nil then return nil,"native-impact-pause" end
+        return u[17],"native-controller-ready"
+    end
+    function o:writeNativeHeading(a,root,heading,expected,now)
+        if not headingVector(heading) then return false,"invalid-heading" end
+        local current,reason=self:readNativeHeading(a,root,now)
+        if not current or not expected or (current-expected).Magnitude>.001 then
+            return false,current and "native-heading-changed" or reason
+        end
+        local d=debug
+        if type(d.setupvalue)~="function" or type(d.getupvalue)~="function" then
+            return false,"native-heading-write-unavailable"
+        end
+        local fn=a.nativeController.fn
+        local wrote=pcall(d.setupvalue,fn,17,heading)
+        local read,value=pcall(d.getupvalue,fn,17)
+        if wrote and read and headingVector(value) and (value-heading).Magnitude<.001 then
+            self.nativeHeadingWrites+=1
+            return true
+        end
+        self.nativeHeadingFailures+=1
+        return false,"native-heading-readback-failed"
+    end
     function o:onOutgoing(kind,args)
         local character=hub.player.Character
         if not character or args[1]~=character then return end
@@ -615,7 +680,10 @@ function M.mount(hub)
             end
             if not next(entries) then self.nativePatches[fn]=nil end
         end
-        if not self.profileVerified or not root or not r or not hub:roundActive() or ((not enabled or selected>=3) and not motion)
+        -- Controller ownership and cleanup are required with experimental
+        -- timers OFF too. Discovery is read-only unless a selected timing or
+        -- an active bounded steering correction explicitly owns a write.
+        if not self.profileVerified or not root or not r or not hub:roundActive()
             or not character:FindFirstChild("Riot Shield") then
             self.scanHeap,self.scanIndex=nil,0
             self.scanPriority,self.scanPriorityIndex=nil,0
@@ -623,9 +691,8 @@ function M.mount(hub)
             return
         end
         if not d or type(d.getinfo)~="function" or type(d.getconstants)~="function"
-            or type(d.getupvalues)~="function" or type(d.getupvalue)~="function"
-            or type(d.setupvalue)~="function" then
-            self.introspectionError="Exact native timing introspection unavailable"
+            or type(d.getupvalues)~="function" or type(d.getupvalue)~="function" then
+            self.introspectionError="Exact native controller introspection unavailable"
             return
         end
         if self.scanRequested and not self.scanHeap and now>=self.nextGc then
@@ -650,10 +717,12 @@ function M.mount(hub)
             and not a.ackAt and now-a.requestAt<2.5
         local urgent=(eligible or pendingNative) and (
             enabled and selected<3 and not a.readyPatched
-            or eligible and motion and not a.burstPatched)
+            or eligible and motion and not a.burstPatched
+            or eligible and not a.nativeController)
         self.nextSlice=now+(urgent and .014 or .032)
         if urgent then self.urgentSlices+=1 end
-        local refs={character=character,root=root,constraint=root:FindFirstChild("RushVelocity"),
+        local refs={character=character,root=root,constraint=a and a.constraint,
+            humanoid=character:FindFirstChildOfClass("Humanoid"),
             charge=r:FindFirstChild("Charge"),wallContact=r:FindFirstChild("WallContact"),tween=tween,
             sequence=a and a.character==character and not a.ended and a.sequence or nil}
         local began,inspected=os.clock(),0
@@ -683,6 +752,16 @@ function M.mount(hub)
                         local slots=M.selectNativeSlots(constants,source,ups,refs)
                         if slots then
                             self.scanCandidates+=1
+                            if eligible and M.selectNativeHeading(constants,source,ups,refs) then
+                                if not a.nativeController or a.nativeController.fn~=fn then
+                                    a.nativeController={fn=fn,character=character,root=root,
+                                        constraint=refs.constraint,sequence=a.sequence,humanoid=refs.humanoid}
+                                    self.nativeHeadingBindings+=1
+                                    hub:record("shield.native-heading-bound",{attempt=a.id,
+                                        slot=17,source="native-facing-velocity-and-collision-heading",
+                                        timersEnabled=enabled or motion},false)
+                                end
+                            end
                             if slots[1].kind=="ramp" and type(ups[3])=="function"
                                 and M.canApply(a,character,now) then
                                 -- The active renderer directly captures its own
@@ -708,7 +787,7 @@ function M.mount(hub)
                                 local entries=self.nativePatches[fn]
                                 local prior=entries and entries[rule.index]
                                 local current=ups[rule.index]
-                                if shouldPatch and (not prior or current==prior.last) then
+                                if shouldPatch and type(d.setupvalue)=="function" and (not prior or current==prior.last) then
                                     local wrote=current==requested or pcall(d.setupvalue,fn,rule.index,requested)
                                     local okRead,readback=pcall(d.getupvalue,fn,rule.index)
                                     if wrote and okRead and readback==requested then
@@ -819,16 +898,34 @@ function M.mount(hub)
         local a=self.rush
         if not a or not a.ended or not a.serverStopped or not a.endAt
             or a.slowReported or a.character~=hub.player.Character then return end
+        local function resetSample() a.slowFirstAt,a.slowLastAt=nil,nil end
         local age=now-a.endAt
-        if age<.85 or age>8 then return end
+        if age<.85 or age>8 then resetSample() return end
         local root=a.character:FindFirstChild("HumanoidRootPart")
         local hum=a.character:FindFirstChildOfClass("Humanoid")
-        if not root or not hum or hum.Health<=0 or hum.MoveDirection.Magnitude<.35 then return end
+        if not root or not hum or hum.Health<=0 or hum.MoveDirection.Magnitude<.35
+            or root.Anchored then resetSample() return end
+        local actions=a.character:FindFirstChild("CheckInterractable")
+        for _,key in ipairs({"isVaulting","isSliding","isDroppingPallet","isRepairing",
+            "isHealing","isUnhooking","isExiting"}) do
+            if actions and actions:GetAttribute(key)==true then resetSample() return end
+        end
+        for _,key in ipairs({"Rooted","MovementLocked","Immobile","Trapped","Ragdolled",
+            "IsCarried","IsHooked","IsBeingHealed","IsUnhooking","Chained"}) do
+            if a.character:GetAttribute(key)==true then resetSample() return end
+        end
+        local controller=hub.assist and hub.assist.controller
+        if controller and controller.character==a.character
+            and (controller.cantupdatespeed or controller.isVaulting or controller.isSlideingPallet
+                or controller.isDroppingPallet or controller.isHitAnimating) then resetSample() return end
+        if hub.actionOwner and hub.actionOwner.untilAt and hub.actionOwner.untilAt>now then resetSample() return end
         local speed=Vector3.new(root.AssemblyLinearVelocity.X,0,root.AssemblyLinearVelocity.Z).Magnitude
         local walk=hum.WalkSpeed
-        if type(walk)~="number" or walk~=walk then return end
-        if speed>=math.min(4,math.max(2.8,walk*.4)) then return end
+        if not validNumber(walk) or not validNumber(speed)
+            or speed>=math.min(4,math.max(2.8,walk*.4)) then resetSample() return end
+        if a.slowLastAt and now-a.slowLastAt>.35 then resetSample() end
         a.slowFirstAt=a.slowFirstAt or now
+        a.slowLastAt=now
         if now-a.slowFirstAt<.5 then return end
         a.slowReported=true
         self.postStopSlowReports+=1
@@ -840,6 +937,7 @@ function M.mount(hub)
         local constraint=root:FindFirstChild("RushVelocity")
         hub:record("shield.poststop-slow",{
             attempt=a.id,stopReason=a.endReason,afterStop=age,walkSpeed=walk,
+            continuousSlowSeconds=now-a.slowFirstAt,nativeActionExcluded=true,
             physicalSpeed=speed,moveIntent=hum.MoveDirection.Magnitude,
             nativeVelocityPresent=constraint~=nil,
             exactOldVelocityPresent=constraint~=nil and constraint==a.constraint,
@@ -985,6 +1083,9 @@ function M.mount(hub)
             clientModulePatched=self.configPatched,
             activeNativeGatePatched=if a and not a.ended then a.readyPatched==true else self.liveGuardCount>0,
             nativeProfileVerified=self.profileVerified,
+            nativeHeadingBindings=self.nativeHeadingBindings,nativeHeadingWrites=self.nativeHeadingWrites,
+            nativeHeadingFailures=self.nativeHeadingFailures,
+            activeNativeHeadingBound=a~=nil and not a.ended and a.nativeController~=nil,
             nativeCuePatches=self.liveCueCount,
             motionConfigured=motionEnabled(),motionModulePatched=self.motionTablePatched,
             normalRampTarget=motionEnabled() and 3 or 4,

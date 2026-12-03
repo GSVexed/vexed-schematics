@@ -231,6 +231,7 @@ check(not pallet:clearPaths(ctx,point,{character=enemy,root=eroot},model,box),"D
 now=100 model:SetAttribute("PalletState","Upright")
 pallet.pending={at=now,recognizedAt=99.99,id="rc26-replay",character=own,model=model,enemy={character=enemy},humanoid=hum,health=100,healthAtRequest=100,delay=.1513}
 hub.actionOwner={kind="pallet",untilAt=102}
+pallet.pending.owner=hub.actionOwner
 now=100.0743 model:SetAttribute("PalletState","Dropped") pallet:observe(now)
 now=100.161 enemy:SetAttribute("IsStunned",true) pallet:observe(now)
 now=101.7 pallet:observe(now)

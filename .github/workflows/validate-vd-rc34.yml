@@ -1,0 +1,96 @@
+name: VD rc34 official Luau regression and versioned release
+on:
+  push:
+    branches: [vd-rc34-shield-pallet-reliability-20261203]
+    paths:
+      - 'roblox-tools/violence-district-hub/**'
+      - 'roblox-tools/violence-district-hub-v2.0.0-rc.34.lua'
+      - 'roblox-tools/violence-district-autoexec-v2.0.0-rc.34.lua'
+      - 'roblox-tools/violence-district-rc34-release.json'
+      - 'roblox-tools/VD_RC34_*'
+      - '.github/workflows/validate-vd-rc34.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vd-rc34-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    outputs:
+      release: ${{ steps.identity.outputs.release }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build the pinned official Luau compiler and runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/vd-rc34-luau"
+          git -C "$RUNNER_TEMP/vd-rc34-luau" remote add origin https://github.com/luau-lang/luau.git
+          git -C "$RUNNER_TEMP/vd-rc34-luau" fetch --depth 1 origin 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
+          git -C "$RUNNER_TEMP/vd-rc34-luau" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/vd-rc34-luau" -j4 config=release luau luau-compile >/dev/null
+      - name: Compile every module and run actual mounted regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth 1 origin bda8accfe962b9a26552adb0b29392f57ca8a443
+          python3 roblox-tools/violence-district-hub/tests/validate_rc34.py \
+            --luau "$RUNNER_TEMP/vd-rc34-luau/build/release/luau" \
+            --compile "$RUNNER_TEMP/vd-rc34-luau/build/release/luau-compile" \
+            --check-git-isolation --output "$RUNNER_TEMP/rc34-validation.json"
+      - name: Retain the exact validation result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vd-rc34-validation
+          path: ${{ runner.temp }}/rc34-validation.json
+          if-no-files-found: error
+      - id: identity
+        name: Check whether the immutable bootstrap is ready to publish
+        shell: bash
+        run: |
+          if test -f roblox-tools/violence-district-rc34-release.json; then
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'release=false' >> "$GITHUB_OUTPUT"
+          fi
+  release:
+    needs: validate
+    if: needs.validate.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Publish the validated prerelease without replacing an existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name vd-rc34-validation --dir "$RUNNER_TEMP/validated"
+          tag=vd-v2.0.0-rc.34
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo 'Tag already exists; refusing to publish against an ambiguous pre-existing target.'
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo 'Release already exists; immutable tag/assets will not be overwritten.'
+            exit 1
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+            --title 'Violence District Hub 2.0.0-rc.34' \
+            --notes-file roblox-tools/VD_RC34_RELIABILITY_RELEASE_NOTES.md \
+            roblox-tools/violence-district-hub-v2.0.0-rc.34.lua \
+            roblox-tools/violence-district-autoexec-v2.0.0-rc.34.lua \
+            roblox-tools/violence-district-rc34-release.json \
+            "$RUNNER_TEMP/validated/rc34-validation.json"
