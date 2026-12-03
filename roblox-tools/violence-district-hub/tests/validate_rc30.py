@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
 VERSION = '2.0.0-rc.30'
 LUAU_COMMIT = '97b2f4bf9cd935bed666f3e643a3b749b4d22f38'
-BASELINE = 'a29d5559b5bf66a318cd5e97a06b675049ff419a'
+BASELINE = '688e17158966e3279517f16ebc6ee05104f42b18'
 PROTECTED = {
     'violence-district-hub-v2.0.0-rc.29.lua': '86dbfa55f8610aaf20421898634ca36ed70a6e8bee7f0e663214110c391ac5da',
     'violence-district-autoexec-v2.0.0-rc.29.lua': 'd7894066e54c40f2d2ec7090629a9de9acd661b59f5635b4585ae1398d4823cf',
