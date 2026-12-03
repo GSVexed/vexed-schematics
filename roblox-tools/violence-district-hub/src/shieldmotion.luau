@@ -109,6 +109,8 @@ function M.mount(hub)
         knownNative=setmetatable({},{__mode="k"}),
         constraintRetests=0,urgentSlices=0,cachedNativeChecks=0,
         acceptedRushes=0,stoppedRushes=0,staleSignals=0,nativeCleanupCalls=0,
+        eligibleEarlyStunReceipts=0,extendedBurstCandidates=0,
+        lastTimingOutcome=nil,lastBurstPatchReady=false,
          staleVelocityRemoved=0,staleVelocityRemovalFailures=0,earlyCarryDropsObserved=0,
          carryOutcomeSummary=nil,serverStunCount=0,
          postStopSlowReports=0,independentVelocityObservations=0,
@@ -392,6 +394,14 @@ function M.mount(hub)
         if sequence==nil then return end
         if kind=="rush" then
             if M.matches(self.rush,character,sequence) and not self.rush.ended then return end
+            -- A new native rush can follow a UI-toggle / item spawn faster
+            -- than the normal 650ms configuration sampling interval.
+            -- Do one bounded module-table read immediately, never await it
+            -- or delay the game's original outgoing Rush request.
+            if hub.cfg.assist.shieldCharge or hub.cfg.assist.shieldMotion then
+                self.nextModule=0
+                self:patch(now)
+            end
             -- Request native timing inspection immediately without delaying
             -- or replacing the game's actual outgoing Rush call.
             if hub.cfg.assist.shieldCharge or hub.cfg.assist.shieldMotion then
@@ -494,6 +504,11 @@ function M.mount(hub)
         if reason=="charged" and a.burstRequestedAt then
             self.burstFinishedAge=now-a.burstRequestedAt
             self.lastBurstAttempt=a.id
+            self.lastBurstPatchReady=a.burstPatchWasReady==true
+            if self.lastBurstPatchReady and self.burstFinishedAge>=3.8
+                and self.burstFinishedAge<=6 then
+                self.extendedBurstCandidates+=1
+            end
             hub:record("shield.burst-stop-feedback",{attempt=a.id,sinceNativeCharge=self.burstFinishedAge,
                 requestedDuration=a.burstTarget,sequenceMatched=true,
                 localBurstTimerPatched=a.burstPatched==true,
@@ -502,6 +517,23 @@ function M.mount(hub)
                 note="Matched native server stop receipt; elapsed includes transit latency"},true)
         end
         if candidate then self.serverEarlyReceipt=true end
+        -- A real, matched early killerstun is the only acceptable candidate
+        -- for evidence of an earlier server window. A successful local
+        -- upvalue write *alone* never qualifies, and a late patch cannot
+        -- explain an early stun.
+        local timelyReady=candidate and a.readyEnabled and a.target<3
+            and a.readyPatched==true and a.readyPatchAt and a.requestAt
+            and a.readyPatchAt<=now
+            and (a.readyPatchAt-a.requestAt)<=a.target
+        if timelyReady then self.eligibleEarlyStunReceipts+=1 end
+        self.lastTimingOutcome={
+            attempt=a.id,earlyMatchedStun=candidate==true,
+            patchedBeforeTarget=timelyReady==true,
+            evidenceCount=self.eligibleEarlyStunReceipts,
+            sinceNativeRush=elapsed,stopReason=reason,
+            serverTimerProven=false
+        }
+        hub:record("shield.early-stun-evidence",self.lastTimingOutcome,true)
         self.lastAge=elapsed or (now-a.ackAt)
         self.last=reason=="killerstun" and "Server killerstun received; rescue is separate"
             or ("Server stop: "..reason)
@@ -611,14 +643,17 @@ function M.mount(hub)
         end
         if not self.scanHeap or now<self.nextSlice then return end
         local a=self.rush
-        local urgent=M.canApply(a,character,now) and (
+        local eligible=M.canApply(a,character,now)
+        local pendingNative=a and a.character==character and a.requestAt and not a.ended
+            and not a.ackAt and now-a.requestAt<2.5
+        local urgent=(eligible or pendingNative) and (
             enabled and selected<3 and not a.readyPatched
-            or motion and not a.burstPatched)
+            or eligible and motion and not a.burstPatched)
         self.nextSlice=now+(urgent and .014 or .032)
         if urgent then self.urgentSlices+=1 end
         local refs={character=character,root=root,constraint=root:FindFirstChild("RushVelocity"),
             charge=r:FindFirstChild("Charge"),wallContact=r:FindFirstChild("WallContact"),tween=tween,
-            sequence=M.canApply(a,character,now) and a.sequence or nil}
+            sequence=a and a.character==character and not a.ended and a.sequence or nil}
         local began,inspected=os.clock(),0
         local budget=urgent and .0023 or .0015
         local limit=urgent and 2200 or 1200
@@ -684,8 +719,9 @@ function M.mount(hub)
                                                 slot=rule.index,from=current,to=requested,readbackVerified=true,
                                                 source="v11007 exact layout + current native identities"},true)
                                         end
-                                        if M.canApply(a,character,now) then
-                                            if rule.kind=="burst" then
+                                        if a and a.character==character and not a.ended
+                                            and a.sequence~=nil then
+                                            if rule.kind=="burst" and M.canApply(a,character,now) then
                                                 a.burstPatched=true
                                                 a.burstPatchAt=a.burstPatchAt or now
                                             elseif rule.kind=="guard" then
@@ -906,7 +942,11 @@ function M.mount(hub)
         -- Until the server actually acknowledges an early killerstun
         -- in this session, never accelerate the native progress gradient
         -- to suggest an unverified 1.5-second stun is available.
-        if not self.serverEarlyReceipt then return end
+        -- Two independent matched early killerstun receipts with a verified,
+        -- timely native readiness patch are required before changing the
+        -- actual native indicator. Even then the client/server rule itself
+        -- remains unproven; the HUD still labels a local request.
+        if self.eligibleEarlyStunReceipts<2 then return end
         if not enabled or seconds>=3 or not self.configPatched or self.liveGuardCount==0 then return end
         local a=self.rush
         if not a or not a.ackAt or a.ended or a.character~=hub.player.Character then return end
@@ -949,6 +989,11 @@ function M.mount(hub)
             burstDurationTarget=motionEnabled() and 4 or 3,
             requestedBurstSeconds=motionEnabled() and 4 or 3,requestedReadySeconds=seconds,
             nativeStunReferenceSeconds=3,stunReferenceAge=age,
+            eligibleEarlyStunReceipts=self.eligibleEarlyStunReceipts,
+            nativeEarlyGradientEnabled=self.eligibleEarlyStunReceipts>=2,
+            extendedBurstCandidates=self.extendedBurstCandidates,
+            lastBurstPatchReady=self.lastBurstPatchReady,
+            lastTimingOutcome=self.lastTimingOutcome,
             stunReferenceProgress=age and math.clamp(age/3,0,1) or nil,
             stunReferenceReached=age~=nil and age>=3 or false,
             activeBurstAge=burstAge,
