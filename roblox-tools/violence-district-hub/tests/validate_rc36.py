@@ -178,13 +178,13 @@ def main():
             command += ['--baseline-git-ref', RC33_BASELINE]
         run(name, command)
     run('native-shield-timing-contract-and-rc34-comparison', [sys.executable,
-        str(ROOT/'tests/rc36_timing_contract.py'), '--luau', args.luau,
+        str(ROOT/'tests/rc35_timing_contract.py'), '--luau', args.luau,
         '--compile', args.compile, '--baseline-git-ref', BASELINE],
-        required_output='VD_RC36_TIMING_CONTRACT=PASS')
+        required_output='VD_RC35_TIMING_CONTRACT=PASS')
     run('native-shield-timing-ownership-and-rc34-comparison', [sys.executable,
-        str(ROOT/'tests/rc36_shield_timing.py'), '--luau', args.luau,
+        str(ROOT/'tests/rc35_shield_timing.py'), '--luau', args.luau,
         '--compile', args.compile, '--baseline-git-ref', BASELINE],
-        required_output='VD_RC36_SHIELD_TIMING=PASS')
+        required_output='VD_RC35_SHIELD_TIMING=PASS')
     run('pallet-regressions-fail-on-rc33', [sys.executable,
         str(ROOT/'tests/rc34_pallet_reliability.py'), '--luau', args.luau,
         '--baseline-git-ref', RC33_BASELINE], expected_code=1,
