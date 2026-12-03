@@ -79,10 +79,13 @@ function ShieldGuide.mount(hub)
     function self:clear(stage)
         if self.gui then self.gui:Destroy() self.gui,self.label=nil,nil end
         self.stage,self.target,self.targetKind,self.route,self.eta,self.readiness=stage,nil,nil,nil,nil,nil
+        self.nativeRushAge,self.stockReferenceRemaining,self.localCueReady=nil,nil,nil
     end
     function self:status()
         return {stage=self.stage,targetKind=self.targetKind,route=self.route,eta=self.eta,
             readiness=self.readiness,runupReference=self.runupReference,serverConfirmed=false,
+            nativeRushAge=self.nativeRushAge,stockReferenceRemaining=self.stockReferenceRemaining,
+            localCueReady=self.localCueReady,
             advice="Pre-charge at least three seconds before impact; early server stun unverified"}
     end
     function self:step(now)
@@ -139,20 +142,41 @@ function ShieldGuide.mount(hub)
         local blocked=ok and hit~=nil or not ok and nil
         self.route,self.eta,self.distance,self.height=ShieldGuide.estimate(root.Position,anchor.Position,
             root.AssemblyLinearVelocity-anchor.AssemblyLinearVelocity,blocked)
-        self.readiness="Native 3s stun reference; server outcome unverified"
+        self.readiness="3s native reference; server stun unverified"
+        self.nativeRushAge,self.stockReferenceRemaining,self.localCueReady=nil,nil,nil
         if hub.shieldCharge and hub.shieldCharge.profileVerified then
-            local age=locked and now-rush.ackAt or nil
+            -- Use the exact live client rush start when its native controller
+            -- can be read. RushResult arrival is ~80-110ms later in the
+            -- recorded rc40 match, so ACK age is only a fallback estimate.
+            -- Neither clock is a measured authoritative server stun timer.
+            local native
+            if locked and type(hub.shieldCharge.readNativeTiming)=="function" then
+                local ok,state=pcall(hub.shieldCharge.readNativeTiming,hub.shieldCharge,rush,now)
+                if ok and type(state)=="table" and number(state.rushAge)
+                    and state.rushAge>=0 and state.rushAge<37 then native=state end
+            end
+            local age=locked and (native and native.rushAge
+                or math.max(0,now-rush.ackAt)) or nil
+            local localTarget=locked and number(rush.target)
+                and math.clamp(rush.target,1,3) or 3
             local remaining=age and math.max(0,3-age) or 3
+            self.nativeRushAge=native and native.rushAge or nil
+            self.stockReferenceRemaining=age and remaining or nil
+            self.localCueReady=age and age>=localTarget or nil
             if age then
                 if remaining<=0 then
                     self.readiness="3s native reference elapsed; stun unverified"
+                elseif self.localCueReady and localTarget<3 then
+                    self.readiness=string.format("LOCAL %.1fs ready; 3s native reference ~%.1fs",
+                        localTarget,remaining)
                 elseif self.eta and self.eta+.15<remaining then
-                    self.readiness=string.format("~%.1fs to native reference; contact may be early",remaining)
+                    self.readiness=string.format("3s native reference ~%.1fs; contact may be early",
+                        remaining)
                 else
-                    self.readiness=string.format("~%.1fs to native reference (estimate)",remaining)
+                    self.readiness=string.format("3s native reference ~%.1fs (estimate)",remaining)
                 end
             elseif self.targetKind=="PICKUP OBSERVED" then
-                self.readiness="Pickup seen; 3s charge needs earlier start"
+                self.readiness="Pickup seen; 3s rush reference needs earlier start"
             else
                 self.readiness=string.format("3s native reference; ~%.0f-stud run-up; stun unverified",
                     self.runupReference)
@@ -179,7 +203,10 @@ function ShieldGuide.mount(hub)
         if key~=self.lastLog and now>=self.nextLog then
             self.lastLog,self.nextLog=key,now+1
             hub:record("shield.guide",{state=self.stage,route=self.route,distance=self.distance,height=self.height,
-                approachEstimate=self.eta,carrierLinked=carrier~=nil,serverConfirmed=false},false)
+                approachEstimate=self.eta,carrierLinked=carrier~=nil,serverConfirmed=false,
+                nativeRushAge=self.nativeRushAge,stockReferenceRemaining=self.stockReferenceRemaining,
+                localCueReady=self.localCueReady,
+                note="3s original stun reference is not a proven server timer"},false)
         end
         hub:cover("shieldGuide",self.stage)
     end

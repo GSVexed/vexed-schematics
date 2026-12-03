@@ -123,8 +123,16 @@ local gui=guide.gui local beforeReads,beforeRays=reads,rays
 guide:step(1.7) check(reads==beforeReads and rays==beforeRays,"Guide exceeded 5 Hz")
 bodyRoot2.Position=vec(1,0,0) guide:step(1.9)
 check(guide.target==body and guide.gui==gui and #created==2,"Stable body selection or one-tag reuse failed")
-hub.shieldCharge.rush={character=character,ackAt=2,ended=false}
-guide:step(2.2) check(guide.readiness:find("native reference",1,true)~=nil,"Native timing reference missing")
+hub.shieldCharge.rush={character=character,ackAt=2,ended=false,target=1.5}
+function hub.shieldCharge:readNativeTiming(_,_) return {rushAge=1.9} end
+guide:step(2.2)
+check(guide.readiness:find("native reference",1,true)~=nil,"Native timing reference missing")
+check(guide.localCueReady==true and math.abs(guide.stockReferenceRemaining-1.1)<.001
+    and guide.readiness:find("LOCAL 1.5s ready",1,true)~=nil,
+    "Guide counted late server acknowledgement instead of the actual native 1.9s rush age")
+check(not guide:status().serverConfirmed,
+    "Original native rush clock was falsely called a confirmed server stun")
+hub.shieldCharge.readNativeTiming=nil
 bodyHum.Health=100 guide:step(2.5)
 check(guide.stage=="target-lost" and guide.gui==nil and gui.destroyed and guide.target==body,"Target changed during manual rush")
 hub.shieldCharge.rush.ended=true guide:step(2.8)
