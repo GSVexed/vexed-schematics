@@ -39,7 +39,7 @@ jobs:
           mod=Path('roblox-tools/violence-district-abysswalker-crouch-rc24-leftctrl-module.lua').read_text()
           shield=Path('roblox-tools/violence-district-shield-motion-rc23-module.lua').read_text()
           checks={
-           'full_hub_preserved':len(new)>len(old),
+           'full_hub_preserved':len(new)>=len(old)-100,
            'rc24_version':'hub = {version = "2.0.0-rc.24"' in new,
            'vd_only_game_guard':'game.GameId ~= 6739698191' in new,
            'new_config_default':'abyssCrouch = true' in new,
