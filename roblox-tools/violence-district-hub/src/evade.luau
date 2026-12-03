@@ -40,6 +40,22 @@ local function modeHeading(mode,manual,away,phase)
     return ax,az
 end
 Evade.heading=modeHeading
+-- Angular slew limitation is applied only while Q owns movement. This avoids
+-- impossible same-frame direction flips without rotating the camera.
+function Evade.steer(previous,desired,elapsed,maxRadians)
+    if type(desired)~="table" then return nil end
+    local dx,dz,dm=unit(desired.x or 0,desired.z or 0)
+    if dm==0 then return nil end
+    local px,pz,pm=0,0,0
+    if type(previous)=="table" then px,pz,pm=unit(previous.x or 0,previous.z or 0) end
+    if pm==0 then return {x=dx,z=dz} end
+    local angle=math.atan2(px*dz-pz*dx,px*dx+pz*dz)
+    local limit=math.clamp(finite(elapsed) and elapsed or 0,0,.075)
+        * math.clamp(finite(maxRadians) and maxRadians or 9,1,14)
+    local rotated=math.clamp(angle,-limit,limit)
+    local x,z=rotate(px,pz,rotated)
+    return {x=x,z=z}
+end
 local MODES={"escape","manual","step-left","step-right","arc-left","arc-right",
     "reverse-left","reverse-right","feint-left","feint-right",
     "spin-left","spin-right"}
@@ -247,6 +263,7 @@ function Evade.mount(hub)
     end
     local function neutral(reason,requirePress)
         self.output,self.worldOutput,self.outputAt=nil,nil,0
+        self.lastSteerAt=nil
         self.mode,self.modeAt=nil,0
         self.reason=reason or "idle"
         self.statusText=(reason=="idle" and "Armed" or "Paused: "..self.reason)
@@ -505,7 +522,19 @@ function Evade.mount(hub)
         end
         local away=choice.away
         local dx,dz=modeHeading(self.mode,choice.manual,away,now-self.modeAt)
-        self.worldOutput={x=dx,z=dz}
+        local current=self.worldOutput
+        if not current then
+            local v=root.AssemblyLinearVelocity
+            local x,z,m=unit(v.X,v.Z)
+            if m<2 then x,z=unit(manual.x,manual.z) end
+            if x~=0 or z~=0 then current={x=x,z=z} end
+        end
+        local steered=Evade.steer(current,{x=dx,z=dz},
+            self.lastSteerAt and now-self.lastSteerAt or .05,9)
+        if not steered then neutral("no-steering-direction") return end
+        dx,dz=steered.x,steered.z
+        self.worldOutput=steered
+        self.lastSteerAt=now
         self.output=Vector3.new(dx*b.rx+dz*b.rz,0,-(dx*b.fx+dz*b.fz))
         self.outputAt=now
         self.stats.decisions+=1
