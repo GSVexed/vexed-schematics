@@ -16,7 +16,7 @@ local defaults = {
     assist = {gun = false, flashlight = false, skillCheck = false, pallet = false, parry = false,
         fastVault = false, noFall = false, haste = false, shieldSteer = true, shieldGuide = true,
         shieldCharge = false, shieldChargeSeconds = 1.5, shieldMotion = false,
-        shieldFastRamp = true, shieldRampSeconds = 2,
+        shieldFastRamp = true, shieldRampSeconds = 2, shieldBoostAfterRamp = true,
         shieldHoming = true, shieldHomingRange = 160, shieldHomingTurnRate = 160,
         abyssCrouch = true, radius = 240},
     camera = {zoom = false, zoomDistance = 100000, fov = false, fovValue = 80, preserveAim = true},

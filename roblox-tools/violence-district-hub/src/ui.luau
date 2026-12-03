@@ -23,7 +23,8 @@ function Ui.assistState(hub,path)
     if path[1]~="assist" then return "ON",true end
     local key=path[2]
     local caps=hub.assist and hub.assist.capabilities or {}
-    if (key=="shieldMotion" or key=="shieldCharge") and not hub.shieldCharge
+    if (key=="shieldMotion" or key=="shieldCharge" or key=="shieldFastRamp" or key=="shieldBoostAfterRamp")
+        and not hub.shieldCharge
         or key=="shieldGuide" and not hub.shieldGuide
         or key=="abyssCrouch" and not hub.abyssCrouch
         or key=="parry" and not (hub.parry and hub.parry.capable)
@@ -32,7 +33,8 @@ function Ui.assistState(hub,path)
             or (key=="flashlight" and not caps.flashFacing)
             or ((key=="haste" or key=="noFall") and not caps.haste)
             or key=="fastVault" and not caps.fastVault) then return "WAIT",false end
-    if key=="shieldMotion" or key=="shieldCharge" or key=="haste" or key=="noFall"
+    if key=="shieldMotion" or key=="shieldCharge" or key=="shieldFastRamp"
+        or key=="shieldBoostAfterRamp" or key=="haste" or key=="noFall"
         or key=="abyssCrouch" or key=="shieldSteer" or key=="shieldHoming" then return "TEST",false end
     return "ON",true
 end
@@ -302,9 +304,8 @@ function Ui.mount(hub,Config)
         local age=burst and (nativeBurstAge or report.activeBurstAge)
             or (nativeRushAge or report.stunReferenceAge)
         if type(age)~="number" or age~=age then age=0 end
-        local localTarget=burst and (report.currentNativeBurstSeconds or 4) or
-            (report.currentNativeReadySeconds or
-                (hub.cfg.assist.shieldCharge and hub.cfg.assist.shieldChargeSeconds or 3))
+        local localTarget=burst and (report.currentNativeBurstSeconds or 4)
+            or (report.currentNativeReadySeconds or report.selectedSeconds or 3)
         localFill.Size=UDim2.fromScale(math.clamp(age/localTarget,0,1),1)
         nativeFill.Size=UDim2.fromScale(math.clamp(age/3,0,1),1)
         if burst then
@@ -324,15 +325,14 @@ function Ui.mount(hub,Config)
                 hub.cfg.assist.shieldFastRamp and
                     (fullRamp and "RAMP FULL" or speedMatched and "ACCELERATING"
                         or "RAMP UNVERIFIED") or "STOCK RAMP")
-            local patch=actualClock and report.nativeGateClockMatched
+            local gateSynced=actualClock and report.nativeGateClockMatched
                 and type(report.currentNativeReadySeconds)=="number"
-                and math.abs(report.currentNativeReadySeconds-hub.cfg.assist.shieldChargeSeconds)<.001
-            local suffix=hub.cfg.assist.shieldCharge
-                and (patch and " / APPLIED LOCALLY" or " / PENDING") or ""
+                and math.abs(report.currentNativeReadySeconds-(report.selectedSeconds or 3))<.001
             timingCaption.Text=hub.cfg.assist.shieldFastRamp
-                and string.format("RAMP %.1fs / STUN REF 3s / BOOST INPUT %.1fs",
-                    targetRamp,localTarget)
-                or string.format("STUN REF 3s / BOOST INPUT %.1fs%s",localTarget,suffix)
+                and string.format("RAMP %.1fs / STUN CUE 3s / BOOST %.1fs %s",
+                    targetRamp,localTarget,gateSynced and "LOCAL" or "PENDING")
+                or string.format("STUN CUE 3s / BOOST INPUT %.1fs %s",
+                    localTarget,gateSynced and "LOCAL" or "PENDING")
         end
     end
     local toast=round(make("TextLabel",{Name="Toast",Text="",
@@ -769,20 +769,20 @@ function Ui.mount(hub,Config)
                 end
             end)
         else
-            note(130,"THREE INDEPENDENT SHIELD CONTROLS",
-                "Startup speed, second activation, and 3s stun eligibility are distinct.",C.accent)
-            addToggle(190,"Fast-start shield ramp","Shorten the original 4s windup; smooth native acceleration, no teleport.",
+            note(124,"STUN INDICATOR FIXED AT 3.0 SECONDS",
+                "Only native acceleration and manual boost input are adjustable.",C.mint)
+            addToggle(179,"Shorter wind-up / faster ramp","2s normal speed target plus subtle native startup animation speed.",
                 {"assist","shieldFastRamp"},true)
-            slider(253,"Time to normal max speed",{"assist","shieldRampSeconds"},1.5,4,.1," s")
-            addToggle(326,"4-second charged burst","Experimental local duration; server stops remain authoritative.",
+            slider(242,"Time to normal max speed",{"assist","shieldRampSeconds"},1.5,4,.1," s")
+            addToggle(310,"Boost as soon as ramp finishes","Native manual boost gate targets end of wind-up; server unverified.",
+                {"assist","shieldBoostAfterRamp"},true)
+            addToggle(377,"4-second charged burst","Experimental charged-phase timer; native stops remain authoritative.",
                 {"assist","shieldMotion"},false)
-            addToggle(388,"Early boost activation","Changes native Charge input timing; not guaranteed server acceptance.",
+            addToggle(444,"Custom early boost gate","Only used if ramp-linked boost is OFF; local input, not stun.",
                 {"assist","shieldCharge"},false)
-            slider(451,"Charge readiness target",{"assist","shieldChargeSeconds"},1,3,.1," s")
-            note(525,"RAMP IS NOT THE STUN CLOCK",
-                "A 2s speed ramp does not remove the original 3s stun requirement.",C.mint)
-            note(586,"SECOND CHARGE / SERVER FEEDBACK",
-                "Trigger manually. The hub records real speed and stun outcomes separately.",C.accent)
+            slider(507,"Custom boost input timing",{"assist","shieldChargeSeconds"},1,3,.1," s")
+            note(580,"NO FAKE STUN READINESS",
+                "The game's original stun cue and ready animation stay at 3s.",C.accent)
         end
         local switch=btn(body,advanced and "BACK TO SHIELD PURSUIT" or "ADVANCED STUN / BURST SETTINGS",
             0,Y(659),self.width-5,30,C.raised)
@@ -897,14 +897,13 @@ function Ui.mount(hub,Config)
                 "  |  last stop: "..tostring(report.lastStopReason or "none")) or "Shield module unavailable"
             local gateSynced=report and report.nativeGateClockMatched
                 and report.currentNativeReadySeconds
-                and math.abs(report.currentNativeReadySeconds-hub.cfg.assist.shieldChargeSeconds)<.001
+                and math.abs(report.currentNativeReadySeconds-(report.selectedSeconds or 3))<.001
             local nativeCue=report and report.activeIndicatorLaunchMatched==true
-            self.shieldRequestLabel.Text=hub.cfg.assist.shieldCharge
-                and string.format("Charge %.1fs: gate %s / native cue %s (local, not server)",
-                    hub.cfg.assist.shieldChargeSeconds,
-                    gateSynced and "MATCH" or "PENDING",
-                    nativeCue and "MATCH" or "UNVERIFIED")
-                or "Charge: stock 3s; native indicator unchanged"
+            self.shieldRequestLabel.Text=string.format(
+                "STUN CUE 3s %s / manual BOOST %.1fs: gate %s",
+                nativeCue and "MATCH" or "UNVERIFIED",
+                report and report.selectedSeconds or 3,
+                gateSynced and "LOCAL MATCH" or "PENDING")
             local count=report and report.serverStunCount or 0
             self.shieldEvidenceLabel.Text="Server stuns: "..tostring(count)..
                 " | under 3s: "..tostring(report and report.underThreeStunReceipts or 0)..
