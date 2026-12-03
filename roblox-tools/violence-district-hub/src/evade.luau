@@ -72,6 +72,13 @@ function Evade.choose(ctx, blocked, grounded)
     -- Opponent look direction points toward the survivor, opposite 'away'.
     local aimed=fm>.1 and alignment<-.42
     local close=distance<math.min(13,reach+4)
+    local followDot=fm>.1 and (fx*away.x+fz*away.z) or 0
+    local facingReliable=fm>.1
+    local spinAppropriate=facingReliable and close and (ctx.windup or (ctx.closing or 0)>3)
+    local turning=finite(ctx.turnRate) and math.clamp(ctx.turnRate,-8,8) or 0
+    -- Only a committed opponent orientation changes the near-term risk.
+    -- While the enemy can still turn freely, no blind-side guarantee exists.
+    local orientationWeight=ctx.windup and .55 or .2
     local imminent=close and (ctx.windup==true or aimed or (ctx.closing or 0)>4)
     local lastResort=imminent and (ctx.openEscape~=true)
     local pastMode=type(ctx.previous)=="string" and ctx.previous or ""
@@ -95,7 +102,13 @@ function Evade.choose(ctx, blocked, grounded)
                 local kx,kz=ctx.killer.x+vx*t,ctx.killer.z+vz*t
                 local separation=math.sqrt((nx-kx)^2+(nz-kz)^2)
                 local danger=math.max(0,(reach+5-separation)/(reach+5))
-                score+=20*danger*danger*(step<=2 and 1.4 or 1)
+                local rx,rz=unit(nx-kx,nz-kz)
+                local predictedX,predictedZ=rotate(fx,fz,turning*math.min(t,.12))
+                local inFront=math.max(0,predictedX*rx+predictedZ*rz)
+                local facingHazard=facingReliable and (1-orientationWeight+orientationWeight*inFront) or 1
+                -- Facing is a *risk modifier*, never proof of a missed
+                -- hitbox. Killer positional reach remains the base cost.
+                score+=20*danger*danger*facingHazard*(step<=2 and 1.4 or 1)
                 segments[#segments+1]={x=x,z=z,nx=nx,nz=nz}
                 x,z=nx,nz
             end
@@ -115,6 +128,11 @@ function Evade.choose(ctx, blocked, grounded)
             -- Facing matters most when an attack is committed. Its value
             -- remains heuristic; never pretend this is the server hitbox.
             if aimed and ctx.windup and mode=="escape" and close then score+=2 end
+            -- A juking manoeuvre has limited value against a killer who is
+            -- no longer aiming at us or is already moving away.
+            if not spinAppropriate and mode:sub(1,4)=="spin" then score+=4 end
+            if not spinAppropriate and mode:sub(1,5)=="feint" then score+=3 end
+            if (ctx.closing or 0)<-2 and mode=="escape" then score-=4 end
             if committedSpin and mode==continuing then score-=8 end
             if committedFeint and mode==continuing then score-=7 end
             -- Route changes too soon waste acceleration and can create a
@@ -339,12 +357,15 @@ function Evade.mount(hub)
         local last=self.track
         local look=nearest.root.CFrame.LookVector
         local facingX,facingZ=unit(look.X,look.Z)
-        local turnReaction=0
+        local turnReaction,turnRate=0,0
         if last and last.root==nearest.root and now-last.at>.025 and now-last.at<.40 then
             -- Angular change is smoothed and bounded; low confidence cannot
             -- justify a prediction about an opponent's next mouse input.
             local cross=last.lookX*facingZ-last.lookZ*facingX
-            if finite(cross) then turnReaction=math.clamp(math.abs(cross)*3,0,1) end
+            if finite(cross) then
+                turnReaction=math.clamp(math.abs(cross)*3,0,1)
+                turnRate=math.clamp(math.asin(math.clamp(cross,-1,1))/(now-last.at),-8,8)
+            end
         end
         local velocity=nearest.root.AssemblyLinearVelocity
         local vx,vz=velocity.X,velocity.Z
@@ -382,7 +403,8 @@ function Evade.mount(hub)
         local directionX,directionZ=unit(own.X-position.X,own.Z-position.Z)
         local closing=vx*directionX+vz*directionZ
         return {x=position.X,z=position.Z,vx=vx,vz=vz,morph=morph,windup=windup,
-            facing={x=facingX,z=facingZ},closing=closing,turnReaction=turnReaction}
+            facing={x=facingX,z=facingZ},closing=closing,
+            turnReaction=turnReaction,turnRate=turnRate}
     end
     basis=function()
         local camera=S.Workspace.CurrentCamera
@@ -403,7 +425,7 @@ function Evade.mount(hub)
         params.FilterDescendantsInstances={character}
         params.IgnoreWater=true
         pcall(function() params.RespectCanCollide=true end)
-        local originY=root.Position.Y+1.25
+        local originY=root.Position.Y
         local queries=0
         local function obstruction(x,z,nx,nz)
             if queries>=20 then return true end
@@ -411,7 +433,7 @@ function Evade.mount(hub)
             local delta=Vector3.new(nx-x,0,nz-z)
             if delta.Magnitude<.05 then return false end
             local ok,result=pcall(S.Workspace.Blockcast,S.Workspace,CFrame.new(x,originY,z),
-                Vector3.new(2,2.5,2),delta,params)
+                Vector3.new(2.2,3.8,2.2),delta,params)
             return not ok or result~=nil
         end
         local function floor(x,z)
@@ -467,8 +489,11 @@ function Evade.mount(hub)
             player={x=root.Position.X,z=root.Position.Z},
             killer={x=obs.x,z=obs.z},velocity={x=obs.vx,z=obs.vz},
             manual=manual,hasManual=math.sqrt(manual.x^2+manual.z^2)>.1,
-            speed=math.min(hum.WalkSpeed,18),windup=obs.windup,
+            speed=math.min(math.max(5,
+                Vector3.new(root.AssemblyLinearVelocity.X,0,root.AssemblyLinearVelocity.Z).Magnitude*.6+
+                hum.WalkSpeed*.4),18),windup=obs.windup,
             facing=obs.facing,closing=obs.closing,turnReaction=obs.turnReaction,
+            turnRate=obs.turnRate,
             previous=lastMode,phase=lastMode and previous or 0,
             spinCooldown=math.max(0,self.spinCooldownAt-now),latency=.075
         },block,ground)
