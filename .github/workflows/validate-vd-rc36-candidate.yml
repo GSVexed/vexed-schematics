@@ -1,0 +1,34 @@
+name: VD rc36 pallet and survivor aura candidate regressions
+on:
+  push:
+    branches: ['vd-rc36-pallet-aura-reliability-20261203']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build pinned official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/luau"
+          git -C "$RUNNER_TEMP/luau" remote add origin https://github.com/luau-lang/luau.git
+          git -C "$RUNNER_TEMP/luau" fetch --depth 1 origin 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
+          git -C "$RUNNER_TEMP/luau" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+      - name: Execute actual pallet and ESP regression suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/violence-district-hub/tests/rc34_pallet_reliability.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc33_ui_visuals.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          for f in roblox-tools/violence-district-hub/src/*.luau; do
+            "$RUNNER_TEMP/luau/build/release/luau-compile" "$f" >/dev/null
+          done
+          git diff --check HEAD~1 HEAD
+          echo VD_RC36_PALLET_AURA_CANDIDATE=PASS

@@ -398,6 +398,7 @@ function Visuals.mount(hub)
                     if role then
                         entry.category,entry.lastRoleAt=role,now
                     elseif not (activeRound and entry.player.Character==object
+                        and not entry.player.Team
                         and entry.category and entry.lastRoleAt
                         and now-entry.lastRoleAt <= 1.2) then
                         -- Prevent stale classification indefinitely: only a

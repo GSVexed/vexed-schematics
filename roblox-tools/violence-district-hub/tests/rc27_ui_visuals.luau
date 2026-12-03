@@ -230,6 +230,23 @@ test("player ownership beats zombie tags and killer tag keeps morph",function()
     check(hub.visuals.entries[F.ally].category=="survivors","team return not restored")
 end)
 
+test("survivor aura recovers late registration and brief team replication gaps",function()
+    hub.visuals.remove(F.ally)
+    check(not hub.visuals.entries[F.ally],"fixture survivor was not removed")
+    advance()
+    local recovered=hub.visuals.entries[F.ally]
+    check(recovered and recovered.player==F.friend and recovered.highlight and recovered.billboard,
+        "Current player character did not recover after losing its registry entry")
+    F.friend.Team=nil
+    advance()
+    check(recovered.category=="survivors" and recovered.highlight and recovered.billboard,
+        "Brief missing team replication erased a living teammate")
+    F.friend.Team={Name="Survivors"}
+    advance()
+    check(recovered.category=="survivors" and recovered.highlight,
+        "Recovered teammate did not retain its native team aura")
+end)
+
 test("tag removal disposes the final object source and despawn cleans scopes",function()
     local model=F.create("Model","BearTrap",F.services.Workspace)
     F.create("Part","Main",model,{Size=vec(2,1,2)}) F:tag(model,"BearTrap") advance()

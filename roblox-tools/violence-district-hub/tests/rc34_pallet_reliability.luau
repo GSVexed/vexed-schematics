@@ -334,5 +334,20 @@ case("solid obstruction and floor difference still veto an opportunity",function
     F:close()
 end)
 
+case("rc34 recorded armed 3-stud hit bypasses stale feint veto safely",function()
+    local s=state({reversed=true,x=6.2,z=1.5,hx=2,hz=2,
+        distance=3,pointDistance=2.2,confidence=.997,history=.3,
+        delay=.15,facing=true,attacking=false,relativeClosing=0})
+    local drop,reason=Pallet.decide(s)
+    check(drop and reason=="close-threat-defensive-block",
+        "Recorded close threat still withholds the native defensive drop")
+    s.pointDistance=5 check(not Pallet.decide(s),"Distant native side consumed pallet")
+    s.pointDistance=2.2 s.distance=5.5 check(not Pallet.decide(s),"Distant killer consumed pallet")
+    s.distance=3 s.x=10 check(not Pallet.decide(s),"Nonlocal pallet lane consumed pallet")
+    s.x=6.2 s.facing=false check(not Pallet.decide(s),"Nonfacing nonattacker consumed pallet")
+    s.facing=true s.confidence=.3 check(not Pallet.decide(s),"Uncertain motion consumed pallet")
+    s.confidence=.997 s.delay=.7 check(not Pallet.decide(s),"Slow native windup consumed pallet")
+end)
+
 print(string.format("rc34 pallet reliability: %d cases passed, %d failed; %d assertions",passed,failed,count))
 if failed>0 then error("Pallet reliability regression failures: "..failed) end
