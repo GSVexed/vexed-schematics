@@ -321,7 +321,8 @@ function Ui.mount(hub,Config)
                 and speedMatched and age>=targetRamp
                 and type(report.observedPhysicalSpeed)=="number"
                 and report.observedPhysicalSpeed>=16.5
-            timingTitle.Text=string.format("SHIELD  /  %.2fs   %s",age,
+            timingTitle.Text=string.format("SHIELD / %.2fs %s / %s",age,
+                actualClock and "native" or "request age",
                 hub.cfg.assist.shieldFastRamp and
                     (fullRamp and "RAMP FULL" or speedMatched and "ACCELERATING"
                         or "RAMP UNVERIFIED") or "STOCK RAMP")

@@ -130,17 +130,20 @@ test("native vs client timing bars stay separate and vanish after a server stop"
     hub.ui.window.Visible=false
     local a={ackAt=1,requestAt=.9,character=F.player.Character,ended=false}
     local report={stunReferenceAge=1.1,observedNativeRushAge=1.2,
+        selectedSeconds=1.5,normalRampTarget=2,observedNativeRampSeconds=2,
+        observedPhysicalSpeed=12.2,
         currentNativeReadySeconds=1.5,nativeGateClockMatched=true,
         activeNativeGatePatched=true}
     hub.shieldCharge={rush=a,status=function() return report end}
     hub.ui:updateTimingHud()
-    check(hub.ui.timingHud.Visible and hub.ui.timingTitle.Text:find("CHARGE INPUT",1,true),
+    check(hub.ui.timingHud.Visible and hub.ui.timingTitle.Text:find("SHIELD",1,true),
         "dual reference indicator missing during native accepted shield rush")
     check(math.abs(hub.ui.timingNativeFill.Size.X.Scale-.4)<.001
         and math.abs(hub.ui.timingLocalFill.Size.X.Scale-.8)<.001,
         "native 3s and local 1.5s progress must never be represented as the same bar")
-    check(hub.ui.timingCaption.Text:find("APPLIED LOCALLY",1,true)
-        and hub.ui.timingCaption.Text:find("STOCK REF 3s",1,true),
+    check(hub.ui.timingCaption.Text:find("LOCAL",1,true)
+        and hub.ui.timingCaption.Text:find("STUN CUE 3s",1,true)
+        and hub.ui.timingCaption.Text:find("BOOST 1.5s",1,true),
         "input gate UI must disclose reference and local-only status")
     report.currentNativeReadySeconds=3
     hub.ui:updateTimingHud()
