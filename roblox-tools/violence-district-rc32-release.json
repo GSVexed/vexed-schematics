@@ -1,0 +1,34 @@
+{
+  "schema": "VD_IMMUTABLE_RELEASE_V1",
+  "version": "2.0.0-rc.32",
+  "build": "20261203-rc32.1",
+  "universe": 6739698191,
+  "hubCommit": "62a1ac41f7084e97e6e28d9b0b9a8175659ba5de",
+  "files": {
+    "hub": {
+      "name": "violence-district-hub-v2.0.0-rc.32.lua",
+      "sha256": "542089034dfc330c3e922251e8dbfc0b9842c38211a71c8d44db33d6fd160673",
+      "bytes": 383157
+    },
+    "bootstrap": {
+      "name": "violence-district-autoexec-v2.0.0-rc.32.lua",
+      "sha256": "3d160835eb859480d0bdd94acdab7ae2a1b9b3ea64bd3095ae939b4e57ae071f",
+      "bytes": 4557
+    }
+  },
+  "compilerCommit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "baselineCommit": "16105c5a336ef4c3ee3fcbe6a81ac02d6d5ac668",
+  "freshJoinsOnly": true,
+  "rollback": {
+    "file": "violence-district-autoexec-v2.0.0-rc.31.lua",
+    "commit": "16105c5a336ef4c3ee3fcbe6a81ac02d6d5ac668",
+    "sha256": "f835c79b5168b896de4567c74827c2af87deafee30ee9db0e1f09ea9f0ae6b8c"
+  },
+  "liveAcceptance": {
+    "earlyStun": false,
+    "subThreeSecondCarryDrop": false,
+    "fourSecondBurst": false,
+    "zeroGhostHits": false
+  },
+  "validation": "Official Luau compilation, strict native-rush-only Q killer tracking, non-carrier target, juke, LOS, key release and stop tests. No live server acceptance claimed."
+}
