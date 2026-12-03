@@ -11,7 +11,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.31", build="20261203-rc31.1", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.32", build="20261203-rc32.1", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 hub.metrics=Metrics.new()
 env.VEXED_VD_HUB = hub
@@ -81,8 +81,13 @@ function hub:set(keys, value, deferred)
     cursor[keys[#keys]] = value
     self.cfg = Config.sanitize(self.cfg)
     if self.inputs and (keys[1]=="menuVisible" or keys[1]=="assist") then
-        if keys[1]=="menuVisible" then self.inputs:releaseAll("menu-transition")
+        if keys[1]=="menuVisible" then
+            if self.shieldHoming and value==true then self.shieldHoming:release("MENU OPEN") end
+            self.inputs:releaseAll("menu-transition")
         elseif value==false then self.inputs:releaseOwner(keys[2]) end
+    end
+    if keys[1]=="assist" and keys[2]=="shieldHoming" and value==false and self.shieldHoming then
+        self.shieldHoming:release("DISABLED")
     end
     if not deferred then self:record("setting",{path = table.concat(keys,"."),value = value},false) end
     self.dirty = true
@@ -216,6 +221,7 @@ function hub:GetReport()
         capabilities = self.assist and self.assist.capabilities, actions = self.assist and self.assist.stats,
         highlights = self.visuals and self.visuals.highlightCount, errors = self.errors, errorMessages = self.errorMessages,
         parry=self.parry and self.parry.stats,shieldSteer=self.shieldSteer and self.shieldSteer.stats,
+        shieldHoming=self.shieldHoming and self.shieldHoming:status(),
         shieldCharge=self.shieldCharge and self.shieldCharge:status(),
         shieldGuide=self.shieldGuide and self.shieldGuide:status(),
         abyssCrouch=self.abyssCrouch and self.abyssCrouch:status(),
@@ -264,6 +270,7 @@ local ok, failure = xpcall(function()
     hub.evidence=Evidence.mount(hub)
     hub.parry=Parry.mount(hub)
     hub.shieldSteer=ShieldSteer.mount(hub)
+    hub.shieldHoming=ShieldHoming.mount(hub)
     -- Helpers share this compiled release and lifecycle; no runtime source downloads.
     hub.shieldCharge=ShieldMotion.mount(hub)
     hub.shieldGuide=ShieldGuide.mount(hub)
