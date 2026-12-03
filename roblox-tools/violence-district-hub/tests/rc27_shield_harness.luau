@@ -266,12 +266,17 @@ local stallConstraint,stallData=constraint(sr,17)
 sr.AssemblyLinearVelocity=Vector3.new(0,0,-1)
 clock=300.7 stalled.shieldSteer:step(clock)
 clock=300.85 stalled.shieldSteer:step(clock)
-check(stalled.shieldSteer.collisionHold and stalled.shieldSteer.stats.collisionGuards==1,"sustained physical stall returns control to native")
+check(stalled.shieldSteer.stats.stalledMovementObservations==1
+    and stalled.shieldSteer.stats.speedCorrections>=1,
+    "physical stall only records contact; forward boost remains active before native stop")
 local stallWrites=stallData.writes
 clock=301.1 stalled.shieldSteer:step(clock)
-check(stallData.writes==stallWrites,"stall hold makes no repeated motion corrections")
+check(stallData.writes>=stallWrites and stalled.shieldSteer.stats.preCollisionSpeedSuppression==0,
+    "physical stall never triggers preemptive shield assistance shutdown")
 stalled.shieldCharge:onStop("wall",sc,1,301.2)
-check(stallData.writes==stallWrites,"server wall after stall still makes zero stop writes")
+local stopWrites=stallData.writes
+clock=301.3 stalled.shieldSteer:step(clock)
+check(stallData.writes==stopWrites,"server wall ends all correction writes immediately")
 local manual,mc,mr=makeHub()
 manual.cfg.assist.shieldCharge=false manual.cfg.assist.shieldMotion=false
 clock=400 manual.shieldCharge:patch(clock)
@@ -288,27 +293,47 @@ local pausedWrites=manualData.writes
 clock=400.3 manual.shieldSteer:step(clock)
 check(manualData.writes==pausedWrites,"menu pauses shield corrections after releasing owned adjustment")
 manual.scope:destroy() stalled.scope:destroy()
-local futureWall={Raycast=function(_self,origin,direction,params)
-    check(params.RespectCanCollide and params.FilterType=="Exclude","pre-wall probe has collision-filter guarantees")
-    return {Distance=2}
-end}
 local safetyHub,safetyChar,safetyRoot=makeHub()
-local w,d=ShieldSteer.wallAhead(futureWall,safetyChar,safetyRoot,
-    Vector3.new(0,0,-17),17)
-check(w==true and d==2,"approaching solid wall detected while the rush still has speed")
-local missing=ShieldSteer.wallAhead({},safetyChar,safetyRoot,Vector3.new(0,0,-17),17)
-check(missing==nil,"missing raycast fails back to native control")
+local wallQueries=0
+safetyHub.S.Workspace.Raycast=function()
+    wallQueries+=1
+    return {Distance=1.5,Normal=Vector3.new(0,0,1)}
+end
 clock=610 safetyHub.shieldCharge:onOutgoing("rush",{safetyChar,12})
 safetyHub.shieldCharge:onResult(true,50,safetyChar,12,610.05)
 local dangerConstraint,dangerData=constraint(safetyRoot,17)
-safetyHub.S.Workspace.Raycast=futureWall.Raycast
+-- Even with a wall straight ahead, keep forward assistance and directional
+-- correction while the game still owns an acknowledged, running rush.
+safetyChar.children.Humanoid.MoveDirection=Vector3.new(1,0,0)
 clock=610.12 safetyHub.shieldSteer:step(clock)
-check(safetyHub.shieldSteer.collisionHold and safetyHub.shieldSteer.stats.wallYield==1
-    and dangerData.writes==0,"wall ahead suppresses risky local velocity writes")
-clock=610.3 safetyHub.shieldCharge:onStop("wall",safetyChar,12,clock)
+check(wallQueries==0 and dangerData.writes>0,
+    "no pre-impact wall raycast may disable forward speed or emergency steering")
+check(dangerConstraint.VectorVelocity.X>0
+    and dangerConstraint.VectorVelocity.Magnitude>17,
+    "manual sharp turn and boosted forward magnitude survive approaching a wall")
+local beforeBoost=dangerConstraint.VectorVelocity.Magnitude
+safetyRoot.AssemblyLinearVelocity=Vector3.new(0,0,-1)
+clock=610.31 safetyHub.shieldSteer:step(clock)
+clock=610.45 safetyHub.shieldSteer:step(clock)
+check(safetyHub.shieldSteer.stats.stalledMovementObservations==1
+    and safetyHub.shieldSteer.active and dangerConstraint.VectorVelocity.Magnitude>=beforeBoost-.1,
+    "even actual physical contact retains directional assistance pending server stop")
+clock=610.48 safetyHub.shieldCharge:onStop("wall",safetyChar,12,clock)
 local countBefore=dangerData.writes
-clock=610.4 safetyHub.shieldSteer:step(clock)
-check(dangerData.writes==countBefore,"matched server wall stop cannot resume correction")
+clock=610.6 safetyHub.shieldSteer:step(clock)
+check(dangerData.writes==countBefore and not safetyHub.shieldSteer.active,
+    "server wall stop must revoke all owned writes synchronously")
+-- Right-to-left input of 180 degrees remains a bounded, non-instantaneous
+-- rotation, not a discarded input while steering through a corridor.
+local reverseHub,reverseChar,reverseRoot=makeHub()
+clock=620 reverseHub.shieldCharge:onOutgoing("rush",{reverseChar,13})
+reverseHub.shieldCharge:onResult(true,50,reverseChar,13,620.05)
+local reverseConstraint,reverseData=constraint(reverseRoot,17)
+reverseChar.children.Humanoid.MoveDirection=Vector3.new(0,0,1)
+clock=620.13 reverseHub.shieldSteer:step(clock)
+check(reverseData.writes>0 and reverseHub.shieldSteer.stats.emergencyTurnCorrections>0,
+    "180-degree escape input no longer disables manual shield steering")
+reverseHub.scope:destroy()
 local staleHub,staleChar,staleRoot=makeHub()
 clock=650 staleHub.shieldCharge:onOutgoing("rush",{staleChar,14})
 staleHub.shieldCharge:onResult(true,50,staleChar,14,650.05)
