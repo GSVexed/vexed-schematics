@@ -48,6 +48,16 @@ function ShieldGuide.pickup(character)
     end
     return false
 end
+-- Three-second run-up is a placement heuristic, not an early stun.
+-- Using the native client reference 10 -> 17 studs/s over 4 seconds,
+-- a straight unobstructed 3s rush covers ~37.875 studs before latency.
+function ShieldGuide.rampTravel(seconds,ramp)
+    if not number(seconds) or seconds<0 or seconds>35 then return nil end
+    ramp=number(ramp) and math.clamp(ramp,3,4) or 4
+    local active=math.min(seconds,ramp)
+    return 10*active+7*active*active/(2*ramp)
+        +math.max(0,seconds-ramp)*17
+end
 function ShieldGuide.estimate(origin,target,relativeVelocity,blocked)
     local delta=target-origin
     local distance=flat(delta).Magnitude
@@ -61,7 +71,8 @@ function ShieldGuide.estimate(origin,target,relativeVelocity,blocked)
 end
 function ShieldGuide.mount(hub)
     local scope,S=hub.scope:child(),hub.S
-    local self={next=0,nextLog=0,stage="waiting-shield",target=nil,scope=scope,config=nil,serverConfirmed=false}
+    local self={next=0,nextLog=0,stage="waiting-shield",target=nil,scope=scope,config=nil,serverConfirmed=false,
+        runupReference=ShieldGuide.rampTravel(3,4)}
     local params=RaycastParams.new()
     params.FilterType,params.IgnoreWater,params.RespectCanCollide=Enum.RaycastFilterType.Exclude,true,true
     function self:mountModule() self.config=hub:module("Killers.KillerConfig") end
@@ -71,7 +82,7 @@ function ShieldGuide.mount(hub)
     end
     function self:status()
         return {stage=self.stage,targetKind=self.targetKind,route=self.route,eta=self.eta,
-            readiness=self.readiness,serverConfirmed=false,
+            readiness=self.readiness,runupReference=self.runupReference,serverConfirmed=false,
             advice="Pre-charge at least three seconds before impact; early server stun unverified"}
     end
     function self:step(now)
@@ -141,9 +152,10 @@ function ShieldGuide.mount(hub)
                     self.readiness=string.format("~%.1fs to native reference (estimate)",remaining)
                 end
             elseif self.targetKind=="PICKUP OBSERVED" then
-                self.readiness="No rush yet; start charging before pickup for 3s reference"
+                self.readiness="Pickup seen; 3s charge needs earlier start"
             else
-                self.readiness="3s native reference; pre-charge before impact"
+                self.readiness=string.format("3s native reference; ~%.0f studs clear run-up (estimate)",
+                    self.runupReference)
             end
         end
         local parent=hub.player:FindFirstChildOfClass("PlayerGui")
