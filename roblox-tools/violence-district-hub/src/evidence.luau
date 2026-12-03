@@ -1,5 +1,17 @@
 -- Runtime evidence uses game state and primitive UI caches, never protected GUI.
 local Evidence={}
+-- Narrow post-shield release guard. This never writes WalkSpeed directly:
+-- the original survivor controller decides its native desired speed.
+function Evidence.canRepairPostShield(state)
+    if type(state)~="table" or state.serverStopped~=true
+        or type(state.stopAge)~="number" or state.stopAge<1.15 or state.stopAge>8
+        or state.nativeConstraint or state.nativeSlow or state.locked
+        or state.crouching or not state.moving or state.actionBusy
+        or type(state.walkSpeed)~="number" or state.walkSpeed<0
+        or state.walkSpeed>=4.5 or type(state.physicalSpeed)~="number"
+        or state.physicalSpeed>=3.5 then return false end
+    return true
+end
 local actionNames={"isVaulting","isSliding","isDroppingPallet","isRepairing","isHealing","isUnhooking","isExiting"}
 local lockNames={"Rooted","MovementLocked","IsBeingHealed","IsCarried","IsHooked","Trapped","Ragdolled","Immobile","Aiming","PaceCap","PullPace","Sprinting"}
 function Evidence.mount(hub)
@@ -145,8 +157,29 @@ function Evidence.mount(hub)
         local moving=hum.MoveDirection.Magnitude>.1
         local speed=Vector3.new(state.velocity.X,0,state.velocity.Z).Magnitude
         local restricted=state.anchored or flags.IsHooked or flags.IsCarried or flags.Rooted or flags.Ragdolled or flags.MovementLocked or flags.IsBeingHealed
-        local stopped=moving and speed<.3 and not busy and not restricted and hum.Health>50 and not hub.cfg.menuVisible
-        if stopped then
+        local rush=hub.shieldCharge and hub.shieldCharge.rush
+        local stopAge=rush and rush.serverStopped and rush.ended and rush.endAt and now-rush.endAt or nil
+        local latestSlow=self.lastSlow
+        local slowAge=latestSlow and now-latestSlow.at
+        local delay=latestSlow and math.max(2,
+            (type(latestSlow.duration)=="number" and latestSlow.duration or 0)
+            +(type(latestSlow.tail)=="number" and latestSlow.tail or 0)+.75) or 0
+        local nativeSlow=slowAge and slowAge>=0 and slowAge<delay
+        local constraint=root:FindFirstChild("RushVelocity")
+        local postShield=Evidence.canRepairPostShield({
+            serverStopped=stopAge~=nil,stopAge=stopAge,
+            nativeConstraint=constraint~=nil,nativeSlow=nativeSlow,
+            locked=restricted or flags.Trapped or flags.Immobile
+                or flags.PaceCap~=nil or root:HasTag("doing action")
+                or hub.actionOwner and hub.actionOwner.untilAt>now,
+            crouching=controller and (controller.isCrouching or controller.isCrouched)
+                or context and context:GetAttribute("isCrouching"),
+            moving=hum.MoveDirection.Magnitude>.35,actionBusy=busy,
+            walkSpeed=hum.WalkSpeed,physicalSpeed=speed})
+        local stopped=moving and speed<.3 and not busy and not restricted
+            and hum.Health>50 and not hub.cfg.menuVisible
+        local slowAfterShield=postShield and not hub.cfg.menuVisible and hum.Health>0
+        if stopped or slowAfterShield then
             self.stall=self.stall or {at=now,logged=false}
             if not self.stall.logged and now-self.stall.at>=.15 then
                 self.stall.logged=true hub:record("movement.stall",{duration=now-self.stall.at,state=state},true)
@@ -154,23 +187,33 @@ function Evidence.mount(hub)
             -- Resume only a stranded native target when the native controller
             -- reports no lock. Do not override slows, actions or movement flags.
             local c=controller
-            local rush=hub.shieldCharge and hub.shieldCharge.rush
             local shieldBusy=(hub.shieldSteer and hub.shieldSteer.active==true)
-                or root:FindFirstChild("RushVelocity")~=nil
+                or constraint~=nil
                 or (rush and rush.ackAt~=nil and not rush.ended)
             local locked=shieldBusy or flags.Rooted or flags.MovementLocked or flags.IsBeingHealed or flags.IsCarried or flags.IsHooked
                 or flags.Trapped or flags.Ragdolled or flags.Immobile or root.Anchored or root:HasTag("doing action")
                 or type(flags.PaceCap)=="number" and flags.PaceCap<=.1
-            if c and now-self.stall.at>.4 and now>=(self.nextRecovery or 0) and hum.WalkSpeed<.1 and not locked
-                and not c.cantupdatespeed and not c.isVaulting and not c.isSlideingPallet and not c.isDroppingPallet
-                and not c.isHitAnimating and not c.isEmoting and type(c._movementLocked)=="function"
-                and type(c._getDesiredBaseSpeed)=="function" and type(c._setWalkSpeedSmooth)=="function" then
+            if c and now-self.stall.at>.6 and now>=(self.nextRecovery or 0)
+                and (hum.WalkSpeed<.1 or slowAfterShield)
+                and not locked and not nativeSlow
+                and not c.cantupdatespeed and not c.isVaulting and not c.isSlideingPallet
+                and not c.isDroppingPallet and not c.isHitAnimating and not c.isEmoting
+                and not c.isCrouching and not c.isCrouched
+                and type(c._movementLocked)=="function"
+                and type(c._getDesiredBaseSpeed)=="function"
+                and type(c._setWalkSpeedSmooth)=="function"
+                and (not slowAfterShield or not rush.speedRepairAttempted) then
                 self.nextRecovery=now+2
                 if c:_movementLocked()==false then
                     local desired=c:_getDesiredBaseSpeed()
-                    if type(desired)=="number" and desired>0 and desired<60 then
+                    if type(desired)=="number" and desired>7 and desired<60 then
+                        if slowAfterShield then rush.speedRepairAttempted=true end
                         c:_setWalkSpeedSmooth(desired)
-                        hub:record("movement.native-recovery",{desired=desired,state=state},true)
+                        hub:record("movement.native-recovery",{
+                            desired=desired,state=state,
+                            mode=slowAfterShield and "postserver-shield-slow" or "stranded-native-zero",
+                            stopReason=rush and rush.endReason,
+                            serverStunNotInferred=true},true)
                     end
                 end
             end
