@@ -338,6 +338,31 @@ case("synchronous matching native refusal is correlated once",function()
     F:close()
 end)
 
+case("high ping changes bounded timing input instead of clipping at 250ms",function()
+    check(math.abs(Pallet.effectivePing(.42,.06)-.48)<.00001,
+        "High local latency was silently clipped to the old 250ms budget")
+    check(Pallet.effectivePing(.62,.5)==.55,"Unbounded lag jitter requested excessive lead")
+    check(Pallet.effectivePing(-1,0)==nil and Pallet.effectivePing(0/0,.1)==nil,
+        "Malformed ping input changed timing prediction")
+end)
+
+case("observed close swing can prearm despite batched movement at high ping",function()
+    local s=state({attacking=true,facing=true,highPing=true,ping=.38,
+        x=0,z=-2.6,hx=2,hz=2,vx=0,vz=14,
+        pointDistance=2.4,distance=8,confidence=.34,history=.20,
+        delay=.52,relativeClosing=12,insideFor=0})
+    local drop,reason=Pallet.decide(s)
+    check(drop and reason=="latency-swing-prearm",
+        "Observed incoming swing was rejected just because velocity was noisy")
+    s.attacking=false check(not Pallet.decide(s),"Unobserved motion wasted high-ping pallet")
+    s.attacking=true s.facing=false check(not Pallet.decide(s),"Facing away consumed pallet")
+    s.facing=true s.distance=15 check(not Pallet.decide(s),"Distant killer consumed pallet")
+    s.distance=8 s.pointDistance=8 check(not Pallet.decide(s),"Unreachable point consumed pallet")
+    s.pointDistance=2.4 s.reversed=true check(not Pallet.decide(s),"Outside reversal ignored")
+    s.reversed=false s.height=5 check(not Pallet.decide(s),"Different floor consumed pallet")
+    s.height=0 s.available=false check(not Pallet.decide(s),"Native interaction unavailable")
+end)
+
 case("native cleanup after synchronous refusal preserves observed request ID",function()
     local F=fixture() F.startBehavior="sync-reject-clear" F:hold() F:step(.04)
     check(#F.requests==1 and F.pallet.stats.requests==1 and F.pallet.stats.rejected==1 and not F.pallet.pending,

@@ -14,7 +14,7 @@ function Pallet.decide(s)
         if not finite(s[key]) then return false,"invalid-timing" end
     end
     if s.steadyFor~=nil and (not finite(s.steadyFor) or s.steadyFor<0) then return false,"invalid-timing" end
-    if s.delay<0 or s.delay>.8 or s.hx<=0 or s.hz<=0 then return false,"invalid-timing" end
+    if s.delay<0 or s.delay>1.0 or s.hx<=0 or s.hz<=0 then return false,"invalid-timing" end
     local inside = math.abs(s.x) <= s.hx and math.abs(s.z) <= s.hz
     local enter,leave = 0,math.clamp(s.delay+.15,.32,.7)
     for _,axis in ipairs({{s.x,s.vx,s.hx},{s.z,s.vz,s.hz}}) do
@@ -45,6 +45,23 @@ function Pallet.decide(s)
     if closeDefence then
         return true,"close-threat-defensive-block",{delay=s.delay,distance=s.distance,
             pointDistance=s.pointDistance,reversed=s.reversed,confidence=s.confidence}
+    end
+    -- A native observed swing in a reachable lane may beat delayed motion
+    -- replication. This independent cue-based path never guesses a killer's
+    -- private inputs: require facing, bounded approach, a valid pallet side
+    -- and a near-term physical crossing even when network samples are noisy.
+    -- Reversing killers remain excluded except at confirmed deep contact.
+    local unstableSwing=(s.highPing==true or s.confidence<.55) and s.attacking
+        and s.facing and s.history>=.06 and s.height<=3.2
+        and s.distance<=10.5 and finite(s.pointDistance) and s.pointDistance<=5
+        and s.delay<=.75 and (s.confidence>=.25 or (inside and s.distance<=5))
+        and (not s.reversed or (inside and s.distance<=4.25))
+        and (not finite(s.relativeClosing) or s.relativeClosing>=-1)
+        and (inside or (finite(enter) and enter>=0 and enter<=math.min(.35,s.delay+.1)
+            and leave>=.12))
+    if unstableSwing then
+        return true,"latency-swing-prearm",{enter=enter,leave=leave,delay=s.delay,
+            confidence=s.confidence,ping=s.ping,pointDistance=s.pointDistance}
     end
     -- A reversal invalidates the projected approach, but must not suppress a
     -- newly observed close swing after the killer has actually re-entered.
@@ -128,6 +145,14 @@ function Pallet.decide(s)
     end
     return false,s.reversed and "feint-reversal" or (not credible and "outside-confident-window" or "waiting-for-contact-window")
 end
+-- Native one-way ping can exceed the old 250ms clipping threshold. Keep
+-- input bounded and add only measured jitter, not an invented killer RTT.
+function Pallet.effectivePing(raw,jitter)
+    if not finite(raw) or raw<0 then return nil end
+    local base=math.clamp(raw,.015,.45)
+    local variance=finite(jitter) and math.clamp(jitter,0,.10) or 0
+    return math.min(.55,base+variance)
+end
 -- Bounded samples are summarized only after an outcome, never per frame.
 function Pallet.latencySummary(samples)
     if #samples==0 then return nil end
@@ -164,7 +189,7 @@ function Pallet.mount(hub)
     local S,scope = hub.S,hub.scope:child()
     local self = {scope = scope,next = 0,nextCandidate = 0,history = {},cooldown = setmetatable({},{__mode="k"}),
         extensionRejected = setmetatable({},{__mode="k"}),rejections = setmetatable({},{__mode="k"}),press = 0,
-        latencies={drop={},stun={},reaction={}},ping = .06,nextPing = 0,held = false,stats = {requests = 0,accepted = 0,rejected = 0,stuns = 0,trades = 0},remoteScopes = {}}
+        latencies={drop={},stun={},reaction={}},ping = .06,rawPing=.06,pingJitter=0,nextPing = 0,held = false,stats = {requests = 0,accepted = 0,rejected = 0,stuns = 0,trades = 0},remoteScopes = {}}
     local function record(kind,data,important) hub:record("pallet."..kind,data,important) end
     function self:mountModules()
         if not hub:roundActive() then return end
@@ -416,7 +441,8 @@ function Pallet.mount(hub)
             confidence = enemy.confidence,reversed = enemy.reversed,history = enemy.history,steadyFor=enemy.steadyFor,speed = enemy.velocity.Magnitude,
             ownVelocity = ownVelocity,relativeClosing = closing,windupSpeed = speed,holding = enemy.holding,
             insideFor = now-(self.insideAt or now),attacking = enemy.attacking,facing = facing,distance = enemy.distance,hitTime = hitTime,
-            pointDistance = (point.Position-ctx.humanoidRootPart.Position).Magnitude}
+            pointDistance = (point.Position-ctx.humanoidRootPart.Position).Magnitude,
+            ping=self.ping,highPing=self.ping>=.17}
         local drop,reason,window = Pallet.decide(state)
         if drop then
             local clear,blockedReason=self:clearPaths(ctx,point,enemy,model,box)
@@ -527,9 +553,18 @@ function Pallet.mount(hub)
         local ctx = character and self:context(character)
         if not self:available(ctx) then hub:cover("pallet","blocked",{context=ctx~=nil,reason="native-action-or-item-state"}) return end
         if now >= self.nextPing then
-            self.nextPing = now+1
+            -- One lightweight ping sample every 400ms during an armed
+            -- encounter. A rise changes the budget immediately; falling
+            -- estimates recover without introducing unknown killer ping.
+            self.nextPing = now+.40
             local ok,ping = pcall(hub.player.GetNetworkPing,hub.player)
-            if ok and finite(ping) then self.ping = math.clamp(ping,.015,.25) end
+            if ok and finite(ping) and ping>=0 then
+                local raw=math.clamp(ping,.015,.45)
+                local shift=math.abs(raw-(self.rawPing or raw))
+                self.pingJitter=math.clamp((self.pingJitter or 0)*.72+shift*.28,0,.10)
+                self.rawPing=raw
+                self.ping=Pallet.effectivePing(raw,self.pingJitter) or self.ping
+            end
         end
         local enemy = self:nearest(ctx,now) if not enemy or enemy.stunned then hub:cover("pallet","no-eligible-killer") return end
         if enemy.distance<=15 then self.next=now+1/60 end
@@ -588,7 +623,7 @@ function Pallet.mount(hub)
         -- that attempt instead of issuing a duplicate to compensate for error.
         a.started=true
         if not ok then record("request-error",{error=tostring(err),id=a.id,stage="after-native-request"},true) end
-        self.stats.requests += 1 record("request",{id = a.id,point = point,reason = decision.reason,delay = a.delay,ping = self.ping,extraReach = a.extraReach,
+        self.stats.requests += 1 record("request",{id = a.id,point = point,reason = decision.reason,delay = a.delay,ping = self.ping,rawPing=self.rawPing,pingJitter=self.pingJitter,extraReach = a.extraReach,
             healthAtRequest=a.healthAtRequest,recentDamage=a.recentDamage,distanceToPoint = (point.Position-ctx.humanoidRootPart.Position).Magnitude,
             killerDistance=enemy.distance,killerSpeed=enemy.velocity.Magnitude,
             killerAttacking=enemy.attacking,relativeClosing=decision.state.relativeClosing,
