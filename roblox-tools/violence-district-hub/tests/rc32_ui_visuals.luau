@@ -129,6 +129,10 @@ test("Q pursuit HUD is in-match-only, reflects lock and carry, and hides immedia
         held=true,tracking=true,target="ActualKiller",distance=21,carrying=false} end}
     hub.ui.window.Visible=false
     hub.ui:updateHomingHud()
+    check(not hub.ui.homingHud.Visible,"Q HUD must stay invisible before a native rush")
+    hub.shieldCharge={rush={ackAt=1,ended=false}}
+    hub.shieldSteer={active=true}
+    hub.ui:updateHomingHud()
     check(hub.ui.homingHud.Visible and hub.ui.homingHudStatus.Text:find("LOCK",1,true)
         and hub.ui.homingHudStatus.Text:find("ActualKiller",1,true),
         "active Q track status is not visible during closed-menu combat")
@@ -141,7 +145,7 @@ test("Q pursuit HUD is in-match-only, reflects lock and carry, and hides immedia
     hub.ui:updateHomingHud()
     check(hub.ui.homingHud.Visible==false,"Q HUD leaked after key release")
     hub.ui.window.Visible=true
-    hub.shieldHoming=nil
+    hub.shieldHoming=nil hub.shieldSteer=nil hub.shieldCharge=nil
 end)
 test("compact shell defaults and small controls stay in safe regions",function()
     check(hub.ui.window.Size.X.Offset==650 and hub.ui.window.Size.Y.Offset==485,"new default still oversized")
