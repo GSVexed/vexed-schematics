@@ -1,0 +1,35 @@
+{
+  "schema": "VD_IMMUTABLE_RELEASE_V1",
+  "version": "2.0.0-rc.27",
+  "build": "20261203-rc27.1",
+  "universe": 6739698191,
+  "hubCommit": "605be40c1af801510291f72aef51806608cc04f7",
+  "files": {
+    "hub": {
+      "name": "violence-district-hub-v2.0.0-rc.27.lua",
+      "sha256": "617da3bdadb1231b6681641739c23287658ef7b5c348b908bcf49ae8ca1232d2",
+      "bytes": 350521
+    },
+    "bootstrap": {
+      "name": "violence-district-autoexec-v2.0.0-rc.27.lua",
+      "sha256": "fe788bb55b8441b7f9b447c753f3e3c5118b65053b9c157e685e1dd2b2570db8",
+      "bytes": 4557
+    }
+  },
+  "compilerCommit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "baselineCommit": "8fc775a5be7af452981a7040aacb8bdced264f4d",
+  "freshJoinsOnly": true,
+  "rollback": {
+    "file": "violence-district-autoexec-v2.0.0-rc.26.lua",
+    "commit": "8fc775a5be7af452981a7040aacb8bdced264f4d",
+    "sha256": "4969e7bb007d63eddf84fcab1f2998a746de8c27c5c88ed5afaae609c9be2599"
+  },
+  "liveAcceptance": {
+    "serverFourSecondBurst": false,
+    "serverEarlyStun": false,
+    "ghostHitElimination": false,
+    "liveRobloxVisualQA": false,
+    "livePerformanceComparison": false
+  },
+  "validation": "Official Luau compilation and deterministic mounted-module/bundle fixtures; see attached CI report."
+}
