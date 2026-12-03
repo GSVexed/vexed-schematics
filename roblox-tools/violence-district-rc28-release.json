@@ -1,0 +1,34 @@
+{
+  "schema": "VD_IMMUTABLE_RELEASE_V1",
+  "version": "2.0.0-rc.28",
+  "build": "20261203-rc28.1",
+  "universe": 6739698191,
+  "hubCommit": "a12f9d62093c6f651a9ac1469c86ef948834a12b",
+  "files": {
+    "hub": {
+      "name": "violence-district-hub-v2.0.0-rc.28.lua",
+      "sha256": "f2ef285ebffb24af79e2a2f8ce72c63e522641d67e0077655127189b392aac22",
+      "bytes": 384760
+    },
+    "bootstrap": {
+      "name": "violence-district-autoexec-v2.0.0-rc.28.lua",
+      "sha256": "761f0a02695db90ce801d8f882701663d4baf1d9d48c2996e7dbce8837c5c583",
+      "bytes": 4557
+    }
+  },
+  "compilerCommit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "baselineCommit": "b61893b81d6fa48183cdedc08d53bd0bf0685f7e",
+  "freshJoinsOnly": true,
+  "rollback": {
+    "file": "violence-district-autoexec-v2.0.0-rc.27.lua",
+    "commit": "b61893b81d6fa48183cdedc08d53bd0bf0685f7e",
+    "sha256": "fe788bb55b8441b7f9b447c753f3e3c5118b65053b9c157e685e1dd2b2570db8"
+  },
+  "liveAcceptance": {
+    "holdQServerDodge": false,
+    "killerSpecificRouteVerified": false,
+    "fourSecondBurst": false,
+    "earlyStun": false
+  },
+  "validation": "Pinned official Luau compilation and mounted deterministic regression fixtures; live evasion still experimental."
+}
