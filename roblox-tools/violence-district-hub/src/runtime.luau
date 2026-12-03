@@ -11,7 +11,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.14", build="20261202k", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.26", build="20261203d", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 env.VEXED_VD_HUB = hub
 local boot = env.VEXED_VD_BOOT
@@ -201,7 +201,9 @@ function hub:GetReport()
     return {version = self.version, build=self.build, running = self.active, settings_source = self.configSource,
         capabilities = self.assist and self.assist.capabilities, actions = self.assist and self.assist.stats,
         highlights = self.visuals and self.visuals.highlightCount, errors = self.errors, errorMessages = self.errorMessages,
-        parry=self.parry and self.parry.stats,coverage=self.coverage,
+        parry=self.parry and self.parry.stats,shieldSteer=self.shieldSteer and self.shieldSteer.stats,
+        shieldCharge=self.shieldCharge and self.shieldCharge:status(),
+        abyssCrouch=self.abyssCrouch and self.abyssCrouch:status(),coverage=self.coverage,
         pallet = self.pallet and self.pallet.stats, palletSupported = self.pallet and self.pallet.capable == true, cameraInputSupported = self.camera and self.camera.ready == true, roundActive = self:roundActive(), uiHost = self.ui and self.ui.host.ClassName, diagnostic = self.recorder and {manifest = self.recorder.manifest,bytes = self.recorder.bytes,storage = self.recorder.storage,dropped = self.recorder.dropped,failures = self.recorder.failures,
             backoff = self.recorder.backoff,events = self.recorder.events,queue = #self.recorder.queue,
             stepSeconds = self.recorder.cpu,recordSeconds = self.recorder.recordCpu,flushSeconds = self.recorder.flushSeconds,
@@ -228,7 +230,7 @@ end
 hub.scope:add(function() S.Actions:UnbindAction(menuAction) S.Actions:UnbindAction(captureAction) end)
 local ok, failure = xpcall(function()
     hub.recorder = Recorder.mount(hub)
-    hub.ui = Ui.mount(hub)
+    hub.ui = Ui.mount(hub,Config)
     hub.cursor = Cursor.mount(hub)
     hub.cursor:step()
     hub.camera = Camera.mount(hub)
@@ -237,6 +239,42 @@ local ok, failure = xpcall(function()
     hub.pallet = Pallet.mount(hub)
     hub.evidence=Evidence.mount(hub)
     hub.parry=Parry.mount(hub)
+    hub.shieldSteer=ShieldSteer.mount(hub)
+    -- Isolated experimental module. If unavailable, retain every rc18 feature.
+    do
+        local okModule,moduleText=pcall(function()
+            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/69cd1a736ba46d5b7e1b0be18aa665b403cbcc3f/roblox-tools/violence-district-shield-motion-rc25-module.lua")
+        end)
+        if okModule and type(moduleText)=="string" then
+            local chunk,compileErr=loadstring(moduleText,"VD-shield-motion-rc25")
+            if chunk then
+                local loaded,ShieldCharge=pcall(chunk)
+                if loaded and type(ShieldCharge)=="table" and type(ShieldCharge.mount)=="function" then
+                    local ready,inst=pcall(ShieldCharge.mount,hub)
+                    if ready then hub.shieldCharge=inst
+                    else hub:report("shield-charge-module",inst) end
+                else hub:report("shield-charge-module",ShieldCharge) end
+            else hub:report("shield-charge-compile",compileErr) end
+        else hub:report("shield-charge-fetch",okModule and "Unexpected module body" or moduleText) end
+    end
+    -- Exact-asset, killer-only crouch assist. No generic dash guessing,
+    -- no hitbox/attribute writes and no server remotes.
+    do
+        local okModule,moduleText=pcall(function()
+            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/4e219abf744b09078e6724676e22b4e7ee59affa/roblox-tools/violence-district-abysswalker-crouch-rc24-leftctrl-module.lua")
+        end)
+        if okModule and type(moduleText)=="string" then
+            local chunk,compileError=loadstring(moduleText,"VD-Abysswalker-crouch-rc23")
+            if chunk then
+                local okPackage,AutoCrouch=pcall(chunk)
+                if okPackage and type(AutoCrouch)=="table" and type(AutoCrouch.mount)=="function" then
+                    local ready,inst=pcall(AutoCrouch.mount,hub)
+                    if ready then hub.abyssCrouch=inst
+                    else hub:report("abyss-crouch-mount",inst) end
+                else hub:report("abyss-crouch-module",AutoCrouch) end
+            else hub:report("abyss-crouch-compile",compileError) end
+        else hub:report("abyss-crouch-fetch",okModule and "Unexpected module body" or moduleText) end
+    end
     for name,on in pairs(hub.cfg.assist) do if type(on)=="boolean" then hub:cover(name,on and "not-yet-observed" or "disabled") end end
     for name,on in pairs(hub.cfg.camera) do if type(on)=="boolean" then hub:cover("camera."..name,on and "configured" or "disabled") end end
     hub.scope:connect(S.Input.WindowFocused, function() hub.focused = true end)
@@ -283,6 +321,43 @@ local ok, failure = xpcall(function()
         if not mouseOk then hub:report("menu-cursor", mouseErr) end
         local cameraOk, err = pcall(hub.cameraStep, hub)
         if not cameraOk then hub:report("camera", err) end
+        if hub.shieldCharge then
+            hub:guard("shield-charge-gui",hub.shieldCharge.draw,hub.shieldCharge,os.clock())
+            if hub.ui and hub.ui.shieldStatusLabel then
+                local report=hub.shieldCharge:status()
+                hub.ui.shieldStatusLabel.Text="Shield: "..tostring(report.lastOutcome or report.stage):sub(1,85)
+                hub.ui.shieldEvidenceLabel.Text=report.earlyServerFeedback
+                    and "SERVER: sub-3s killerstun signal; confirm survivor release"
+                    or ("SERVER: early stun unverified  |  client gate: "..(report.activeNativeGatePatched and "PATCHED" or "NOT CONFIRMED"))
+                if hub.ui.shieldMotionLabel then
+                    local observed=report.lastBurstFeedbackAge
+                    local feedback=observed and string.format("%.2fs",observed) or "not observed"
+                    hub.ui.shieldMotionLabel.Text=report.motionConfigured
+                        and ("Motion: 3s ramp / 4s burst target  |  native: "..
+                            tostring(report.nativeBurstConstantPatches or 0)..
+                            "  | observed stop: "..feedback..
+                            (report.burstVerifiedByServer and "  [4s OBSERVED]" or "  [UNVERIFIED]"))
+                        or "Motion boost disabled: standard 4s ramp / 3s burst"
+                end
+                if hub.ui.shieldCooldownLabel then
+                    local raw=report.serverCooldownValue
+                    hub.ui.shieldCooldownLabel.Text=type(raw)=="number"
+                        and ("Server Riot Shield cooldown: "..string.format("%.0f",raw).."s (native response)")
+                        or "Cooldown: 50s in-game description  |  server feedback pending"
+                end
+            end
+        end
+        if hub.ui.abyssStatusLabel then
+            local crouch=hub.abyssCrouch and hub.abyssCrouch:status()
+            if crouch then
+                hub.ui.abyssStatusLabel.Text=crouch.correctMorph
+            and ("Abysswalker: "..tostring(crouch.state):sub(1,64)..
+                " | crouches: "..tostring(crouch.stats.crouched))
+            or "Auto-crouch dormant: no Abysswalker killer"
+            else
+                hub.ui.abyssStatusLabel.Text="Auto-crouch module unavailable (check hub errors)"
+            end
+        end
         local skillOk, skillErr = pcall(hub.assist.skill, hub.assist, delta, os.clock())
         if not skillOk then hub:report("skill", skillErr) end
         local flashOk, flashErr = pcall(hub.assist.flashlightStep, hub.assist)
@@ -298,7 +373,14 @@ local ok, failure = xpcall(function()
         hub:guard("evidence",hub.evidence.step,hub.evidence,now)
         hub:guard("pallet",hub.pallet.step,hub.pallet,now)
         hub:guard("parry",hub.parry.step,hub.parry,now)
+        hub:guard("shieldSteer",hub.shieldSteer.step,hub.shieldSteer,now)
+        if hub.shieldCharge then hub:guard("shieldCharge",hub.shieldCharge.step,hub.shieldCharge,now) end
+        if hub.abyssCrouch then hub:guard("abyssCrouch",hub.abyssCrouch.step,hub.abyssCrouch,now) end
         hub:guard("recorder",hub.recorder.step,hub.recorder,now,delta)
+        if hub.ui and hub.ui.window.Visible and now>=(hub.ui.lastLive or 0) then
+            hub.ui.lastLive=now+.75
+            hub:guard("ui-live",hub.ui.updateLive,hub.ui)
+        end
         if now >= hub.nextMaintenance then
             hub.nextMaintenance = now + 1
             hub.assist:refreshRemotes()

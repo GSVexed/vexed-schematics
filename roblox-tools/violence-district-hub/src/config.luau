@@ -8,13 +8,15 @@ local function clone(value)
     return result
 end
 local defaults = {
-    schema = 2, page = "Visuals", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5}, size = {w = 560, h = 500},
+    schema = 3, page = "Overview", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5}, size = {w = 830, h = 650},
     modes = {killer = 2, survivors = 2, generators = 2, pallets = 1, windows = 1, hooks = 1, exits = 2, traps = 1, zombies = 2},
     colours = {killer = "FF687D", survivors = "70BDFF", generators = "F4CD69", pallets = "E9C95E", windows = "B69B46",
         hooks = "EEA56D", exits = "83E9C1", traps = "FF9369", zombies = "B3D378", carrying = "FFBD55"},
     style = {strength = .24, tagSize = 13, distance = 800, playerDistance = 3000, states = true, carryCue = true},
     assist = {gun = false, flashlight = false, skillCheck = false, pallet = false, parry = false,
-        fastVault = false, noFall = false, haste = false, radius = 240},
+        fastVault = false, noFall = false, haste = false, shieldSteer = true,
+        shieldCharge = true, shieldChargeSeconds = 1.5, shieldMotion = true,
+        abyssCrouch = true, radius = 240},
     camera = {zoom = false, zoomDistance = 100000, fov = false, fovValue = 80, preserveAim = true},
 }
 function Config.defaults() return clone(defaults) end
@@ -28,7 +30,10 @@ function Config.sanitize(raw)
     for _, category in ipairs(Config.categories) do
         result.modes[category] = math.floor(finite(type(raw.modes) == "table" and raw.modes[category], result.modes[category], 0, 2))
     end
-    if raw.page == "Visuals" or raw.page == "Assistance" or raw.page == "Camera" then result.page = raw.page end
+    if raw.page == "Assistance" then result.page = "Combat"
+    elseif raw.page == "Overview" or raw.page == "Visuals" or raw.page == "Combat"
+        or raw.page == "Movement" or raw.page == "Shield" or raw.page == "Camera"
+        or raw.page == "Theme" then result.page = raw.page end
     if type(raw.menuVisible) == "boolean" then result.menuVisible = raw.menuVisible end
     if type(raw.menuKey) == "string" and #raw.menuKey <= 24 and raw.menuKey:match("^[%a%d]+$") then result.menuKey = raw.menuKey end
     if type(raw.position) == "table" then
@@ -36,8 +41,8 @@ function Config.sanitize(raw)
         result.position.y = finite(raw.position.y, .5, .05, .95)
     end
     if type(raw.size) == "table" then
-        result.size.w = finite(raw.size.w, 560, 440, 1200)
-        result.size.h = finite(raw.size.h, 500, 320, 1000)
+        result.size.w = finite(raw.size.w, 830, 720, 1180)
+        result.size.h = finite(raw.size.h, 650, 600, 920)
     end
     for group, template in pairs({style = defaults.style, assist = defaults.assist, camera = defaults.camera}) do
         local supplied = type(raw[group]) == "table" and raw[group] or {}
@@ -54,6 +59,7 @@ function Config.sanitize(raw)
         result.assist.skillCheck = a.generator == true or a.healing == true or a.special == true
     end
     result.assist.radius = finite(a.radius, result.assist.radius, 30, 2000)
+    result.assist.shieldChargeSeconds = math.floor(finite(a.shieldChargeSeconds, 1.5, 1, 3)*10+.5)/10
     result.camera.zoomDistance = finite(c.zoomDistance, result.camera.zoomDistance, 8, 1000000)
     result.camera.fovValue = finite(c.fovValue, result.camera.fovValue, 40, 120)
     if type(raw.colours) == "table" then
@@ -65,7 +71,11 @@ function Config.sanitize(raw)
             end
         end
     end
-    if raw.schema ~= 2 then
+    if raw.schema ~= 3 then
+        -- Upgrade the original default window; keep custom sizing and colours.
+        if type(raw.size)=="table" and raw.size.w==560 and raw.size.h==500 then
+            result.size.w,result.size.h=830,650
+        end
         -- Only migrate old stock values. Explicit OFFs and custom colours survive.
         if result.colours.pallets == "78DDB8" then result.colours.pallets = defaults.colours.pallets end
         if result.colours.windows == "AFA4FF" then result.colours.windows = defaults.colours.windows end
@@ -80,7 +90,7 @@ function Config.load(io)
             local ok, text = pcall(io.read, path)
             if ok and type(text) == "string" and #text <= 131072 then
                 local decoded, value = pcall(io.decode, text)
-                if decoded and type(value) == "table" and (value.schema == 1 or value.schema == 2) then return Config.sanitize(value), path end
+                if decoded and type(value) == "table" and (value.schema == 1 or value.schema == 2 or value.schema == 3) then return Config.sanitize(value), path end
             end
         end
     end

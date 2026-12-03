@@ -38,8 +38,15 @@ function Evidence.mount(hub)
                 local current=humanoid.Health
                 if current<health then
                     self.lastDamage={at=os.clock(),amount=health-current,character=character}
+                    local last=hub.pallet and hub.pallet.lastDecision
+                    local age=last and os.clock()-last.at
+                    local context=age and age<=1 and {reason=last.reason,secondsAgo=age,armed=last.armed,
+                        distance=last.distance,confidence=last.confidence,delay=last.delay} or nil
                     hub:record("movement.damage-observed",{previous=health,health=current,amount=health-current,
-                        pendingPallet=hub.pallet and hub.pallet.pending~=nil,pendingParry=hub.parry and hub.parry.pending~=nil},true)
+                        pendingPallet=hub.pallet and hub.pallet.pending~=nil,
+                        pendingParry=hub.parry and hub.parry.pending~=nil,
+                        palletDecision=context,
+                        parryToolEquipped=hub.parry and hub.parry.tool~=nil},true)
                 end
                 health=current
             end)

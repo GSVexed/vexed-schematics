@@ -21,6 +21,22 @@ function Pallet.decide(s)
     end
     local stable = s.confidence >= .72 and not s.reversed
     local deep = math.abs(s.x) < s.hx-.35 and math.abs(s.z) < s.hz-.35
+    -- In the rc24 trade the pallet dropped in 63ms but damage resolved
+    -- 217ms after request and stun only at 418ms. Request earlier whenever
+    -- an actually attacking killer approaches the legitimate native footprint.
+    local prearmLane=inside or (finite(enter) and enter>=0
+        and enter<=math.min(.78,s.delay+.30) and leave>=.10)
+    local attackPrearm=stable and s.history>=.075 and s.confidence>=.72
+        and s.attacking and s.facing and not s.reversed
+        and s.height<=3.2 and s.distance<=13 and s.speed>=7.5
+        and finite(s.relativeClosing) and s.relativeClosing>=3.5
+        and s.delay<=.63 and prearmLane
+    if attackPrearm then
+        return true,"committed-attack-early-prearm",{
+            enter=enter,leave=leave,delay=s.delay,confidence=s.confidence,
+            distance=s.distance,relativeClosing=s.relativeClosing,
+            hitTime=s.hitTime}
+    end
     -- A fixed 160 ms entry horizon was shorter than the measured drop delay
     -- at higher ping, making the useful early contact window unreachable.
     local horizon=math.clamp(s.delay+.06,.16,.45)
@@ -270,7 +286,11 @@ function Pallet.mount(hub)
                     if name == "PalletDropEvent" then
                         if args[1] == a.id and (args[2] == nil or args[2] == a.character) then
                             if a.extraReach then self.extensionRejected[a.model] = true end
-                            self.stats.rejected += 1 record("rejected",{id = a.id},true) self.cooldown[a.model] = os.clock()+1 self:finishAttempt("rejected")
+                            self.stats.rejected += 1
+                            record("rejected",{id=a.id,reason="native-PalletDropEvent",
+                                elapsed=os.clock()-a.at,extraReach=a.extraReach,
+                                distanceAtRequest=a.distanceAtRequest},true)
+                            self.cooldown[a.model] = os.clock()+1 self:finishAttempt("rejected")
                         end
                     elseif args[3] == a.id and (args[4] == nil or args[4] == a.character) then a.animationAck = true record("animation-ack",{id = a.id},true) end
                 end)
@@ -308,12 +328,14 @@ function Pallet.mount(hub)
         local urgent = enemy.distance <= 12
         if now >= self.nextCandidate or not self.candidate or not self.candidate.Parent
             or (urgent and now >= (self.nextNearCandidate or 0)) then
-            self.nextCandidate = now+.08
+            self.nextCandidate = now+.05
             self.nextNearCandidate = now+1/60
             self.candidate = ctx.proximity:findBestPalletDropPoint()
         end
         local point = self.candidate if not point or not point:IsDescendantOf(S.Workspace) then hub:cover("pallet","no-native-drop-side") return end
         local decision = self:estimate(ctx,point,enemy,now) if not decision then return end
+        self.lastDecision={at=now,reason=decision.reason,armed=self.held,distance=enemy.distance,
+            confidence=decision.state.confidence,delay=decision.state.delay}
         hub:cover("pallet",decision.drop and "opportunity" or "waiting",{reason=decision.reason})
         if decision.reason ~= self.lastReason or now >= (self.nextDecisionLog or 0) then
             self.lastReason,self.nextDecisionLog = decision.reason,now+.5
@@ -326,6 +348,7 @@ function Pallet.mount(hub)
         self.cooldown[decision.model] = now+2
         local a = {at = now,character = character,model = decision.model,enemy = enemy,humanoid = ctx.humanoid,health = ctx.humanoid.Health,delay = decision.state.delay,extraReach = ctx.extraReach}
         a.healthAtRequest=a.health
+        a.distanceAtRequest=(point.Position-ctx.humanoidRootPart.Position).Magnitude
         local damage=hub.evidence and hub.evidence.lastDamage
         if damage and damage.character==character and now-damage.at<.6 then
             a.recentDamage={secondsBeforeRequest=now-damage.at,amount=damage.amount}
@@ -341,7 +364,10 @@ function Pallet.mount(hub)
             hub.actionOwner=nil self:finishAttempt("native-action-did-not-start") return
         end
         self.stats.requests += 1 record("request",{id = a.id,point = point,reason = decision.reason,delay = a.delay,ping = self.ping,extraReach = a.extraReach,
-            healthAtRequest=a.healthAtRequest,recentDamage=a.recentDamage,distanceToPoint = (point.Position-ctx.humanoidRootPart.Position).Magnitude},true)
+            healthAtRequest=a.healthAtRequest,recentDamage=a.recentDamage,distanceToPoint = (point.Position-ctx.humanoidRootPart.Position).Magnitude,
+            killerDistance=enemy.distance,killerSpeed=enemy.velocity.Magnitude,
+            killerAttacking=enemy.attacking,relativeClosing=decision.state.relativeClosing,
+            estimatedHitTime=decision.state.hitTime},true)
     end
     scope:connect(hub.player.CharacterRemoving,function() self:finishAttempt("character-removing") self.ctx,self.candidate,self.held = nil,nil,false table.clear(self.history) end)
     scope:add(function() self:finishAttempt("unload") end)

@@ -222,6 +222,10 @@ function Assist.mount(hub)
         local name=self.watched[remote]
         if name then hub:cover("network","observed",{remote=name}) end
         if remote==self.remotes.parryRequest then hub:record("parry.native-request",{character=args[1]},true) end
+        if hub.shieldCharge then
+            if remote==self.remotes.shieldRush then hub.shieldCharge:onOutgoing("rush",args)
+            elseif remote==self.remotes.shieldCharge then hub.shieldCharge:onOutgoing("charge",args) end
+        end
         if remote == self.remotes.genResult or remote == self.remotes.healResult or remote == self.remotes.scourgeHit then
             local special = remote == self.remotes.scourgeHit
             local character = args[special and 4 or remote == self.remotes.genResult and 6 or 5]
@@ -397,7 +401,8 @@ function Assist.mount(hub)
         look = "Game.UpdateCharacterLook", fall = "Mechanics.Fall", generator = "Generator.SkillCheckEvent",
         healing = "Healing.SkillCheckEvent", scourge = "KillerPerks.kingscourge.KingScourgeStart",
         scourgeEnd = "KillerPerks.kingscourge.KingScourgeEnd", genResult = "Generator.SkillCheckResultEvent",
-        healResult = "Healing.SkillCheckResultEvent", scourgeHit = "KillerPerks.kingscourge.KingScourgeHit",parryRequest="Items.Parrying Dagger.parry"}
+        healResult = "Healing.SkillCheckResultEvent", scourgeHit = "KillerPerks.kingscourge.KingScourgeHit",parryRequest="Items.Parrying Dagger.parry",
+        shieldRush="Items.Riot Shield.Rush", shieldCharge="Items.Riot Shield.Charge"}
     local function challenge(kind, token, character)
         if character ~= hub.player.Character then return end
         if self.challenge and self.challenge.kind == kind and self.challenge.token == token then return end

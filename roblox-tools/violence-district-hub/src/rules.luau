@@ -44,8 +44,23 @@ function Rules.skill(offset, previous, delta, speed)
     end
     return previous ~= nil and previous < 102 and offset > 116 and offset < 145
 end
+-- Killer identity is replicated on the *character* model. Confirmed in
+-- VD match capture 11007: Workspace.<killer>.MorphedKiller = "Abysswalker".
+-- Never infer identity from a username, skin color or guessed roster.
 function Rules.text(category, object, player)
-    if player then return player.Name end
+    if player then
+        if category == "killer" and typeof(object) == "Instance" then
+            local raw = object:GetAttribute("MorphedKiller")
+            if type(raw) == "string" then
+                local chosen = raw:match("^%s*(.-)%s*$")
+                if chosen and #chosen > 0 and #chosen <= 36
+                    and chosen ~= "None" and chosen ~= "nil" and chosen ~= "Unknown" then
+                    return player.Name .. " [" .. chosen .. "]"
+                end
+            end
+        end
+        return player.Name
+    end
     if category == "generators" then return Rules.percent(object:GetAttribute("RepairProgress")) or "GEN" end
     return ({pallets = "PALLET", windows = "WINDOW", hooks = "HOOK", exits = "EXIT", traps = "TRAP", zombies = "zombie"})[category] or ""
 end

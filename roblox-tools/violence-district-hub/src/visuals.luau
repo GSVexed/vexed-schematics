@@ -1,4 +1,76 @@
 local Visuals = {}
+local awakeFlags={"IsAwake","Awake","Awakened","IsAwakened","ZombieAwake","ZombieActive","IsZombieActive","Activated","IsActive","Active"}
+-- A Zombie-tagged or humanoid model can be an inert sleeper/statue.
+-- Do not create an aura/tag until it has an explicit awake signal OR
+-- replicated, sustained locomotion. Once it has awakened, idle pauses
+-- should not make it disappear from ESP.
+local sleepingFlags={"Dormant","IsDormant","ZombieDormant","Sleeping","IsSleeping","Asleep"}
+local stateFlags={"ZombieState","AIState","NPCState","State","Status"}
+local awakeStates={awake=true,awakened=true,active=true,activated=true,alerted=true,aggro=true,aggressive=true,
+    chasing=true,pursuing=true,hunting=true,moving=true,walking=true,attacking=true}
+local sleepingStates={dormant=true,asleep=true,sleeping=true,inactive=true,disabled=true,unawakened=true}
+local function zombieSignal(model,humanoid,root)
+    local awake=false
+    for _,node in ipairs({model,humanoid,root}) do
+        for _,name in ipairs(sleepingFlags) do
+            if node:GetAttribute(name)==true then return false,"dormant-attribute" end
+        end
+        for _,name in ipairs(awakeFlags) do
+            local value=node:GetAttribute(name)
+            if value==false then return false,"not-awakened-attribute" end
+            if value==true then awake=true end
+        end
+        for _,name in ipairs(stateFlags) do
+            local value=node:GetAttribute(name)
+            if type(value)=="string" then
+                local normalized=value:lower():gsub("[%s_%-]","")
+                if sleepingStates[normalized] then return false,"dormant-state" end
+                if awakeStates[normalized] then awake=true end
+            end
+        end
+    end
+    return awake and true or nil,awake and "awake-attribute" or "unknown-state"
+end
+local function zombieAwake(entry,now)
+    local model=entry.object
+    local humanoid=model:FindFirstChildOfClass("Humanoid")
+    local root=model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+    if not humanoid or humanoid.Health<=0 or not root or not root:IsA("BasePart") then
+        entry.zombieMotion=nil
+        return false,"no-live-mover"
+    end
+    local memory=entry.zombieMotion
+    if not memory or memory.root~=root then
+        memory={root=root,position=root.Position,at=now,continuous=0,awakened=false}
+        entry.zombieMotion=memory
+    end
+    local signal,reason=zombieSignal(model,humanoid,root)
+    if signal==false then
+        memory.awakened=false
+        memory.continuous=0
+    elseif signal==true then
+        memory.awakened=true
+    elseif not memory.awakened then
+        local dt=now-memory.at
+        if dt>=.12 and dt<=.7 then
+            local displacement=root.Position-memory.position
+            local horizontal=Vector3.new(displacement.X,0,displacement.Z).Magnitude
+            local speed=horizontal/dt
+            local velocity=root.AssemblyLinearVelocity
+            local physical=Vector3.new(velocity.X,0,velocity.Z).Magnitude
+            -- Ignore stationary dormant rigs and isolated spawn/reposition
+            -- jumps; require two consecutive plausible walking samples.
+            local walking=not root.Anchored and humanoid.WalkSpeed>.1 and
+                speed>=1.15 and speed<=34 and (physical>=.5 or humanoid.MoveDirection.Magnitude>.1)
+            memory.continuous=walking and math.min(memory.continuous+1,2) or 0
+            if memory.continuous>=2 then memory.awakened=true reason="locomotion-confirmed" end
+        elseif dt>.7 then
+            memory.continuous=0
+        end
+    end
+    memory.position,memory.at=root.Position,now
+    return memory.awakened,reason
+end
 local tags = {Generator = "generators", GeneratorPoint = "generators", pallet = "pallets", PalletPoint = "pallets",
     window = "windows", VaultPoint = "windows", Spike = "hooks", HookPoint = "hooks", UnhookPoint = "hooks",
     Exit = "exits", BearTrap = "traps", Zombie = "zombies"}
@@ -237,7 +309,18 @@ function Visuals.mount(hub)
                     if object:GetAttribute("Completed") == true or (type(progress) == "number" and progress >= 100) then dead = true end
                 end
                 local held = entry.category == "traps" and owner(S, object)
-                if mode > 0 and not dead and not held and anchor and anchor:IsA("BasePart") then
+                local sleeping=false
+                if entry.category == "zombies" then
+                    local awake,reason=zombieAwake(entry,now)
+                    sleeping=not awake
+                    if entry.zombieLastWake ~= awake then
+                        if awake or entry.zombieLastWake==true then
+                            hub:record("visual.zombie-awake",{target=object,awake=awake,reason=reason},false)
+                        end
+                        entry.zombieLastWake=awake
+                    end
+                end
+                if mode > 0 and not dead and not held and not sleeping and anchor and anchor:IsA("BasePart") then
                     local distance = (anchor.Position - camera.CFrame.Position).Magnitude
                     entry.maxDistance = entry.player and hub.cfg.style.playerDistance or hub.cfg.style.distance
                     if distance <= entry.maxDistance then
@@ -306,6 +389,9 @@ function Visuals.mount(hub)
                     entry.billboard, entry.label = gui, label
                 end
                 entry.billboard.Adornee, entry.billboard.MaxDistance = entry.anchor, entry.maxDistance
+                -- Width only grows for the killer identity; all other tags
+                -- and both hollow-outline render modes remain unchanged.
+                entry.billboard.Size = UDim2.fromOffset(entry.category == "killer" and 360 or 240, 27)
                 entry.label.Text = Rules.text(entry.category, entry.object, entry.player)
                 entry.label.TextSize, entry.label.TextColor3 = hub.cfg.style.tagSize, col
                 placeTag(entry)
