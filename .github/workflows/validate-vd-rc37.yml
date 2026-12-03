@@ -1,7 +1,7 @@
 name: VD rc37 official Luau release and verified bundle
 on:
   push:
-    branches: ['vd-rc37-pallet-aura-reliability-20261203']
+    branches: ['vd-rc37-whole-project-reliability-20261203']
     paths:
       - 'roblox-tools/violence-district-hub/src/**'
       - 'roblox-tools/violence-district-hub/build.py'
@@ -86,7 +86,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          git push origin "HEAD:refs/heads/vd-rc37-pallet-aura-reliability-20261203"
+          git push origin "HEAD:refs/heads/vd-rc37-whole-project-reliability-20261203"
           commit="$(git rev-parse HEAD)"
           tag='vd-v2.0.0-rc.37'
           if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
