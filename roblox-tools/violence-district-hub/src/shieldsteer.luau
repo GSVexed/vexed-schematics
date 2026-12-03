@@ -4,7 +4,7 @@
 local ShieldSteer={}
 local function flat(v) return Vector3.new(v.X,0,v.Z) end
 local function number(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
--- Use the exact same requested phase speed to predict Q's approach and
+-- Use the exact same requested phase speed to predict Left Alt pursuit and
 -- write native RushVelocity. Never treat this value as accepted physical speed.
 function ShieldSteer.requestedSpeed(base,charged,enabled,fastRamp,age,rampSeconds)
     if not number(base) or base<0 then return nil end
@@ -191,8 +191,8 @@ function ShieldSteer.mount(hub)
                 source="server-accepted-attempt",stunReadyTime="server-unverified"},true)
         end
         self:observeChargeUi(now)
-        local qHeld=hub.shieldHoming and hub.shieldHoming.held and hub.cfg.assist.shieldHoming
-        if not hub.cfg.assist.shieldSteer and not qHeld then
+        local pursuitHeld=hub.shieldHoming and hub.shieldHoming.held and hub.cfg.assist.shieldHoming
+        if not hub.cfg.assist.shieldSteer and not pursuitHeld then
             clearCorrection(true)
             hub:cover("shieldSteer","disabled") return
         end
@@ -266,7 +266,7 @@ function ShieldSteer.mount(hub)
         local manualInput=desired.Magnitude>=.15
         if desired.Magnitude<.05 then desired=horizontal end
         local guided=nativeHeading and hub.shieldHoming and hub.shieldHoming:direction(root,now,requestedSpeed or baseSpeed)
-        if not nativeHeading and qHeld and hub.shieldHoming then
+        if not nativeHeading and pursuitHeld and hub.shieldHoming then
             self.stats.nativeHeadingUnavailable+=1
             hub.shieldHoming:suspend("WAITING FOR NATIVE CONTROLLER")
         end
@@ -287,14 +287,14 @@ function ShieldSteer.mount(hub)
             elseif distance>70 then autoRate=autoRate*.85 end
         end
         local manualRate=emergency and (charged and 36 or 32) or (charged and 24 or 20)
-        -- Releasing Q while genuinely steering with WASD should hand control
+        -- Releasing Left Alt while genuinely steering with WASD should hand control
         -- back responsively. Fade from a bounded 110deg/s to the native
         -- manual correction in .4s; no instant heading change, no camera
-        -- or position rewrite, and never continue Q target selection.
+        -- or position rewrite, and never continue Left Alt target selection.
         local homing=hub.shieldHoming
         local releaseAge=homing and homing.lastManualHandoffAt
             and now-homing.lastManualHandoffAt
-        if not guided and not qHeld and manualInput and homing
+        if not guided and not pursuitHeld and manualInput and homing
             and homing.lastManualHandoffAttempt==a
             and number(releaseAge) and releaseAge>=0 and releaseAge<.4 then
             manualRate+=math.max(0,110-manualRate)*(1-releaseAge/.4)
@@ -321,7 +321,7 @@ function ShieldSteer.mount(hub)
         end
 
         -- Prediction and physical velocity now share one exact per-phase
-        -- target. Q can't lead as if travelling at stock speed while the
+        -- target. Left Alt pursuit cannot predict stock speed while the
         -- native constraint is requesting +7% normal / +5% charged.
         local boosted=requestedSpeed or baseSpeed
         -- Preserve bounded normal and charged requests only while the exact
@@ -360,7 +360,7 @@ function ShieldSteer.mount(hub)
             self.stats.speedCorrections+=1
         end
         self.stats.lastErrorDegrees,self.stats.lastBaseSpeed,self.stats.lastRequestedSpeed=math.deg(yaw),baseSpeed,boosted
-        hub:cover("shieldSteer",guided and "q-homing-killer"
+        hub:cover("shieldSteer",guided and "left-alt-homing-killer"
             or nativeHeading and "manual-course-adjustment" or "native-forward-only")
         if now>=self.nextLog then
             self.nextLog=now+1.75
@@ -371,8 +371,10 @@ function ShieldSteer.mount(hub)
                 normalMultiplier=not charged and 1.07 or nil,
                 chargedMultiplier=charged and 1.05 or nil,
                 qPredictionSpeed=guided and boosted or nil,
+                pursuitInputKey="LeftAlt",pursuitPredictionSpeed=guided and boosted or nil,
                 qManualHandoffDegreesPerSecond=not guided and manualRate or nil,
-                charged=charged,qHoming=guided~=nil,
+                leftAltManualHandoffDegreesPerSecond=not guided and manualRate or nil,
+                charged=charged,qHoming=guided~=nil,leftAltPursuit=guided~=nil,
                 nativeHeadingSynchronized=turned,nativeControllerAvailable=nativeHeading~=nil,
                 lockTarget=guided and hub.shieldHoming.targetName or nil,
                 rampTarget=a.rampTarget,

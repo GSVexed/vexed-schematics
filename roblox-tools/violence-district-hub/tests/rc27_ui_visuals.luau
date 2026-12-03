@@ -53,6 +53,8 @@ end)
 test("saved menu hotkey cannot steal native Left Ctrl crouch",function()
     check(Config.sanitize({schema=3,menuKey="LeftControl"}).menuKey=="RightShift","legacy Left Ctrl binding conflicts with crouch")
     check(Config.sanitize({schema=4,menuKey="F4"}).menuKey=="F4","valid custom key lost")
+    check(Config.sanitize({schema=6,menuKey="LeftAlt"}).menuKey=="RightShift",
+        "Left Alt must remain reserved for shield pursuit")
 end)
 
 test("save failure retains the previous valid recovery point",function()

@@ -102,7 +102,7 @@ local function makeHub()
         Tween=tween,Input={
             GetFocusedTextBox=function() return nil end,
             InputBegan=signal(),InputEnded=signal(),WindowFocusReleased=signal(),
-            testKey=false,IsKeyDown=function(self,key) return key=="Q" and self.testKey end},
+            testKey=false,IsKeyDown=function(self,key) return key=="LeftAlt" and self.testKey end},
         Workspace={CurrentCamera=nil,Raycast=function() return nil end},
         Players={GetPlayers=function() return {player} end}}
     function hub:record(kind,data) self.events[#self.events+1]={kind=kind,data=data} end
@@ -543,7 +543,7 @@ check(timingHub.shieldCharge:status().extendedBurstCandidates==0
     "a burst patched after native Charge cannot count as genuine extended evidence")
 timingHub.scope:destroy()
 
--- Hold-Q killer pursuit: it cannot write a direction until a matching
+-- Hold-Left-Alt killer pursuit: it cannot write a direction until a matching
 -- native RushResult is accepted *and* the original RushVelocity exists.
 local raceHub,raceChar,raceRoot=makeHub()
 clock=844 raceHub.shieldCharge:onOutgoing("rush",{raceChar,68})
@@ -576,6 +576,8 @@ function killer:GetAttribute() return nil end
 qHub.S.Players.GetPlayers=function() return {qHub.player,killer} end
 qHub.S.Input.testKey=true
 qHub.S.Input.InputBegan:Fire({KeyCode="Q"},false)
+check(not qHub.shieldHoming.held,"Old Q key must not trigger Left Alt pursuit")
+qHub.S.Input.InputBegan:Fire({KeyCode="LeftAlt"},false)
 check(qHub.shieldHoming.held and qHub.shieldHoming:direction(qRoot,850,17)==nil,
     "holding Q without server-accepted rush has no targeting effect")
 local prediction,horizon=ShieldHoming.predict(qRoot.Position,killerRoot.Position,
@@ -616,7 +618,7 @@ check(not qHub.shieldHoming:status().tracking
 check(qNative.VectorVelocity.Magnitude>=velocityBeforeWall-.2,
     "losing Q lock never removes ongoing manual forward shield boost")
 qHub.S.Input.testKey=false
-qHub.S.Input.InputEnded:Fire({KeyCode="Q"})
+qHub.S.Input.InputEnded:Fire({KeyCode="LeftAlt"})
 check(not qHub.shieldHoming.held and qHub.shieldHoming:status().target==nil,
     "Q key-up immediately releases killer lock")
 clock=850.62 qHub.shieldSteer:step(clock)
@@ -628,26 +630,26 @@ check(qData.writes==beforeStop and not qHub.shieldHoming:status().tracking,
 qHub.scope:destroy()
 local processedHub,processedChar,processedRoot=makeHub()
 processedHub.S.Input.testKey=true
-processedHub.S.Input.InputBegan:Fire({KeyCode="Q"},true)
+processedHub.S.Input.InputBegan:Fire({KeyCode="LeftAlt"},true)
 check(not processedHub.shieldHoming.held,
     "gameProcessed Q before a real shield rush is never intercepted")
 clock=870 processedHub.shieldCharge:onOutgoing("rush",{processedChar,72})
 processedHub.shieldCharge:onResult(true,50,processedChar,72,870.05)
 local nativeProcessed=constraint(processedRoot,12)
 clock=870.14 processedHub.shieldSteer:step(clock)
-processedHub.S.Input.InputBegan:Fire({KeyCode="Q"},true)
+processedHub.S.Input.InputBegan:Fire({KeyCode="LeftAlt"},true)
 check(processedHub.shieldHoming.held
     and nativeProcessed.Parent==processedRoot,
     "native-processed Q remains usable during the same accepted real rush")
 processedHub.scope:destroy()
 local qFocusHub,qFocusChar,qFocusRoot=makeHub()
 qFocusHub.S.Input.testKey=true
-qFocusHub.S.Input.InputBegan:Fire({KeyCode="Q"},false)
+qFocusHub.S.Input.InputBegan:Fire({KeyCode="LeftAlt"},false)
 qFocusHub.S.Input.WindowFocusReleased:Fire()
 check(not qFocusHub.shieldHoming.held,
     "alt-tab or lost window focus releases Q even if InputEnded never arrives")
 qFocusHub.cfg.menuVisible=true
-qFocusHub.S.Input.InputBegan:Fire({KeyCode="Q"},false)
+qFocusHub.S.Input.InputBegan:Fire({KeyCode="LeftAlt"},false)
 check(not qFocusHub.shieldHoming.held,
     "Q cannot activate over open hub UI")
 qFocusHub.scope:destroy()

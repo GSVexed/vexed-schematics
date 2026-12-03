@@ -1,4 +1,4 @@
--- Hold-Q Riot Shield guidance. Only selects a real enemy killer during a
+-- Hold-Left-Alt Riot Shield guidance. Only selects a real enemy killer during a
 -- server-accepted, native RushVelocity-owned rush. Never initiates a rush,
 -- moves the character directly, changes hitboxes, or fabricates stun receipts.
 local ShieldHoming={}
@@ -32,6 +32,8 @@ end
 
 function ShieldHoming.mount(hub)
     local S,scope=hub.S,hub.scope:child()
+    -- Physical Left Alt controls pursuit. Focus loss (Alt+Tab) releases the hold.
+    local holdKey=Enum.KeyCode.LeftAlt
     local self={scope=scope,held=false,target=nil,root=nil,nextScan=0,
         state="ARMED",targetName=nil,carrying=false,distance=nil,leadTime=0,
         previousVelocity=nil,previousSample=nil,lockedAt=nil,lockedSince=nil,
@@ -50,7 +52,7 @@ function ShieldHoming.mount(hub)
     function self:release(why)
         if self.held then
             self.stats.released+=1
-            -- Actual Q key release, including a recovered lost InputEnded,
+            -- Actual Left Alt release, including a recovered lost InputEnded,
             -- is eligible for a short manual WASD handoff. UI/focus/disable
             -- transitions never arm this path.
             if why=="RELEASED" or why=="KEY RELEASED" then
@@ -72,11 +74,11 @@ function ShieldHoming.mount(hub)
             and not S.Input:GetFocusedTextBox()
     end
     scope:connect(S.Input.InputBegan,function(input,processed)
-        if input.KeyCode~=Enum.KeyCode.Q then return end
+        if input.KeyCode~=holdKey then return end
         if not inputAllowed() then return end
         if processed then
             -- Some native item action bindings report gameProcessed=true.
-            -- Permit Q only if our own native shield is already rushing;
+            -- Permit Left Alt only if our own native shield is already rushing;
             -- still exclude chat, text focus and unrelated game actions.
             local attempt=hub.shieldCharge and hub.shieldCharge.rush
             local steer=hub.shieldSteer
@@ -88,7 +90,7 @@ function ShieldHoming.mount(hub)
         self.held=true self.state="WAITING FOR RUSH"
     end)
     scope:connect(S.Input.InputEnded,function(input)
-        if input.KeyCode==Enum.KeyCode.Q then self:release("RELEASED") end
+        if input.KeyCode==holdKey then self:release("RELEASED") end
     end)
     scope:connect(S.Input.WindowFocusReleased,function() self:release("FOCUS LOST") end)
     scope:add(function() self:release("UNLOADED") end)
@@ -149,7 +151,7 @@ function ShieldHoming.mount(hub)
         -- Real physical release is authoritative even if an InputEnded
         -- callback was lost (e.g. executor focus transition).
         if type(S.Input.IsKeyDown)=="function" then
-            local ok,down=pcall(S.Input.IsKeyDown,S.Input,Enum.KeyCode.Q)
+            local ok,down=pcall(S.Input.IsKeyDown,S.Input,holdKey)
             if ok and down==false then self:release("KEY RELEASED") return nil end
         end
         if not root or not validLease(root,now) then
@@ -182,6 +184,7 @@ function ShieldHoming.mount(hub)
                     self.stats.locks+=1 self.previousVelocity=nil
                     self.previousSample=nil self.lockedSince=now
                     hub:record("shield.q-lock",{target=chosen.player.Name,
+                        inputKey="LeftAlt",
                         carrying=chosen.carrying,dist=math.floor(chosen.distance),
                         serverStunConfirmed=false},true)
                 end
@@ -239,7 +242,7 @@ function ShieldHoming.mount(hub)
         return heading.Unit
     end
     function self:status()
-        return {state=self.state,held=self.held,tracking=self.state=="TRACKING",
+        return {state=self.state,held=self.held,key="LeftAlt",tracking=self.state=="TRACKING",
             target=self.targetName,carrying=self.carrying,
             distance=self.distance,leadSeconds=self.leadTime,
             stats=self.stats}

@@ -224,9 +224,9 @@ function Ui.mount(hub,Config)
     local unloadBtn=btn(footer,"UNLOAD",0,9,80,26,C.panel)
     unloadBtn.TextColor3=C.dim
     stroke(unloadBtn,C.line,.67)
-    -- Minimal in-match Q lock indicator independent of the menu's scroll
+    -- Minimal in-match Left Alt pursuit indicator independent of the menu's scroll
     -- redraw. Only visible while the physical key is held in an active round.
-    local qHud=round(make("Frame",{Name="ShieldQStatusHud",
+    local qHud=round(make("Frame",{Name="ShieldAltStatusHud",
         AnchorPoint=Vector2.new(.5,1),Position=UDim2.new(.5,0,1,-147),
         Size=UDim2.fromOffset(306,34),BackgroundColor3=C.bg,
         BackgroundTransparency=.13,BorderSizePixel=0,Visible=false,
@@ -234,7 +234,7 @@ function Ui.mount(hub,Config)
     stroke(qHud,C.glow,.28)
     local qHudMark=dot(qHud,12,13,C.accent,7)
     qHudMark.ZIndex=66
-    local qHudText=text(qHud,"Q  /  SHIELD PURSUIT",27,0,267,34,10,C.text,true)
+    local qHudText=text(qHud,"LEFT ALT  /  SHIELD PURSUIT",27,0,267,34,10,C.text,true)
     qHudText.ZIndex=66
     self.homingHud,self.homingHudStatus=qHud,qHudText
     function self:updateHomingHud()
@@ -248,12 +248,12 @@ function Ui.mount(hub,Config)
         if not visible then return end
         if status.tracking then
             local carrying=status.carrying==true
-            qHudText.Text=string.format("Q  /  %s  %s  %.0f studs",
+            qHudText.Text=string.format("LEFT ALT  /  %s  %s  %.0f studs",
                 carrying and "CARRY" or "LOCK",
                 tostring(status.target or "KILLER"):sub(1,13),status.distance or 0)
             qHudMark.BackgroundColor3=carrying and Color3.fromRGB(255,194,101) or C.mint
         else
-            qHudText.Text="Q  /  "..tostring(status.state or "ACQUIRING")
+            qHudText.Text="LEFT ALT  /  "..tostring(status.state or "ACQUIRING")
             qHudMark.BackgroundColor3=C.accent
         end
     end
@@ -730,7 +730,7 @@ function Ui.mount(hub,Config)
             {"assist","haste"},1,2,105)
         addCard(161,"Shield steering +","Modest manual turn and speed assist, with stall guard.",
             {"assist","shieldSteer"},2,2,105)
-        note(280,"Q PURSUIT IN SHIELD TAB","Hold Q during a real shield rush to track the killer.",C.mint)
+        note(280,"LEFT ALT PURSUIT IN SHIELD TAB","Hold Left Alt during a real shield rush to track the killer.",C.mint)
         slider(359,"Aim selection radius",{"assist","radius"},30,2000,1," px")
         note(449,"SHIELD STATUS","See the Riot Shield tab for wall cleanup and genuine server feedback.",C.accent)
         setCanvas(514)
@@ -739,22 +739,22 @@ function Ui.mount(hub,Config)
         local advanced=self.shieldAdvanced==true
         heading(0,advanced and "SHIELD TIMING" or "RIOT SHIELD",
             advanced and "Accelerate early travel; burst and stun readiness stay separate"
-                or "Hold Q during an active rush to steer toward the killer")
+                or "Hold Left Alt during an active rush to steer toward the killer")
         self.liveMetrics={
             cooldown=metric(43,1,3,"Cooldown","--","Server receipt"),
             ramp=metric(43,2,3,"Ramp","4s","Native reference"),
             burst=metric(43,3,3,"Burst","3s","Native reference")}
         if not advanced then
-            addToggle(145,"Hold Q / Killer pursuit","Real rush only; targets killers whether carrying or not.",
+            addToggle(145,"Hold Left Alt / Killer pursuit","Real rush only; targets killers whether carrying or not.",
                 {"assist","shieldHoming"},true)
-            self.shieldHomingLabel=text(body,"Q: ARMED - hold during a native shield rush",
+            self.shieldHomingLabel=text(body,"LEFT ALT: ARMED - hold during a native shield rush",
                 5,Y(212),505,19,10,C.mint,true)
             addToggle(240,"Full-speed shield steering","Slightly faster normal ram; native wall stops stay authoritative.",
                 {"assist","shieldSteer"},true)
             addToggle(308,"Pickup save guide","Tracks the actual downed body for carried-survivor saves.",
                 {"assist","shieldGuide"},false)
-            slider(380,"Q target range",{"assist","shieldHomingRange"},40,300,5,"",false,1,2)
-            slider(380,"Q turn rate",{"assist","shieldHomingTurnRate"},80,240,5,"",false,2,2)
+            slider(380,"Left Alt target range",{"assist","shieldHomingRange"},40,300,5,"",false,1,2)
+            slider(380,"Left Alt turn rate",{"assist","shieldHomingTurnRate"},80,240,5,"",false,2,2)
             section(465,"Native rush / stun receipts")
             self.shieldStatusLabel=text(body,"Rush: awaiting server acceptance",5,Y(489),505,18,10,C.accent,true)
             self.shieldRequestLabel=text(body,"Charge input: stock three-second reference",5,Y(513),505,18,10,C.dim)
@@ -877,19 +877,19 @@ function Ui.mount(hub,Config)
         if self.shieldHomingLabel then
             local homing=hub.shieldHoming and hub.shieldHoming:status()
             if not hub.cfg.assist.shieldHoming then
-                self.shieldHomingLabel.Text="Q: OFF - enable killer pursuit above"
+                self.shieldHomingLabel.Text="LEFT ALT: OFF - enable killer pursuit above"
                 self.shieldHomingLabel.TextColor3=C.dim
             elseif homing and homing.tracking then
-                self.shieldHomingLabel.Text=string.format("Q: LOCKED / %s%s / %.0f studs",
+                self.shieldHomingLabel.Text=string.format("LEFT ALT: LOCKED / %s%s / %.0f studs",
                     tostring(homing.target or "killer"):sub(1,22),
                     homing.carrying and " [CARRYING]" or "",
                     homing.distance or 0)
                 self.shieldHomingLabel.TextColor3=C.mint
             elseif homing and homing.held then
-                self.shieldHomingLabel.Text="Q: "..tostring(homing.state)
+                self.shieldHomingLabel.Text="LEFT ALT: "..tostring(homing.state)
                 self.shieldHomingLabel.TextColor3=C.accent
             else
-                self.shieldHomingLabel.Text="Q: ARMED - hold during any native Riot Shield rush"
+                self.shieldHomingLabel.Text="LEFT ALT: ARMED - hold during any native Riot Shield rush"
                 self.shieldHomingLabel.TextColor3=C.dim
             end
         end

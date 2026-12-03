@@ -43,9 +43,9 @@ local function killer(hub,position,velocity)
     hub.S.Players.GetPlayers=function() return {hub.player,player} end
     return player,character,root
 end
-local function holdQ(hub)
+local function holdAlt(hub)
     hub.S.Input.testKey=true
-    hub.S.Input.InputBegan:Fire({KeyCode="Q"},false)
+    hub.S.Input.InputBegan:Fire({KeyCode="LeftAlt"},false)
 end
 local function tick(hub,render,dt)
     clock+=dt or .025
@@ -88,7 +88,7 @@ end)
 scenario("Q turns persist across the real native renderer",function()
     local hub,character,root,velocity,data,render,u=rush()
     local _,_,enemyRoot=killer(hub)
-    holdQ(hub)
+    holdAlt(hub)
     for _=1,32 do
         clock+=.025 render() hub.shieldSteer:step(clock)
         check(math.abs(velocity.VectorVelocity.Magnitude-18.19)<.001,
@@ -135,7 +135,7 @@ scenario("charged boost is separate from normal ram and never compounds native r
     hub.scope:destroy()
 end)
 
-scenario("Q lead speed uses the exact independent normal and charged request",function()
+scenario("Left Alt lead speed uses the exact independent normal and charged request",function()
     check(math.abs(ShieldSteer.requestedSpeed(17,false,true,false,.4)-18.19)<.0001,
         "Normal ram request differs from the Q prediction speed")
     check(math.abs(ShieldSteer.requestedSpeed(22,true,true,false,.4)-23.1)<.0001,
@@ -146,15 +146,15 @@ scenario("Q lead speed uses the exact independent normal and charged request",fu
         "Normal motion ramp is not accounted for in Q lead")
 end)
 
-scenario("Q handoff to WASD is smooth, bounded and cannot retain target homing",function()
+scenario("Left Alt handoff to WASD is smooth, bounded and cannot retain target homing",function()
     local hub,character,root,velocity,data,render,u=rush()
     killer(hub,Vector3.new(25,0,-30))
-    holdQ(hub)
+    holdAlt(hub)
     tick(hub,render)
     check(hub.shieldHoming:status().tracking,"Q fixture must acquire real killer")
     local before=u[17]
     hub.S.Input.testKey=false
-    hub.S.Input.InputEnded:Fire({KeyCode="Q"})
+    hub.S.Input.InputEnded:Fire({KeyCode="LeftAlt"})
     check(not hub.shieldHoming:status().tracking,"Released Q retained a target lock")
     character.children.Humanoid.MoveDirection=Vector3.new(-1,0,0)
     tick(hub,render)
@@ -175,7 +175,7 @@ end)
 
 scenario("heading is never applied to velocity ahead of native facing",function()
     local hub,character,root,velocity,data,render,u=rush()
-    killer(hub) holdQ(hub)
+    killer(hub) holdAlt(hub)
     local frame=root.CFrame
     hub.shieldSteer:step(clock)
     check(root.CFrame==frame and root.Position.Magnitude==0,
@@ -201,7 +201,7 @@ end)
 
 scenario("unavailable native heading never degrades to sideways Q motion",function()
     local hub,character,root,velocity,data=rush({renderer=false})
-    killer(hub) holdQ(hub)
+    killer(hub) holdAlt(hub)
     hub.shieldSteer:step(clock)
     check(velocity.VectorVelocity.X==0 and not hub.shieldHoming:status().tracking,
         "missing exact renderer keeps native direction and reports waiting instead of false tracking")
@@ -227,7 +227,7 @@ for _,change in ipairs({"dead","role","floor","range","respawn"}) do
     scenario("Q immediately releases a target after "..change,function()
         local hub,character,root,velocity,data,render,u=rush()
         local enemy,enemyChar,enemyRoot=killer(hub)
-        holdQ(hub) hub.shieldSteer:step(clock)
+        holdAlt(hub) hub.shieldSteer:step(clock)
         check(hub.shieldHoming:status().tracking,"fixture begins with a valid visible killer")
         if change=="dead" then enemy.attrs.IsDead=true
         elseif change=="role" then enemy.Team={Name="Survivors"}
@@ -244,7 +244,7 @@ end
 
 scenario("Q releases line of sight inside the acquisition interval",function()
     local hub,character,root=rush()
-    killer(hub) holdQ(hub) hub.shieldSteer:step(clock)
+    killer(hub) holdAlt(hub) hub.shieldSteer:step(clock)
     hub.S.Workspace.Raycast=function() return {Distance=2} end
     clock+=.01
     check(hub.shieldHoming:direction(root,clock,17)==nil
@@ -259,7 +259,7 @@ scenario("predicted lead cannot steer through a blocked corner",function()
     hub.S.Workspace.Raycast=function(_,_,direction)
         return direction.X>11 and {Distance=5} or nil
     end
-    holdQ(hub) hub.shieldSteer:step(clock)
+    holdAlt(hub) hub.shieldSteer:step(clock)
     clock+=.01
     local aim=hub.shieldHoming:direction(root,clock,17)
     check(aim and aim:Dot(enemyRoot.Position.Unit)>.9999,
@@ -280,7 +280,7 @@ end)
 for _,change in ipairs({"impact-pause","inactive","sequence","root","constraint","humanoid"}) do
     scenario("native controller revocation is immediate: "..change,function()
         local hub,character,root,velocity,data,render,u=rush()
-        killer(hub) holdQ(hub)
+        killer(hub) holdAlt(hub)
         if change=="impact-pause" then u[4]=clock
         elseif change=="inactive" then u[1]=false
         elseif change=="sequence" then u[30]=2
@@ -297,7 +297,7 @@ end
 
 scenario("server stop revokes every heading and speed write",function()
     local hub,character,root,velocity,data,render,u=rush()
-    killer(hub) holdQ(hub) hub.shieldSteer:step(clock)
+    killer(hub) holdAlt(hub) hub.shieldSteer:step(clock)
     local heading=u[17] local writes=data.writes
     local nativeWrites=#(introspection[render].writes or {})
     clock+=.01 hub.shieldCharge:onStop("wall",character,1,clock)
@@ -344,7 +344,7 @@ end)
 
 scenario("heading write failures retain native direction",function()
     local hub,character,root,velocity,data,render,u=rush()
-    killer(hub) holdQ(hub)
+    killer(hub) holdAlt(hub)
     local original=debug.setupvalue
     debug.setupvalue=function(fn,index,value)
         if index==17 then error("fixture write unavailable") end

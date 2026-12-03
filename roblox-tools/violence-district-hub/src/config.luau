@@ -37,7 +37,7 @@ function Config.sanitize(raw)
         or raw.page == "Movement" or raw.page == "Shield" or raw.page == "Camera"
         or raw.page == "Theme" then result.page = raw.page end
     if type(raw.menuVisible) == "boolean" then result.menuVisible = raw.menuVisible end
-    if type(raw.menuKey) == "string" and raw.menuKey ~= "LeftControl" and #raw.menuKey <= 24 and raw.menuKey:match("^[%a%d]+$") then result.menuKey = raw.menuKey end
+    if type(raw.menuKey) == "string" and raw.menuKey ~= "LeftControl" and raw.menuKey ~= "LeftAlt" and #raw.menuKey <= 24 and raw.menuKey:match("^[%a%d]+$") then result.menuKey = raw.menuKey end
     if type(raw.position) == "table" then
         result.position.x = finite(raw.position.x, .5, .05, .95)
         result.position.y = finite(raw.position.y, .5, .05, .95)

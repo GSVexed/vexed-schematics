@@ -209,7 +209,7 @@ local menuAction, captureAction = "VexedVD_MenuKey", "VexedVD_CaptureKey"
 function hub:bindMenuKey()
     S.Actions:UnbindAction(menuAction)
     local ok, key = pcall(function() return Enum.KeyCode[self.cfg.menuKey] end)
-    if not ok or not key or key == Enum.KeyCode.Unknown or key==Enum.KeyCode.LeftControl then
+    if not ok or not key or key == Enum.KeyCode.Unknown or key==Enum.KeyCode.LeftControl or key==Enum.KeyCode.LeftAlt then
         key = Enum.KeyCode.RightShift
         self:set({"menuKey"}, "RightShift")
     end
@@ -295,6 +295,8 @@ local ok, failure = xpcall(function()
             hub.ui.capturing = false
             if input.KeyCode==Enum.KeyCode.LeftControl then
                 hub.ui.toast("Left Ctrl is reserved for crouch. The menu key is unchanged.")
+            elseif input.KeyCode==Enum.KeyCode.LeftAlt then
+                hub.ui.toast("Left Alt is reserved for shield pursuit. The menu key is unchanged.")
             elseif input.KeyCode ~= Enum.KeyCode.Unknown and input.KeyCode ~= Enum.KeyCode.Escape then
                 hub:set({"menuKey"}, input.KeyCode.Name) hub:bindMenuKey()
             end

@@ -81,6 +81,8 @@ end)
 test("saved menu hotkey cannot steal native Left Ctrl crouch",function()
     check(Config.sanitize({schema=3,menuKey="LeftControl"}).menuKey=="RightShift","legacy Left Ctrl binding conflicts with crouch")
     check(Config.sanitize({schema=4,menuKey="F4"}).menuKey=="F4","valid custom key lost")
+    check(Config.sanitize({schema=6,menuKey="LeftAlt"}).menuKey=="RightShift",
+        "Left Alt must be reserved for shield pursuit, not the menu")
 end)
 
 test("save failure retains the previous valid recovery point",function()
@@ -182,7 +184,8 @@ test("Q pursuit HUD is in-match-only, reflects lock and carry, and hides immedia
     hub.shieldCharge={rush={ackAt=1,ended=false}}
     hub.shieldSteer={active=true}
     hub.ui:updateHomingHud()
-    check(hub.ui.homingHud.Visible and hub.ui.homingHudStatus.Text:find("LOCK",1,true)
+    check(hub.ui.homingHud.Visible and hub.ui.homingHudStatus.Text:find("LEFT ALT",1,true)
+        and hub.ui.homingHudStatus.Text:find("LOCK",1,true)
         and hub.ui.homingHudStatus.Text:find("ActualKiller",1,true),
         "active Q track status is not visible during closed-menu combat")
     hub.shieldHoming={status=function() return {
