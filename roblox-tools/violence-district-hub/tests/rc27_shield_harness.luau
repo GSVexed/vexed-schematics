@@ -358,7 +358,7 @@ local sawSlow=false
 for _,event in ipairs(independentHub.events) do
     if event.kind=="shield.poststop-slow" then
         sawSlow=event.data.walkSpeed==2 and event.data.physicalSpeed==1
-            and not event.data.nativeVelocityPresent and event.data.serverStopReason==nil
+            and not event.data.nativeVelocityPresent and event.data.stopReason=="wall"
     end
 end
 check(sawSlow,"slow evidence records physical speed, walk speed, and cleared native velocity")
