@@ -1,16 +1,16 @@
--- VEXED VD / NOVA UI system - rc.28
--- A purpose-built lightweight Roblox interface. Single ScreenGui, no blur,
--- no large assets, no per-frame layout reconstruction or background polling.
+-- VEXED VD / Lattice compact interface - rc.29
+-- Lightweight low-chrome survivor workspace. Small default footprint,
+-- legible type, one stable ScreenGui, no blur or per-frame layout rebuilding.
 local Ui = {}
 function Ui.geometry(viewportX,viewportY,size,position)
-    local w=math.clamp(size.w,720,1180)
-    local h=math.clamp(size.h,600,920)
+    local w=math.clamp(size.w,610,980)
+    local h=math.clamp(size.h,465,740)
     local factor=math.max(.1,math.min(1,(viewportX-18)/w,(viewportY-18)/h))
     local halfW,halfH=w*factor*.5,h*factor*.5
     return {width=w,height=h,scale=factor,
         x=math.clamp(position.x*viewportX,halfW+8,math.max(halfW+8,viewportX-halfW-8)),
         y=math.clamp(position.y*viewportY,halfH+8,math.max(halfH+8,viewportY-halfH-8)),
-        contentWidth=w-240,contentHeight=h-195}
+        contentWidth=w-182,contentHeight=h-150}
 end
 function Ui.number(raw,low,high,step)
     local value=type(raw)=="number" and raw or type(raw)=="string" and
@@ -39,28 +39,30 @@ end
 function Ui.mount(hub,Config)
     local S,scope=hub.S,hub.scope:child()
     local self={scope=scope,layouts={},rows={},navItems={},lastLive=0,
-        pageScope=nil,width=540,slider=nil,dragging=nil,resizing=nil,capturing=false}
+        pageScope=nil,width=465,slider=nil,dragging=nil,resizing=nil,capturing=false}
+    local NAV_W,CONTENT_LEFT,CONTENT_TOP,FOOTER_H=152,168,96,44
+    local function Y(value) return math.floor(value*.82+.5) end
     local C={
-        bg=Color3.fromRGB(12,18,29),nav=Color3.fromRGB(16,23,36),
-        head=Color3.fromRGB(18,26,40),panel=Color3.fromRGB(22,31,46),
-        raised=Color3.fromRGB(27,38,56),line=Color3.fromRGB(45,61,81),
-        accent=Color3.fromRGB(236,192,116),glow=Color3.fromRGB(180,124,55),
-        text=Color3.fromRGB(242,245,251),dim=Color3.fromRGB(150,166,184),
-        faint=Color3.fromRGB(108,126,149),mint=Color3.fromRGB(105,226,186),
-        red=Color3.fromRGB(240,145,141),off=Color3.fromRGB(36,48,66)}
+        bg=Color3.fromRGB(12,17,23),nav=Color3.fromRGB(17,23,30),
+        head=Color3.fromRGB(13,19,26),panel=Color3.fromRGB(21,29,37),
+        raised=Color3.fromRGB(27,38,47),line=Color3.fromRGB(48,63,74),
+        accent=Color3.fromRGB(131,218,201),glow=Color3.fromRGB(70,146,135),
+        text=Color3.fromRGB(231,240,245),dim=Color3.fromRGB(155,170,181),
+        faint=Color3.fromRGB(106,125,137),mint=Color3.fromRGB(129,222,184),
+        red=Color3.fromRGB(238,138,146),off=Color3.fromRGB(31,43,53)}
     local pages={"Overview","Visuals","Combat","Movement","Shield","Camera","Theme"}
     local titles={
-        Overview={"COMMAND CENTRE","Live status, active systems and quick controls"},
-        Visuals={"VISUAL INTELLIGENCE","Hollow outlines and clean contextual labels"},
-        Combat={"COMBAT ASSISTS","Timing, precision and chase survival"},
-        Movement={"MOVEMENT TUNING","Subtle, responsive movement controls"},
-        Shield={"RIOT SHIELD","Server-aware rush diagnostics and controls"},
-        Camera={"CAMERA CONTROL","Free look, field of view and normal aiming"},
-        Theme={"APPEARANCE","Aura styles, palette and visibility range"}}
+        Overview={"Overview","Session status and quick access"},
+        Visuals={"Visuals","Players, objectives and world markers"},
+        Combat={"Combat","Defence, timing and equipment"},
+        Movement={"Movement","Chase decisions and mobility"},
+        Shield={"Riot shield","Rush state and save assistance"},
+        Camera={"Camera","View settings and native aiming"},
+        Theme={"Appearance","Colours, outlines and labels"}}
     local colorNames={killer="Killer",survivors="Survivors",generators="Generators",
         pallets="Pallets",windows="Windows",hooks="Hooks",exits="Exit gates",
         traps="Traps",zombies="Zombies",carrying="Carry cue"}
-    local icons={"01","02","03","04","05","06","07"}
+    local icons={"O","V","C","M","S","F","T"}
     local function make(class,props,parent)
         local item=Instance.new(class)
         for key,value in pairs(props or {}) do item[key]=value end
@@ -95,7 +97,7 @@ function Ui.mount(hub,Config)
             Size=UDim2.fromOffset(w,h),BackgroundColor3=color or C.panel,
             BorderSizePixel=0,AutoButtonColor=false,Font=Enum.Font.GothamBold,
             TextSize=11,TextColor3=C.text,Modal=false},parent)
-        return round(b,9)
+        return round(b,7)
     end
     local function rule(parent,x,y,w,h,col)
         return make("Frame",{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),
@@ -123,48 +125,50 @@ function Ui.mount(hub,Config)
     self.gui=gui
     scope:add(function() gui:Destroy() end)
     local shadow=round(make("Frame",{Name="Shadow",AnchorPoint=Vector2.new(.5,.5),
-        BackgroundColor3=Color3.fromRGB(0,0,0),BackgroundTransparency=.55,
-        BorderSizePixel=0,Active=false,Visible=hub.cfg.menuVisible},gui),20)
+        BackgroundColor3=Color3.fromRGB(0,0,0),BackgroundTransparency=.68,
+        BorderSizePixel=0,Active=false,Visible=hub.cfg.menuVisible},gui),15)
     local window=round(make("Frame",{Name="Window",AnchorPoint=Vector2.new(.5,.5),
         BackgroundColor3=C.bg,BorderSizePixel=0,Active=true,
-        ClipsDescendants=true,Visible=hub.cfg.menuVisible},gui),17)
+        ClipsDescendants=true,Visible=hub.cfg.menuVisible},gui),13)
     self.window=window
-    stroke(window,C.line,.08,1.15)
+    stroke(window,C.line,.43,1)
     local scale=make("UIScale",{},window)
     local nav=make("Frame",{Name="Navigation",Position=UDim2.fromOffset(0,0),
         BackgroundColor3=C.nav,BorderSizePixel=0,Active=true},window)
-    grad(nav,Color3.fromRGB(18,29,44),C.nav,90)
-    local navEdge=rule(window,193,0,1,600,C.line)
-    local header=make("Frame",{Name="Header",Position=UDim2.fromOffset(195,0),
+    grad(nav,Color3.fromRGB(17,23,30),Color3.fromRGB(15,21,29),90)
+    local navEdge=rule(window,NAV_W-1,0,1,600,C.line)
+    navEdge.BackgroundTransparency=.5
+    local header=make("Frame",{Name="Header",Position=UDim2.fromOffset(NAV_W,0),
         BackgroundColor3=C.head,BorderSizePixel=0,Active=false},window)
-    grad(header,Color3.fromRGB(29,42,59),C.head,0)
-    rule(window,195,113,800,1,C.line)
-    local sideLight=rule(nav,0,0,3,92,C.accent)
-    sideLight.BackgroundTransparency=.2
-    local logo=round(make("Frame",{Name="BrandMark",Position=UDim2.fromOffset(20,26),
-        Size=UDim2.fromOffset(35,35),BackgroundColor3=C.raised,BorderSizePixel=0},nav),10)
-    stroke(logo,C.glow,.15)
-    text(logo,"V",10,1,18,32,20,C.accent,true)
-    local brand=text(nav,"VEXED",65,21,120,25,20,C.text,true)
+    local headerRule=rule(window,NAV_W,85,800,1,C.line)
+    headerRule.BackgroundTransparency=.55
+    local sideLight=rule(nav,0,0,2,67,C.accent)
+    sideLight.BackgroundTransparency=.12
+    local logo=round(make("Frame",{Name="BrandMark",Position=UDim2.fromOffset(14,17),
+        Size=UDim2.fromOffset(30,30),BackgroundColor3=C.raised,BorderSizePixel=0},nav),8)
+    stroke(logo,C.glow,.5)
+    text(logo,"V",9,1,16,27,17,C.accent,true)
+    local brand=text(nav,"VEXED",53,13,86,26,17,C.text,true)
     brand.TextXAlignment=Enum.TextXAlignment.Left
-    text(nav,"DISTRICT / CONTROL",66,48,123,13,9,C.accent,true)
-    rule(nav,20,85,155,1,C.line)
-    local menuLabel=text(nav,"WORKSPACE",20,104,145,17,10,C.faint,true)
+    text(nav,"VD  /  CONTROL",54,36,92,12,8,C.faint,true)
+    local brandRule=rule(nav,14,66,124,1,C.line)
+    brandRule.BackgroundTransparency=.55
+    local menuLabel=text(nav,"PAGES",16,75,118,14,9,C.faint,true)
     local navButtons={}
     local draw
     for i,page in ipairs(pages) do
         local b=round(make("TextButton",{Name="Page_"..page,
-            Text="",Position=UDim2.fromOffset(12,128+(i-1)*52),
-            Size=UDim2.fromOffset(171,44),BackgroundColor3=C.nav,
-            BorderSizePixel=0,AutoButtonColor=false},nav),10)
-        local strip=round(make("Frame",{Position=UDim2.fromOffset(0,9),
-            Size=UDim2.fromOffset(3,26),BackgroundColor3=C.accent,
-            BorderSizePixel=0,Visible=false},b),5)
-        local glyph=round(make("Frame",{Name="Glyph",Position=UDim2.fromOffset(12,9),
-            Size=UDim2.fromOffset(27,26),BorderSizePixel=0,
-            BackgroundColor3=C.off},b),7)
-        local index=text(glyph,icons[i],5,0,20,26,10,C.faint,true)
-        local label=text(b,page,49,0,115,44,12,C.dim,true)
+            Text="",Position=UDim2.fromOffset(8,95+(i-1)*38),
+            Size=UDim2.fromOffset(136,33),BackgroundColor3=C.nav,
+            BorderSizePixel=0,AutoButtonColor=false},nav),7)
+        local strip=round(make("Frame",{Position=UDim2.fromOffset(0,8),
+            Size=UDim2.fromOffset(2,17),BackgroundColor3=C.accent,
+            BorderSizePixel=0,Visible=false},b),3)
+        local glyph=round(make("Frame",{Name="Glyph",Position=UDim2.fromOffset(10,6),
+            Size=UDim2.fromOffset(22,21),BorderSizePixel=0,
+            BackgroundColor3=C.off},b),6)
+        local index=text(glyph,icons[i],7,0,12,21,10,C.faint,true)
+        local label=text(b,page,42,0,89,33,11,C.dim,true)
         local item={button=b,bar=strip,glyph=glyph,index=index,label=label,page=page,hover=false}
         navButtons[page]=item
         scope:connect(b.Activated,function()
@@ -184,39 +188,40 @@ function Ui.mount(hub,Config)
     end
     self.navItems=navButtons
     local navStatus=round(make("Frame",{Name="RuntimeIndicator",
-        BackgroundColor3=C.panel,BorderSizePixel=0,Position=UDim2.fromOffset(15,0),
-        Size=UDim2.fromOffset(162,45)},nav),10)
-    stroke(navStatus,C.line,.3)
-    local navDot=dot(navStatus,11,13,C.mint,8)
-    local navStatusText=text(navStatus,"RUNTIME READY",26,5,128,20,10,C.text,true)
-    local navStatusSmall=text(navStatus,"VD universe only",26,24,128,14,9,C.dim)
-    local eyebrow=text(header,"VEXED  /  SURVIVOR OPERATIONS",25,14,390,16,10,C.accent,true)
-    local headline=text(header,"COMMAND CENTRE",25,33,430,34,25,C.text,true)
-    local summary=text(header,"Live status, active systems and quick controls",26,73,475,23,11,C.dim)
-    local liveChip=round(make("Frame",{BackgroundColor3=C.panel,BorderSizePixel=0},header),11)
-    stroke(liveChip,C.line,.22)
-    local liveDot=dot(liveChip,12,11,C.mint,8)
-    local liveLabel=text(liveChip,"LIVE",25,0,75,31,10,C.mint,true)
-    local version=text(header,"",26,94,450,13,9,C.faint,true)
+        BackgroundColor3=C.panel,BorderSizePixel=0,Position=UDim2.fromOffset(10,0),
+        Size=UDim2.fromOffset(132,39)},nav),8)
+    stroke(navStatus,C.line,.67)
+    local navDot=dot(navStatus,10,12,C.mint,6)
+    local navStatusText=text(navStatus,"READY",23,4,103,17,9,C.text,true)
+    local navStatusSmall=text(navStatus,"VD sessions only",23,21,102,12,8,C.faint)
+    local eyebrow=text(header,"VIOLENCE DISTRICT  /  HUB",18,9,306,14,9,C.accent,true)
+    local headline=text(header,"Overview",18,23,342,29,20,C.text,true)
+    local summary=text(header,"Session status and quick access",19,51,348,15,10,C.dim)
+    local liveChip=round(make("Frame",{BackgroundColor3=C.panel,BorderSizePixel=0},header),7)
+    stroke(liveChip,C.line,.67)
+    local liveDot=dot(liveChip,8,10,C.mint,6)
+    local liveLabel=text(liveChip,"LIVE",20,0,60,26,9,C.mint,true)
+    local version=text(header,"",19,68,350,12,8,C.faint,true)
     self.versionLabel=version
     local body=make("ScrollingFrame",{Name="Content",BackgroundTransparency=1,
         BorderSizePixel=0,ScrollingDirection=Enum.ScrollingDirection.Y,
-        ScrollBarThickness=2,ScrollBarImageColor3=C.accent,
-        CanvasSize=UDim2.fromOffset(0,0),ScrollBarImageTransparency=.18},window)
+        ScrollBarThickness=3,ScrollBarImageColor3=C.accent,
+        CanvasSize=UDim2.fromOffset(0,0),ScrollBarImageTransparency=.25},window)
     self.body=body
     local footer=make("Frame",{Name="Footer",AnchorPoint=Vector2.new(0,1),
-        Position=UDim2.fromScale(0,1),Size=UDim2.new(1,0,0,54),
+        Position=UDim2.fromScale(0,1),Size=UDim2.new(1,0,0,44),
         BackgroundColor3=C.nav,BorderSizePixel=0},window)
-    rule(footer,0,0,1200,1,C.line)
-    local keyBtn=btn(footer,"R SHIFT",18,12,93,30,C.raised)
-    stroke(keyBtn,C.line,.15)
-    local hint=text(footer,"SHOW / HIDE",121,0,140,54,10,C.dim,true)
-    local saveBtn=btn(footer,"ALL CHANGES SAVED",0,12,158,30,C.panel)
+    local footerRule=rule(footer,0,0,1200,1,C.line)
+    footerRule.BackgroundTransparency=.55
+    local keyBtn=btn(footer,"R SHIFT",10,9,81,26,C.raised)
+    stroke(keyBtn,C.line,.6)
+    local hint=text(footer,"TOGGLE",99,0,83,44,9,C.faint,true)
+    local saveBtn=btn(footer,"SAVED",0,9,127,26,C.panel)
     saveBtn.TextColor3=C.mint
-    stroke(saveBtn,C.line,.3)
-    local unloadBtn=btn(footer,"UNLOAD",0,12,84,30,C.panel)
+    stroke(saveBtn,C.line,.67)
+    local unloadBtn=btn(footer,"UNLOAD",0,9,80,26,C.panel)
     unloadBtn.TextColor3=C.dim
-    stroke(unloadBtn,C.line,.3)
+    stroke(unloadBtn,C.line,.67)
     local toast=round(make("TextLabel",{Name="Toast",Text="",
         BackgroundColor3=C.raised,BorderSizePixel=0,Font=Enum.Font.GothamMedium,
         TextSize=11,TextColor3=C.accent,TextXAlignment=Enum.TextXAlignment.Left,
@@ -235,7 +240,7 @@ function Ui.mount(hub,Config)
     function self:setSaveState(message,failed)
         self.saveFailed=failed
         saveBtn.Text=failed and "SAVE FAILED / RETRY" or
-            message=="Saved" and "ALL CHANGES SAVED" or
+            message=="Saved" and "SAVED" or
             message=="Saving…" and "SAVING..." or tostring(message)
         saveBtn.TextColor3=failed and C.red or C.mint
     end
@@ -251,17 +256,20 @@ function Ui.mount(hub,Config)
         fn(self.width)
     end
     local function heading(y,title,detail)
-        local over=text(body,title:upper(),2,y,450,16,10,C.accent,true)
-        local sub=text(body,detail or "",2,y+19,510,19,11,C.dim)
+        local at=Y(y)
+        local over=text(body,title:upper(),1,at,450,15,9,C.accent,true)
+        local sub=text(body,detail or "",1,at+17,510,15,10,C.dim)
         bindLayout(function(w)
-            over.Size=UDim2.fromOffset(w-8,16)
-            sub.Size=UDim2.fromOffset(w-8,20)
+            over.Size=UDim2.fromOffset(w-8,15)
+            sub.Size=UDim2.fromOffset(w-8,16)
         end)
     end
     local function section(y,value)
-        local l=text(body,value:upper(),3,y,420,18,10,C.faint,true)
-        local r=rule(body,0,y+22,400,1,C.line)
-        bindLayout(function(w) l.Size=UDim2.fromOffset(w,18) r.Size=UDim2.fromOffset(w-10,1) end)
+        local at=Y(y)
+        local l=text(body,value:upper(),2,at,420,16,9,C.faint,true)
+        local r=rule(body,0,at+18,400,1,C.line)
+        r.BackgroundTransparency=.55
+        bindLayout(function(w) l.Size=UDim2.fromOffset(w,16) r.Size=UDim2.fromOffset(w-10,1) end)
     end
     local function selectedButton(b,active)
         b.BackgroundColor3=active and C.accent or C.off
@@ -270,32 +278,32 @@ function Ui.mount(hub,Config)
         if edge then edge.Color=active and C.accent or C.line end
     end
     local function addToggle(y,title,detail,path,major)
-        local height=detail and 62 or 52
+        local height=detail and 51 or 43
         local row=round(make("TextButton",{Name="Toggle_"..path[#path],
             Text="",BackgroundColor3=C.panel,BorderSizePixel=0,AutoButtonColor=false,
-            Position=UDim2.fromOffset(0,y),Size=UDim2.fromOffset(540,height)},body),11)
-        stroke(row,C.line,.28)
+            Position=UDim2.fromOffset(0,Y(y)),Size=UDim2.fromOffset(465,height)},body),8)
+        stroke(row,C.line,.7)
         local bar=round(make("Frame",{Position=UDim2.fromOffset(0,10),
-            Size=UDim2.fromOffset(3,height-20),BackgroundColor3=major and C.accent or C.line,
-            BorderSizePixel=0},row),5)
-        local name=text(row,title,17,detail and 10 or 8,360,24,13,C.text,true)
-        local desc=detail and text(row,detail,18,32,380,25,10,C.dim) or nil
+            Size=UDim2.fromOffset(2,height-20),BackgroundColor3=major and C.accent or C.line,
+            BorderSizePixel=0},row),3)
+        local name=text(row,title,12,detail and 6 or 8,360,21,12,C.text,true)
+        local desc=detail and text(row,detail,13,27,380,21,10,C.dim) or nil
         if desc then desc.TextWrapped=true desc.TextTruncate=Enum.TextTruncate.None end
-        local badge=round(make("Frame",{Size=UDim2.fromOffset(67,29),
-            BackgroundColor3=C.off,BorderSizePixel=0},row),9)
-        local bd=dot(badge,10,12,C.faint,6)
-        local status=text(badge,"OFF",23,0,42,29,10,C.dim,true)
+        local badge=round(make("Frame",{Size=UDim2.fromOffset(57,24),
+            BackgroundColor3=C.off,BorderSizePixel=0},row),7)
+        local bd=dot(badge,9,9,C.faint,6)
+        local status=text(badge,"OFF",21,0,33,24,9,C.dim,true)
         bindLayout(function(w)
-            row.Size=UDim2.fromOffset(w-6,height)
-            name.Size=UDim2.fromOffset(w-115,24)
-            if desc then desc.Size=UDim2.fromOffset(w-112,25) end
-            badge.Position=UDim2.fromOffset(w-87,(height-29)/2)
+            row.Size=UDim2.fromOffset(w-5,height)
+            name.Size=UDim2.fromOffset(w-96,21)
+            if desc then desc.Size=UDim2.fromOffset(w-96,22) end
+            badge.Position=UDim2.fromOffset(w-71,(height-24)/2)
         end)
         local function refresh()
             local on=hub:get(path)==true
             local words,ready=Ui.assistState(hub,path)
             local tint=ready and C.mint or on and C.accent or C.dim
-            badge.BackgroundColor3=ready and Color3.fromRGB(26,65,58) or C.off
+            badge.BackgroundColor3=ready and Color3.fromRGB(24,60,53) or C.off
             bd.BackgroundColor3=tint
             status.Text,status.TextColor3=words,tint
             row.BackgroundColor3=on and C.raised or C.panel
@@ -314,32 +322,33 @@ function Ui.mount(hub,Config)
     local function addCard(y,title,detail,path,column,columns,height)
         local b=round(make("TextButton",{Name="Card_"..path[#path],Text="",
             BackgroundColor3=C.panel,BorderSizePixel=0,
-            AutoButtonColor=false},body),12)
-        stroke(b,C.line,.22)
-        local light=round(make("Frame",{Position=UDim2.fromOffset(14,14),
-            Size=UDim2.fromOffset(26,26),BackgroundColor3=C.off,
-            BorderSizePixel=0},b),8)
-        local glyph=text(light,column==1 and "01" or "02",5,0,18,26,10,C.accent,true)
-        local name=text(b,title,14,41,205,24,12,C.text,true)
-        local desc=text(b,detail or "",14,68,230,29,10,C.dim)
+            AutoButtonColor=false},body),8)
+        stroke(b,C.line,.7)
+        local light=round(make("Frame",{Position=UDim2.fromOffset(12,12),
+            Size=UDim2.fromOffset(19,19),BackgroundColor3=C.off,
+            BorderSizePixel=0},b),6)
+        local glyph=text(light,column==1 and "·" or "·",6,0,12,19,13,C.accent,true)
+        local name=text(b,title,37,10,170,21,12,C.text,true)
+        local desc=text(b,detail or "",12,38,230,36,10,C.dim)
         desc.TextWrapped=true desc.TextTruncate=Enum.TextTruncate.None
         desc.TextYAlignment=Enum.TextYAlignment.Top
-        local sw=round(make("Frame",{BackgroundColor3=C.off,BorderSizePixel=0},b),8)
-        local state=text(sw,"OFF",0,0,58,27,10,C.dim,true)
+        local sw=round(make("Frame",{BackgroundColor3=C.off,BorderSizePixel=0},b),7)
+        local state=text(sw,"OFF",0,0,49,22,9,C.dim,true)
         state.TextXAlignment=Enum.TextXAlignment.Center
         bindLayout(function(w)
-            local cw=(w-6-(columns-1)*9)/columns
-            b.Position,b.Size=UDim2.fromOffset((column-1)*(cw+9),y),UDim2.fromOffset(cw,height)
-            name.Size=UDim2.fromOffset(cw-28,24)
-            desc.Size=UDim2.fromOffset(cw-28,height-73)
-            sw.Position,sw.Size=UDim2.fromOffset(cw-68,13),UDim2.fromOffset(54,27)
-            state.Size=UDim2.fromOffset(54,27)
+            local cw=(w-5-(columns-1)*8)/columns
+            local hh=math.floor(height*.82+.5)
+            b.Position,b.Size=UDim2.fromOffset((column-1)*(cw+8),Y(y)),UDim2.fromOffset(cw,hh)
+            name.Size=UDim2.fromOffset(cw-103,21)
+            desc.Size=UDim2.fromOffset(cw-26,math.max(28,hh-41))
+            sw.Position,sw.Size=UDim2.fromOffset(cw-59,10),UDim2.fromOffset(47,22)
+            state.Size=UDim2.fromOffset(47,22)
         end)
         self.rows[#self.rows+1]=function()
             local on=hub:get(path)==true
             b.BackgroundColor3=on and C.raised or C.panel
             local words,ready=Ui.assistState(hub,path)
-            sw.BackgroundColor3=ready and Color3.fromRGB(28,66,58) or C.off
+            sw.BackgroundColor3=ready and Color3.fromRGB(23,60,52) or C.off
             state.Text=words
             state.TextColor3=ready and C.mint or on and C.accent or C.dim
         end
@@ -352,34 +361,34 @@ function Ui.mount(hub,Config)
         end)
     end
     local function slider(y,title,path,low,high,step,suffix,logScale,column,columns)
-        local frame=round(make("Frame",{Position=UDim2.fromOffset(0,y),
-            BackgroundColor3=C.panel,BorderSizePixel=0},body),11)
-        stroke(frame,C.line,.24)
-        local name=text(frame,title,15,8,310,25,12,C.text,true)
+        local frame=round(make("Frame",{Position=UDim2.fromOffset(0,Y(y)),
+            BackgroundColor3=C.panel,BorderSizePixel=0},body),8)
+        stroke(frame,C.line,.7)
+        local name=text(frame,title,12,7,280,21,11,C.text,true)
         local numeric=round(make("TextBox",{Text="",BackgroundColor3=C.off,
             BorderSizePixel=0,ClearTextOnFocus=false,TextColor3=C.accent,
-            Font=Enum.Font.GothamBold,TextSize=12,TextXAlignment=Enum.TextXAlignment.Center,
-            Size=UDim2.fromOffset(108,29)},frame),8)
-        local hit=make("Frame",{Name="SliderHitArea",Position=UDim2.fromOffset(14,40),
-            BackgroundTransparency=1,Size=UDim2.new(1,-28,0,25),Active=true},frame)
-        local track=round(make("Frame",{Position=UDim2.fromOffset(4,10),
-            Size=UDim2.new(1,-8,0,5),BackgroundColor3=C.off,
+            Font=Enum.Font.GothamBold,TextSize=11,TextXAlignment=Enum.TextXAlignment.Center,
+            Size=UDim2.fromOffset(94,25)},frame),7)
+        local hit=make("Frame",{Name="SliderHitArea",Position=UDim2.fromOffset(12,32),
+            BackgroundTransparency=1,Size=UDim2.new(1,-24,0,23),Active=true},frame)
+        local track=round(make("Frame",{Position=UDim2.fromOffset(4,9),
+            Size=UDim2.new(1,-8,0,4),BackgroundColor3=C.off,
             BorderSizePixel=0},hit),4)
         local fill=round(make("Frame",{Size=UDim2.fromScale(.5,1),
             BackgroundColor3=C.accent,BorderSizePixel=0},track),4)
         grad(fill,C.glow,C.accent,0)
         local handle=round(make("Frame",{AnchorPoint=Vector2.new(.5,.5),
-            Size=UDim2.fromOffset(12,12),Position=UDim2.fromScale(.5,.5),
+            Size=UDim2.fromOffset(11,11),Position=UDim2.fromScale(.5,.5),
             BackgroundColor3=C.text,BorderSizePixel=0},track),8)
         bindLayout(function(w)
             local count=columns or 1
-            local cw=(w-6-(count-1)*9)/count
+            local cw=(w-5-(count-1)*8)/count
             local compact=count>1
-            frame.Position=UDim2.fromOffset(((column or 1)-1)*(cw+9),y)
-            frame.Size=UDim2.fromOffset(cw,73)
-            name.Size=UDim2.fromOffset(cw-(compact and 105 or 135),25)
-            numeric.Size=UDim2.fromOffset(compact and 76 or 108,29)
-            numeric.Position=UDim2.fromOffset(cw-(compact and 90 or 120),8)
+            frame.Position=UDim2.fromOffset(((column or 1)-1)*(cw+8),Y(y))
+            frame.Size=UDim2.fromOffset(cw,61)
+            name.Size=UDim2.fromOffset(cw-(compact and 84 or 114),21)
+            numeric.Size=UDim2.fromOffset(compact and 70 or 94,25)
+            numeric.Position=UDim2.fromOffset(cw-(compact and 80 or 106),6)
         end)
         local function refresh()
             local value=hub:get(path)
@@ -412,38 +421,38 @@ function Ui.mount(hub,Config)
         end)
     end
     local function note(y,heading,detail,color)
-        local panel=round(make("Frame",{Position=UDim2.fromOffset(0,y),
-            Size=UDim2.fromOffset(530,59),BackgroundColor3=C.panel,BorderSizePixel=0},body),10)
-        stroke(panel,C.line,.4)
-        dot(panel,15,13,color or C.accent,6)
-        local h=text(panel,heading,28,5,490,24,12,C.text,true)
-        local d=text(panel,detail,15,28,500,27,10,C.dim)
+        local panel=round(make("Frame",{Position=UDim2.fromOffset(0,Y(y)),
+            Size=UDim2.fromOffset(465,50),BackgroundColor3=C.panel,BorderSizePixel=0},body),8)
+        stroke(panel,C.line,.7)
+        dot(panel,12,10,color or C.accent,6)
+        local h=text(panel,heading,24,3,390,20,10,C.text,true)
+        local d=text(panel,detail,12,24,430,23,10,C.dim)
         d.TextWrapped=true d.TextTruncate=Enum.TextTruncate.None
         bindLayout(function(w)
-            panel.Size=UDim2.fromOffset(w-6,59)
-            h.Size=UDim2.fromOffset(w-50,24)
-            d.Size=UDim2.fromOffset(w-38,27)
+            panel.Size=UDim2.fromOffset(w-5,50)
+            h.Size=UDim2.fromOffset(w-40,20)
+            d.Size=UDim2.fromOffset(w-29,23)
         end)
         return panel
     end
     local function metric(y,col,count,title,value,desc)
         local box=round(make("Frame",{Name="Metric_"..title,
-            BackgroundColor3=C.panel,BorderSizePixel=0},body),12)
-        stroke(box,C.line,.3)
-        local top=text(box,title:upper(),13,8,170,19,9,C.faint,true)
-        local number=text(box,value,14,29,145,34,21,C.text,true)
-        local caption=text(box,desc or "",14,66,155,17,9,C.dim)
+            BackgroundColor3=C.panel,BorderSizePixel=0},body),8)
+        stroke(box,C.line,.72)
+        local top=text(box,title:upper(),11,6,155,18,9,C.faint,true)
+        local number=text(box,value,11,23,140,30,19,C.text,true)
+        local caption=text(box,desc or "",11,55,147,16,9,C.dim)
         bindLayout(function(w)
-            local cw=(w-6-(count-1)*9)/count
-            box.Position,box.Size=UDim2.fromOffset((col-1)*(cw+9),y),
-                UDim2.fromOffset(cw,93)
-            top.Size=UDim2.fromOffset(cw-20,19)
-            number.Size=UDim2.fromOffset(cw-23,34)
-            caption.Size=UDim2.fromOffset(cw-23,17)
+            local cw=(w-5-(count-1)*8)/count
+            box.Position,box.Size=UDim2.fromOffset((col-1)*(cw+8),Y(y)),
+                UDim2.fromOffset(cw,78)
+            top.Size=UDim2.fromOffset(cw-18,18)
+            number.Size=UDim2.fromOffset(cw-19,30)
+            caption.Size=UDim2.fromOffset(cw-19,16)
         end)
         return {value=number,desc=caption,box=box}
     end
-    local function setCanvas(h) body.CanvasSize=UDim2.fromOffset(0,h) end
+    local function setCanvas(h) body.CanvasSize=UDim2.fromOffset(0,Y(h)) end
     local function modalPalette(category,swatch,hexbox)
         if self.paletteScope then self.paletteScope:destroy() self.paletteScope=nil end
         local ps=self.pageScope:child()
@@ -478,22 +487,22 @@ function Ui.mount(hub,Config)
     end
     local function makeColour(y,category,col)
         local tile=round(make("Frame",{Name="Colour_"..category,
-            BackgroundColor3=C.panel,BorderSizePixel=0},body),10)
-        stroke(tile,C.line,.35)
-        local swatch=btn(tile,"",12,14,26,26,Color3.fromHex(hub.cfg.colours[category]))
-        stroke(swatch,C.line,.2)
-        local name=text(tile,colorNames[category],47,6,132,20,11,C.text,true)
+            BackgroundColor3=C.panel,BorderSizePixel=0},body),8)
+        stroke(tile,C.line,.7)
+        local swatch=btn(tile,"",11,12,22,22,Color3.fromHex(hub.cfg.colours[category]))
+        stroke(swatch,C.line,.45)
+        local name=text(tile,colorNames[category],41,4,150,19,10,C.text,true)
         local hex=round(make("TextBox",{Text="#"..hub.cfg.colours[category],
             ClearTextOnFocus=false,BackgroundColor3=C.off,BorderSizePixel=0,
-            TextColor3=C.accent,Font=Enum.Font.GothamBold,TextSize=10,
-            TextXAlignment=Enum.TextXAlignment.Center,Size=UDim2.fromOffset(95,24)},tile),7)
+            TextColor3=C.accent,Font=Enum.Font.GothamBold,TextSize=9,
+            TextXAlignment=Enum.TextXAlignment.Center,Size=UDim2.fromOffset(84,20)},tile),6)
         bindLayout(function(w)
-            local cw=(w-15)/2
-            local left=(col-1)*(cw+9)
-            tile.Position,tile.Size=UDim2.fromOffset(left,y),UDim2.fromOffset(cw,56)
-            name.Size=UDim2.fromOffset(cw-60,20)
-            hex.Position=UDim2.fromOffset(cw-106,27)
-            hex.Size=UDim2.fromOffset(cw<265 and 85 or 95,23)
+            local cw=(w-13)/2
+            local left=(col-1)*(cw+8)
+            tile.Position,tile.Size=UDim2.fromOffset(left,Y(y)),UDim2.fromOffset(cw,46)
+            name.Size=UDim2.fromOffset(cw-55,19)
+            hex.Position=UDim2.fromOffset(cw-94,23)
+            hex.Size=UDim2.fromOffset(84,20)
         end)
         self.rows[#self.rows+1]=function()
             swatch.BackgroundColor3=Color3.fromHex(hub.cfg.colours[category])
@@ -510,34 +519,34 @@ function Ui.mount(hub,Config)
     end
     local function makeMode(y,category,col)
         local tile=round(make("Frame",{Name="Mode_"..category,
-            BackgroundColor3=C.panel,BorderSizePixel=0},body),11)
-        stroke(tile,C.line,.33)
-        local swatch=round(make("Frame",{Position=UDim2.fromOffset(12,13),
-            Size=UDim2.fromOffset(18,18),BackgroundColor3=Color3.fromHex(hub.cfg.colours[category]),
+            BackgroundColor3=C.panel,BorderSizePixel=0},body),8)
+        stroke(tile,C.line,.7)
+        local swatch=round(make("Frame",{Position=UDim2.fromOffset(12,8),
+            Size=UDim2.fromOffset(15,15),BackgroundColor3=Color3.fromHex(hub.cfg.colours[category]),
             BorderSizePixel=0},tile),5)
-        local title=text(tile,colorNames[category],39,9,200,26,12,C.text,true)
-        local modeArea=round(make("Frame",{BackgroundColor3=C.off,BorderSizePixel=0},tile),7)
+        local title=text(tile,colorNames[category],36,5,200,20,11,C.text,true)
+        local modeArea=round(make("Frame",{BackgroundColor3=C.off,BorderSizePixel=0},tile),6)
         local choices={}
         for i,words in ipairs({"OFF","AURA","+ TAG"}) do
-            local b=btn(modeArea,words,0,1,55,24,C.off)
+            local b=btn(modeArea,words,0,1,55,21,C.off)
             b.Name="Mode_"..category.."_"..(i-1)
-            b.TextSize=10
+            b.TextSize=9
             choices[i]=b
             self.pageScope:connect(b.Activated,function()
                 if not self.cameraLooking then hub:set({"modes",category},i-1) end
             end)
         end
         bindLayout(function(w)
-            local cw=(w-15)/2
-            tile.Position,tile.Size=UDim2.fromOffset((col-1)*(cw+9),y),
-                UDim2.fromOffset(cw,70)
-            title.Size=UDim2.fromOffset(cw-52,26)
-            modeArea.Position,modeArea.Size=UDim2.fromOffset(12,40),
-                UDim2.fromOffset(cw-24,26)
-            local sw=(cw-28)/3
+            local cw=(w-13)/2
+            tile.Position,tile.Size=UDim2.fromOffset((col-1)*(cw+8),Y(y)),
+                UDim2.fromOffset(cw,58)
+            title.Size=UDim2.fromOffset(cw-52,20)
+            modeArea.Position,modeArea.Size=UDim2.fromOffset(11,30),
+                UDim2.fromOffset(cw-22,24)
+            local sw=(cw-26)/3
             for i,b in ipairs(choices) do
                 b.Position,b.Size=UDim2.fromOffset(2+(i-1)*sw,1),
-                    UDim2.fromOffset(sw-2,24)
+                    UDim2.fromOffset(sw-2,21)
             end
         end)
         self.rows[#self.rows+1]=function()
@@ -563,7 +572,7 @@ function Ui.mount(hub,Config)
             {"assist","skillCheck"},false)
         addToggle(330,"Abysswalker counter","Dark Severance only. Uses Left Ctrl; other killers ignored.",
             {"assist","abyssCrouch"},false)
-        self.abyssStatusLabel=text(body,"Crouch status: waiting for target",4,405,510,18,10,C.dim)
+        self.abyssStatusLabel=text(body,"Crouch status: waiting for target",4,Y(405),510,18,10,C.dim)
         bindLayout(function(w) self.abyssStatusLabel.Size=UDim2.fromOffset(w-10,18) end)
         setCanvas(435)
     end
@@ -588,7 +597,7 @@ function Ui.mount(hub,Config)
             {"assist","skillCheck"},false)
         addToggle(288,"Auto-crouch / Abysswalker","Dark Severance only. Uses Left Ctrl and native crouch acknowledgement.",
             {"assist","abyssCrouch"},true)
-        self.abyssStatusLabel=text(body,"Abysswalker: waiting for native attack cue",5,354,505,20,10,C.dim)
+        self.abyssStatusLabel=text(body,"Abysswalker: waiting for native attack cue",5,Y(354),505,20,10,C.dim)
         bindLayout(function(w) self.abyssStatusLabel.Size=UDim2.fromOffset(w-10,20) end)
         section(390,"Aim & equipment")
         addCard(427,"Twist of Fate","Aim correction and hit receipt monitoring.",
@@ -609,7 +618,7 @@ function Ui.mount(hub,Config)
             {"assist","shieldSteer"},2,2,105)
         addToggle(282,"Adaptive Evade / hold Q","Survivors only. Scores clear routes; releases to your native WASD movement.",
             {"assist","adaptiveEvade"},true)
-        self.evadeStatusLabel=text(body,"Evade: Armed · hold Q  |  experimental",5,357,510,18,10,C.dim)
+        self.evadeStatusLabel=text(body,"Evade: Armed · hold Q  |  experimental",5,Y(357),510,18,10,C.dim)
         bindLayout(function(w) self.evadeStatusLabel.Size=UDim2.fromOffset(w-10,18) end)
         slider(390,"Aim selection radius",{"assist","radius"},30,2000,1," px")
         note(485,"NATIVE MOVEMENT","Q yields to pallet, parry, crouch, aiming and shield. No speed or hitbox changes.",C.mint)
@@ -627,11 +636,11 @@ function Ui.mount(hub,Config)
             {"assist","shieldCharge"},true)
         slider(291,"Stun-ready target",{"assist","shieldChargeSeconds"},1,3,.1," s")
         section(381,"Live verification")
-        self.shieldStatusLabel=text(body,"Rush: observing native state",5,407,505,20,11,C.accent,true)
-        self.shieldRequestLabel=text(body,"Requested: 4s burst / 1.5s readiness",5,432,505,18,10,C.dim)
-        self.shieldEvidenceLabel=text(body,"Native patch: waiting for evidence",5,455,505,18,10,C.dim)
-        self.shieldMotionLabel=text(body,"Server: four-second burst unverified",5,478,505,18,10,C.dim)
-        self.shieldCooldownLabel=text(body,"Cooldown: native response pending",5,501,505,18,10,C.dim)
+        self.shieldStatusLabel=text(body,"Rush: observing native state",5,Y(407),505,20,11,C.accent,true)
+        self.shieldRequestLabel=text(body,"Requested: 4s burst / 1.5s readiness",5,Y(432),505,18,10,C.dim)
+        self.shieldEvidenceLabel=text(body,"Native patch: waiting for evidence",5,Y(455),505,18,10,C.dim)
+        self.shieldMotionLabel=text(body,"Server: four-second burst unverified",5,Y(478),505,18,10,C.dim)
+        self.shieldCooldownLabel=text(body,"Cooldown: native response pending",5,Y(501),505,18,10,C.dim)
         bindLayout(function(w)
             for _,v in ipairs({self.shieldStatusLabel,self.shieldRequestLabel,self.shieldEvidenceLabel,
                 self.shieldMotionLabel,self.shieldCooldownLabel}) do
@@ -799,7 +808,7 @@ function Ui.mount(hub,Config)
         local visible=body.Size.Y.Offset
         local needed=content>visible+1
         body.ScrollingEnabled=needed
-        body.ScrollBarThickness=needed and 2 or 0
+        body.ScrollBarThickness=needed and 3 or 0
         if not needed then body.CanvasPosition=Vector2.zero
         elseif body.CanvasPosition.Y>content-visible then
             body.CanvasPosition=Vector2.new(0,math.max(0,content-visible))
@@ -815,27 +824,28 @@ function Ui.mount(hub,Config)
         window.Position=UDim2.fromOffset(x,y)
         shadow.Position=UDim2.fromOffset(x,y+5*factor)
         shadow.Size=UDim2.fromOffset((w+15)*factor,(h+15)*factor)
-        nav.Size=UDim2.fromOffset(194,h-54)
-        navEdge.Size=UDim2.fromOffset(1,h-54)
-        navStatus.Position=UDim2.fromOffset(15,h-112)
-        header.Size=UDim2.fromOffset(w-195,114)
-        liveChip.Position=UDim2.fromOffset(w-305,38)
-        liveChip.Size=UDim2.fromOffset(102,31)
-        eyebrow.Size=UDim2.fromOffset(w-340,16)
-        headline.Size=UDim2.fromOffset(w-344,34)
-        summary.Size=UDim2.fromOffset(w-350,23)
-        body.Position=UDim2.fromOffset(216,129)
-        body.Size=UDim2.fromOffset(w-240,h-195)
-        footer.Size=UDim2.new(1,0,0,54)
-        saveBtn.Position=UDim2.fromOffset(w-272,12)
-        unloadBtn.Position=UDim2.fromOffset(w-103,12)
-        hint.Visible=w>=760
-        version.Size=UDim2.fromOffset(w-348,13)
-        self.width=w-242
+        nav.Size=UDim2.fromOffset(NAV_W,h-FOOTER_H)
+        navEdge.Size=UDim2.fromOffset(1,h-FOOTER_H)
+        navStatus.Position=UDim2.fromOffset(10,h-91)
+        header.Size=UDim2.fromOffset(w-NAV_W,86)
+        headerRule.Size=UDim2.fromOffset(w-NAV_W,1)
+        liveChip.Position=UDim2.fromOffset(w-NAV_W-99,13)
+        liveChip.Size=UDim2.fromOffset(81,26)
+        eyebrow.Size=UDim2.fromOffset(w-NAV_W-135,14)
+        headline.Size=UDim2.fromOffset(w-NAV_W-142,29)
+        summary.Size=UDim2.fromOffset(w-NAV_W-40,15)
+        body.Position=UDim2.fromOffset(CONTENT_LEFT,CONTENT_TOP)
+        body.Size=UDim2.fromOffset(w-CONTENT_LEFT-14,h-CONTENT_TOP-FOOTER_H-10)
+        footer.Size=UDim2.new(1,0,0,FOOTER_H)
+        saveBtn.Position=UDim2.fromOffset(w-224,9)
+        unloadBtn.Position=UDim2.fromOffset(w-89,9)
+        hint.Visible=w>=610
+        version.Size=UDim2.fromOffset(w-NAV_W-39,12)
+        self.width=w-CONTENT_LEFT-15
         for _,fn in ipairs(self.layouts) do fn(self.width) end
         self:updateScrolling()
-        toast.Position=UDim2.fromOffset(216,h-101)
-        toast.Size=UDim2.fromOffset(w-240,35)
+        toast.Position=UDim2.fromOffset(CONTENT_LEFT,h-FOOTER_H-42)
+        toast.Size=UDim2.fromOffset(w-CONTENT_LEFT-14,32)
     end
     function self:finishInteractions()
         self.slider=nil
@@ -896,8 +906,8 @@ function Ui.mount(hub,Config)
             and input.UserInputType~=Enum.UserInputType.Touch then return end
         local point=pointer(input)
         local offset=(point-window.AbsolutePosition)/scale.Scale
-        if self.cameraLooking or self.resizing or offset.Y<5 or offset.Y>90
-            or offset.X<198 or offset.X>window.Size.X.Offset-137 then return end
+        if self.cameraLooking or self.resizing or offset.Y<5 or offset.Y>80
+            or offset.X<NAV_W+6 or offset.X>window.Size.X.Offset-106 then return end
         self.dragging={at=point,x=window.Position.X.Offset,y=window.Position.Y.Offset}
     end)
     scope:connect(S.Input.InputChanged,function(input)
@@ -909,8 +919,8 @@ function Ui.mount(hub,Config)
         elseif self.resizing then
             local r=self.resizing
             local delta=(pointer(input)-r.at)/r.factor
-            local w=math.clamp(r.w+delta.X*r.dx,720,math.max(720,math.min(1180,viewport.X-24)))
-            local h=math.clamp(r.h+delta.Y*r.dy,600,math.max(600,math.min(920,viewport.Y-24)))
+            local w=math.clamp(r.w+delta.X*r.dx,610,math.max(610,math.min(980,viewport.X-24)))
+            local h=math.clamp(r.h+delta.Y*r.dy,465,math.max(465,math.min(740,viewport.Y-24)))
             hub:set({"size"},{w=w,h=h},true)
             hub:set({"position"},{x=(r.x+(w-r.w)*r.dx*r.factor*.5)/viewport.X,
                 y=(r.y+(h-r.h)*r.dy*r.factor*.5)/viewport.Y},true)

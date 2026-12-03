@@ -8,7 +8,7 @@ local function clone(value)
     return result
 end
 local defaults = {
-    schema = 4, page = "Overview", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5}, size = {w = 830, h = 650},
+    schema = 5, page = "Overview", menuVisible = true, menuKey = "RightShift", position = {x = .5, y = .5}, size = {w = 650, h = 485},
     modes = {killer = 2, survivors = 2, generators = 2, pallets = 1, windows = 1, hooks = 1, exits = 2, traps = 1, zombies = 2},
     colours = {killer = "FF687D", survivors = "70BDFF", generators = "F4CD69", pallets = "E9C95E", windows = "B69B46",
         hooks = "EEA56D", exits = "83E9C1", traps = "FF9369", zombies = "B3D378", carrying = "FFBD55"},
@@ -41,8 +41,19 @@ function Config.sanitize(raw)
         result.position.y = finite(raw.position.y, .5, .05, .95)
     end
     if type(raw.size) == "table" then
-        result.size.w = finite(raw.size.w, 830, 720, 1180)
-        result.size.h = finite(raw.size.h, 650, 600, 920)
+        local w,h=raw.size.w,raw.size.h
+        if raw.schema ~= 5 and type(w)=="number" and type(h)=="number" then
+            -- One-time compact-window migration. The exact previous default
+            -- becomes the new stock footprint; resized windows keep their
+            -- custom relative proportions, simply at a smaller scale.
+            if w==830 and h==650 or (w==560 and h==500 and raw.schema~=4) then
+                w,h=650,485
+            else
+                w,h=w*.82,h*.78
+            end
+        end
+        result.size.w = finite(w, 650, 610, 980)
+        result.size.h = finite(h, 485, 465, 740)
     end
     for group, template in pairs({style = defaults.style, assist = defaults.assist, camera = defaults.camera}) do
         local supplied = type(raw[group]) == "table" and raw[group] or {}
@@ -71,11 +82,7 @@ function Config.sanitize(raw)
             end
         end
     end
-    if raw.schema ~= 3 and raw.schema ~= 4 then
-        -- Upgrade the original default window; keep custom sizing and colours.
-        if type(raw.size)=="table" and raw.size.w==560 and raw.size.h==500 then
-            result.size.w,result.size.h=830,650
-        end
+    if raw.schema ~= 3 and raw.schema ~= 4 and raw.schema ~= 5 then
         -- Only migrate old stock values. Explicit OFFs and custom colours survive.
         if result.colours.pallets == "78DDB8" then result.colours.pallets = defaults.colours.pallets end
         if result.colours.windows == "AFA4FF" then result.colours.windows = defaults.colours.windows end
@@ -90,7 +97,7 @@ function Config.load(io)
             local ok, text = pcall(io.read, path)
             if ok and type(text) == "string" and #text <= 131072 then
                 local decoded, value = pcall(io.decode, text)
-                if decoded and type(value) == "table" and (value.schema == 1 or value.schema == 2 or value.schema == 3 or value.schema == 4) then return Config.sanitize(value), path end
+                if decoded and type(value) == "table" and (value.schema == 1 or value.schema == 2 or value.schema == 3 or value.schema == 4 or value.schema == 5) then return Config.sanitize(value), path end
             end
         end
     end
@@ -112,7 +119,7 @@ function Config.save(io, value)
             if readOk and type(old) == "string" and #old <= 131072 then
                 local decoded, raw = pcall(io.decode, old)
                 if decoded and type(raw) == "table" and type(raw.schema) == "number"
-                    and raw.schema >= 1 and raw.schema <= 4 then previous = old end
+                    and raw.schema >= 1 and raw.schema <= 5 then previous = old end
             end
         end
         io.write(Config.file .. ".pending", encoded)
@@ -129,7 +136,7 @@ function Config.save(io, value)
                 if readOk and type(old) == "string" and #old <= 131072 then
                     local decoded, raw = pcall(io.decode, old)
                     keepBackup = decoded and type(raw) == "table" and type(raw.schema) == "number"
-                        and raw.schema >= 1 and raw.schema <= 4
+                        and raw.schema >= 1 and raw.schema <= 5
                 end
             end
             if not keepBackup then io.write(Config.file .. ".backup", encoded) end

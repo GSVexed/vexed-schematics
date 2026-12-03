@@ -1,0 +1,115 @@
+"""Release gate: real official-Luau execution, reproducible bytes and isolation.
+
+Fixtures exercise client behavior. They do not prove any live server outcome.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parents[1]
+VERSION = '2.0.0-rc.29'
+LUAU_COMMIT = '97b2f4bf9cd935bed666f3e643a3b749b4d22f38'
+BASELINE = '47852e7185bb2f7ef4f088b99924e62233a9de79'
+PROTECTED = {
+    'violence-district-hub-v2.0.0-rc.28.lua': 'f2ef285ebffb24af79e2a2f8ce72c63e522641d67e0077655127189b392aac22',
+    'violence-district-autoexec-v2.0.0-rc.28.lua': '761f0a02695db90ce801d8f882701663d4baf1d9d48c2996e7dbce8837c5c583',
+    'violence-district-hub-v2.0.0-rc.27.lua': '617da3bdadb1231b6681641739c23287658ef7b5c348b908bcf49ae8ca1232d2',
+    'violence-district-autoexec-v2.0.0-rc.27.lua': 'fe788bb55b8441b7f9b447c753f3e3c5118b65053b9c157e685e1dd2b2570db8',
+    'violence-district-hub-v2.0.0-rc.26.lua': '0d775a939eb9729d046f183a8bfc43678b133a1b0788e532fe629e341bf43a03',
+    'violence-district-autoexec-v2.0.0-rc.26.lua': '4969e7bb007d63eddf84fcab1f2998a746de8c27c5c88ed5afaae609c9be2599',
+    'violence-district-hub.lua': '66666d3974cf8f6736431313f79f54836311c849436e825330ffdbeecccf5279',
+}
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('--luau', required=True)
+    p.add_argument('--compile', required=True)
+    p.add_argument('--output', type=Path)
+    p.add_argument('--check-git-isolation', action='store_true')
+    args = p.parse_args()
+    results = []
+
+    def run(name, command):
+        start = time.monotonic()
+        result = subprocess.run(command, cwd=REPO, capture_output=True, text=True, timeout=150)
+        print(result.stdout, end='')
+        if result.returncode:
+            print(result.stderr, file=sys.stderr)
+            raise SystemExit(f'FAIL {name}: exit {result.returncode}')
+        results.append({'name': name, 'passed': True,
+                        'seconds': round(time.monotonic()-start, 4),
+                        'output': result.stdout.strip().splitlines()})
+
+    manifest_path = ROOT.parent/'violence-district-rc29-release.json'
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
+    command = [sys.executable, str(ROOT/'build.py'), '--check']
+    if manifest:
+        assert manifest['version'] == VERSION and manifest['universe'] == 6739698191
+        assert re.fullmatch(r'[0-9a-f]{40}', manifest['hubCommit'])
+        command += ['--bootstrap-ref', manifest['hubCommit']]
+        for key in ('hub', 'bootstrap'):
+            item = manifest['files'][key]
+            path = ROOT.parent/item['name']
+            assert path.parent == ROOT.parent and sha(path) == item['sha256'], key+' checksum'
+    run('reproducible-build', command)
+    for filename, expected in PROTECTED.items():
+        assert sha(ROOT.parent/filename) == expected, 'Rollback/default changed: '+filename
+    print('VD_RC29_ROLLBACK_BYTES=PASS')
+    if args.check_git_isolation:
+        changed = subprocess.check_output(['git', 'diff', '--name-only', BASELINE], cwd=REPO, text=True).splitlines()
+        allowed = ('roblox-tools/violence-district-hub/',
+                   'roblox-tools/violence-district-hub-v2.0.0-rc.29.lua',
+                   'roblox-tools/violence-district-autoexec-v2.0.0-rc.29.lua',
+                   'roblox-tools/violence-district-rc29-release.json',
+                   'roblox-tools/VD_RC29_', '.github/workflows/validate-vd-rc29.yml')
+        assert all(path.startswith(allowed) for path in changed), 'Unrelated repository changes'
+        print('VD_RC29_REPOSITORY_ISOLATION=PASS')
+
+    sources = sorted((ROOT/'src').glob('*.luau'))
+    sources += [ROOT.parent/f'violence-district-hub-v{VERSION}.lua']
+    if manifest:
+        sources += [ROOT.parent/f'violence-district-autoexec-v{VERSION}.lua']
+    for path in sources:
+        result = subprocess.run([args.compile, str(path)], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True, timeout=30)
+        if result.returncode:
+            raise SystemExit(str(path)+'\n'+result.stderr)
+    print(f'VD_RC29_OFFICIAL_LUAU_COMPILE=PASS_{len(sources)}')
+    run('core-input-crouch-integrity', [args.luau, str(ROOT/'tests/rc29_core.luau')])
+    run('adaptive-hold-q', [sys.executable, str(ROOT/'tests/rc28_evade_test.py'), '--luau', args.luau])
+    run('archive-session-parser', [sys.executable, str(ROOT/'tests/rc27_archive_audit.py'), '--self-test'])
+    for filename, name in (
+        ('rc27_shield_tests.py', 'shield-lifecycle-timing'),
+        ('rc27_combat_test.py', 'combat-native-actions'),
+        ('rc27_shieldguide_test.py', 'shield-body-guide'),
+        ('rc27_lifecycle.py', 'delayed-character-input-lifecycle'),
+        ('rc29_ui_visuals.py', 'ui-settings-esp'),
+        ('rc29_integration.py', 'complete-bundle-lifecycle'),
+    ):
+        run(name, [sys.executable, str(ROOT/'tests'/filename), '--luau', args.luau])
+    run('whitespace', ['git', 'diff', '--check', BASELINE])
+    report = {'version': VERSION, 'status': 'passed', 'compilerCommit': LUAU_COMMIT,
+              'compiledFiles': len(sources), 'hubSha256': sha(sources[-2] if manifest else sources[-1]),
+              'checks': results, 'liveServerValidation': False,
+              'limitations': ['Deterministic engine fixtures, not live Roblox rendering.',
+                              'No rc29 server proof of four-second burst, early stun or ghost-hit elimination.',
+                              'Fixture timings are not an in-game performance comparison.']}
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2)+'\n')
+    print('VD_RC29_RELEASE_GATE=PASS')
+
+
+if __name__ == '__main__':
+    main()
