@@ -5,6 +5,7 @@ on:
     paths:
       - 'roblox-tools/violence-district-hub-v2.0.0-rc.23.lua'
       - 'roblox-tools/violence-district-abysswalker-crouch-rc23-module.lua'
+      - 'roblox-tools/violence-district-shield-motion-rc23-module.lua'
       - '.github/workflows/validate-vd-rc23-abyss-crouch.yml'
   workflow_dispatch:
 permissions:
@@ -25,7 +26,7 @@ jobs:
           make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
           "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-hub-v2.0.0-rc.23.lua >/dev/null
           "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-abysswalker-crouch-rc23-module.lua >/dev/null
-          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-shield-motion-rc21-module.lua >/dev/null
+          "$RUNNER_TEMP/luau/luau-compile" roblox-tools/violence-district-shield-motion-rc23-module.lua >/dev/null
           echo VD_RC23_LUAU_COMPILE=PASS
       - name: Regression checks and exact-asset recognition matrix
         shell: bash
@@ -36,7 +37,7 @@ jobs:
           old=Path('roblox-tools/violence-district-hub-v2.0.0-rc.22.lua').read_text()
           new=Path('roblox-tools/violence-district-hub-v2.0.0-rc.23.lua').read_text()
           mod=Path('roblox-tools/violence-district-abysswalker-crouch-rc23-module.lua').read_text()
-          shield=Path('roblox-tools/violence-district-shield-motion-rc21-module.lua').read_text()
+          shield=Path('roblox-tools/violence-district-shield-motion-rc23-module.lua').read_text()
           checks={
            'full_hub_preserved':len(new)>len(old),
            'rc23_version':'hub = {version = "2.0.0-rc.23"' in new,
@@ -56,6 +57,7 @@ jobs:
            'shield_motion_preserved':'shieldMotion = true' in new,
            'shield_stun_slider_preserved':'shieldChargeSeconds = 1.5' in new,
            'shield_server_receipt_preserved':'shield.cooldown-server-feedback' in shield,
+           'shield_invalid_bar_guard':'shield.cooldown-bar-unreliable' in shield,
            'shield_pinned_module':'violence-district-shield-motion-rc21-module.lua' in new,
            'killer_morph_tag_preserved':'object:GetAttribute("MorphedKiller")' in new,
            'gun_preserved':'aim.gun-hit-receipt' in new,
