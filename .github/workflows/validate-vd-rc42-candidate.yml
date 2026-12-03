@@ -31,7 +31,7 @@ jobs:
           set -euo pipefail
           python3 roblox-tools/violence-district-hub/build.py
           python3 roblox-tools/violence-district-hub/tests/rc42_fast_ramp.py --luau "$RUNNER_TEMP/luau/build/release/luau" --compile "$RUNNER_TEMP/luau/build/release/luau-compile"
-          python3 roblox-tools/violence-district-hub/tests/rc41_native_indicator.py --luau "$RUNNER_TEMP/luau/build/release/luau" --compile "$RUNNER_TEMP/luau/build/release/luau-compile"
+          python3 roblox-tools/violence-district-hub/tests/rc42_native_indicator.py --luau "$RUNNER_TEMP/luau/build/release/luau" --compile "$RUNNER_TEMP/luau/build/release/luau-compile"
           python3 roblox-tools/violence-district-hub/tests/rc35_timing_contract.py --luau "$RUNNER_TEMP/luau/build/release/luau" --compile "$RUNNER_TEMP/luau/build/release/luau-compile"
           python3 roblox-tools/violence-district-hub/tests/rc35_shield_timing.py --luau "$RUNNER_TEMP/luau/build/release/luau" --compile "$RUNNER_TEMP/luau/build/release/luau-compile"
           python3 roblox-tools/violence-district-hub/tests/rc34_shield_reliability.py --luau "$RUNNER_TEMP/luau/build/release/luau"
@@ -39,7 +39,7 @@ jobs:
           python3 roblox-tools/violence-district-hub/tests/rc27_shieldguide_test.py --luau "$RUNNER_TEMP/luau/build/release/luau"
           python3 roblox-tools/violence-district-hub/tests/rc27_combat_test.py --luau "$RUNNER_TEMP/luau/build/release/luau"
           python3 roblox-tools/violence-district-hub/tests/rc33_ui_visuals.py --luau "$RUNNER_TEMP/luau/build/release/luau"
-          python3 roblox-tools/violence-district-hub/tests/rc41_integration.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc42_integration.py --luau "$RUNNER_TEMP/luau/build/release/luau"
           for file in roblox-tools/violence-district-hub/src/*.luau; do
             "$RUNNER_TEMP/luau/build/release/luau-compile" "$file" >/dev/null
           done
