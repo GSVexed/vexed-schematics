@@ -58,7 +58,7 @@ jobs:
            'shield_stun_slider_preserved':'shieldChargeSeconds = 1.5' in new,
            'shield_server_receipt_preserved':'shield.cooldown-server-feedback' in shield,
            'shield_invalid_bar_guard':'shield.cooldown-bar-unreliable' in shield,
-           'shield_pinned_module':'violence-district-shield-motion-rc21-module.lua' in new,
+           'shield_pinned_module':'violence-district-shield-motion-rc23-module.lua' in new,
            'killer_morph_tag_preserved':'object:GetAttribute("MorphedKiller")' in new,
            'gun_preserved':'aim.gun-hit-receipt' in new,
            'pallet_preserved':'palletDecision=context' in new,
