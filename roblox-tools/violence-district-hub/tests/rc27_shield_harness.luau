@@ -236,8 +236,22 @@ check(introspection[guardFn].upvalues[5]==1.5 and introspection[guardFn].upvalue
 check(introspection[renderFn].upvalues[8]==3 and introspection[renderFn].upvalues[12]==4,"real patch changes correct native timer slots")
 check(introspection[renderFn].upvalues[30]==3 and renderConstants[#renderConstants]==3,"serial and terrain probe constant remain unchanged")
 check(testHub.shieldCharge:status().nativeBurstPatched,"local timing readback exposed separately")
+local patchState=testHub.shieldCharge:status()
+check(patchState.readyPatchElapsedFromAck and patchState.readyPatchElapsedFromAck>=0
+    and patchState.readyPatchElapsedFromAck<.2,"readiness patch latency is measured from native RushResult")
+check(patchState.burstPatchElapsedFromAck and patchState.burstPatchElapsedFromAck>=0
+    and patchState.burstPatchElapsedFromAck<.2,"burst patch latency is measured independently")
 local beforeStop=nativeData.writes
 clock=101 testHub.shieldCharge:onStop("wall",testChar,3,clock)
+local sawPatchEvidence=false
+for _,evt in ipairs(testHub.events) do
+    if evt.kind=="shield.early-stop" and evt.data.earlyClientGateInstalled==true
+        and evt.data.readyPatchElapsedFromAcceptance~=nil
+        and evt.data.note=="client patch timing is not server stun eligibility" then
+        sawPatchEvidence=true
+    end
+end
+check(sawPatchEvidence,"real server-stop event distinguishes native client patch timing from stun result")
 clock=101.1 testHub.shieldCharge:cleanupStopped(clock)
 check(cleanupCalls==0,"native stop handler given bounded cleanup grace")
 clock=101.3 testHub.shieldCharge:cleanupStopped(clock)
