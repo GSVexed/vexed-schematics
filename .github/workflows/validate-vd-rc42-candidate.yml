@@ -1,0 +1,47 @@
+name: VD rc42 Shield Fast Native Startup Candidate
+on:
+  push:
+    branches: ['vd-rc42-fast-native-shield-ramp-20261203']
+    paths:
+      - 'roblox-tools/violence-district-hub/**'
+      - '.github/workflows/validate-vd-rc42-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: github.repository == 'GSVexed/vexed-schematics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build pinned official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/luau"
+          git -C "$RUNNER_TEMP/luau" remote add origin https://github.com/luau-lang/luau.git
+          git -C "$RUNNER_TEMP/luau" fetch --depth 1 origin 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
+          git -C "$RUNNER_TEMP/luau" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+      - name: Test original native readiness indicator, HUD diagnostics, rollback and hub regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/violence-district-hub/build.py
+          python3 roblox-tools/violence-district-hub/tests/rc42_fast_ramp.py --luau "$RUNNER_TEMP/luau/build/release/luau" --compile "$RUNNER_TEMP/luau/build/release/luau-compile"
+          python3 roblox-tools/violence-district-hub/tests/rc41_native_indicator.py --luau "$RUNNER_TEMP/luau/build/release/luau" --compile "$RUNNER_TEMP/luau/build/release/luau-compile"
+          python3 roblox-tools/violence-district-hub/tests/rc35_timing_contract.py --luau "$RUNNER_TEMP/luau/build/release/luau" --compile "$RUNNER_TEMP/luau/build/release/luau-compile"
+          python3 roblox-tools/violence-district-hub/tests/rc35_shield_timing.py --luau "$RUNNER_TEMP/luau/build/release/luau" --compile "$RUNNER_TEMP/luau/build/release/luau-compile"
+          python3 roblox-tools/violence-district-hub/tests/rc34_shield_reliability.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc34_pallet_reliability.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc27_shieldguide_test.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc27_combat_test.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc33_ui_visuals.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc41_integration.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          for file in roblox-tools/violence-district-hub/src/*.luau; do
+            "$RUNNER_TEMP/luau/build/release/luau-compile" "$file" >/dev/null
+          done
+          git diff --check
+          echo VD_RC42_FAST_NATIVE_RAMP_CANDIDATE=PASS
