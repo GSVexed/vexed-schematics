@@ -35,6 +35,7 @@ jobs:
           python3 roblox-tools/violence-district-hub/tests/rc35_shield_timing.py --luau "$RUNNER_TEMP/luau/build/release/luau" --compile "$RUNNER_TEMP/luau/build/release/luau-compile"
           python3 roblox-tools/violence-district-hub/tests/rc34_shield_reliability.py --luau "$RUNNER_TEMP/luau/build/release/luau"
           python3 roblox-tools/violence-district-hub/tests/rc34_pallet_reliability.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc27_shieldguide_test.py --luau "$RUNNER_TEMP/luau/build/release/luau"
           python3 roblox-tools/violence-district-hub/tests/rc27_combat_test.py --luau "$RUNNER_TEMP/luau/build/release/luau"
           python3 roblox-tools/violence-district-hub/tests/rc33_ui_visuals.py --luau "$RUNNER_TEMP/luau/build/release/luau"
           python3 roblox-tools/violence-district-hub/tests/rc40_integration.py --luau "$RUNNER_TEMP/luau/build/release/luau"
