@@ -3437,7 +3437,7 @@ local ok, failure = xpcall(function()
     -- Isolated experimental module. If unavailable, retain every rc18 feature.
     do
         local okModule,moduleText=pcall(function()
-            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/a972c74a03b6e577775c6e24f4aaa4bf7918db60/roblox-tools/violence-district-shield-motion-rc21-module.lua")
+            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/abb26e73a0ee662e7d69b2f3465f50bd18167f2b/roblox-tools/violence-district-shield-motion-rc23-module.lua")
         end)
         if okModule and type(moduleText)=="string" then
             local chunk,compileErr=loadstring(moduleText,"VD-shield-motion-rc21")
@@ -3455,7 +3455,7 @@ local ok, failure = xpcall(function()
     -- no hitbox/attribute writes and no server remotes.
     do
         local okModule,moduleText=pcall(function()
-            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/a510a42e289df6459531a61d51805914757518f7/roblox-tools/violence-district-abysswalker-crouch-rc23-module.lua")
+            return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/1ce85e32540044c9411a0aacb5d0954ba9a5b94c/roblox-tools/violence-district-abysswalker-crouch-rc23-module.lua")
         end)
         if okModule and type(moduleText)=="string" then
             local chunk,compileError=loadstring(moduleText,"VD-Abysswalker-crouch-rc23")
@@ -3522,7 +3522,7 @@ local ok, failure = xpcall(function()
                 hub.ui.shieldStatusLabel.Text="Shield: "..tostring(report.lastOutcome or report.stage):sub(1,85)
                 hub.ui.shieldEvidenceLabel.Text=report.earlyServerFeedback
                     and "SERVER: sub-3s killerstun signal; confirm survivor release"
-                    or ("SERVER: early stun unverified  |  live gate: "..(report.activeNativeGatePatched and "PATCHED" or "NOT CONFIRMED"))
+                    or ("SERVER: early stun unverified  |  client gate: "..(report.activeNativeGatePatched and "PATCHED" or "NOT CONFIRMED"))
                 if hub.ui.shieldMotionLabel then
                     hub.ui.shieldMotionLabel.Text=report.motionConfigured
                         and ("Motion: 3s ramp / 4s burst  |  config: "..
