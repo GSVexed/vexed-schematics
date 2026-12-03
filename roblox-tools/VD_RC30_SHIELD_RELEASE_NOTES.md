@@ -14,3 +14,5 @@ The failed hold-Q Adaptive Evade feature is removed from the runtime, inputs, UI
 
 ## Verification
 Official pinned Luau compilation, deterministic mounted wall/stall/stale-object/carry-outcome tests, UI/settings migration tests and complete-bundle integration gate publication. No new server-accepted early stun can be claimed without real evidence. rc.29 checksum-verified VD-only loader is rollback; unrelated FERAL and Jailbreak are out of scope.
+
+Live follow-up: the reported case involved being unable to run and moving slowly as if a shield animation remained active. The new post-stop checks distinguish lingering velocity, native WalkSpeed restriction, and action flags; the simulated cases validate safety but cannot certify that every animation lock in a live session is resolved.
