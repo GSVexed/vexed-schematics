@@ -636,7 +636,11 @@ function M.mount(hub)
         local root=character and character:FindFirstChild("HumanoidRootPart")
         -- A pre-existing controller is not automatically owned by a new rush.
         local existing=source=="outgoing" and root and root:FindFirstChild("RushVelocity") or nil
+        local ping
+        local ok,v=pcall(function() return hub.player:GetNetworkPing() end)
+        if ok and validNumber(v) and v>=0 and v<5 then ping=v end
         return {id=self.epoch,character=character,sequence=sequence,requestAt=now,
+            requestNetworkPing=ping,diagnosticSchema="VD_SHIELD_WINDUP_V2",
             ackAt=nil,ended=false,source=source,target=enabled and target or 3,
             readyEnabled=enabled,motion=motionEnabled(),burstTarget=motionEnabled() and 4 or 3,
             boostLinkedToRamp=hub.cfg.assist.shieldBoostAfterRamp==true and fastRamp,
@@ -832,21 +836,52 @@ function M.mount(hub)
             local root=a.character:FindFirstChild("HumanoidRootPart")
             local pos=root and root.Position
             local lastPos=a.lastRampPos
-            if lastPos and pos and (pos-lastPos).Magnitude<15 then
-                a.rampTravelObserved=(a.rampTravelObserved or 0)
-                    +(pos-lastPos).Magnitude
+            local sampleGap=a.lastRampSampleAt and now-a.lastRampSampleAt or nil
+            a.lastRampSampleAt=now
+            if pos and not a.firstRampPos then a.firstRampPos=pos end
+            if lastPos and pos then
+                local dx,dz=pos.X-lastPos.X,pos.Z-lastPos.Z
+                local distance=math.sqrt(dx*dx+dz*dz)
+                if distance<15 and (not sampleGap or sampleGap<.7) then
+                    a.rampTravelObserved=(a.rampTravelObserved or 0)+distance
+                else
+                    a.rampPathGaps=(a.rampPathGaps or 0)+1
+                end
             end
             a.lastRampPos=pos
+            local first=a.firstRampPos
+            local displacement
+            if first and pos then
+                local dx,dz=pos.X-first.X,pos.Z-first.Z
+                displacement=math.sqrt(dx*dx+dz*dz)
+            end
+            local commanded
+            if a.constraint and state.constraintAttached then
+                local vel=a.constraint.VectorVelocity
+                if vel and validNumber(vel.X) and validNumber(vel.Z) then
+                    commanded=math.sqrt(vel.X*vel.X+vel.Z*vel.Z)
+                end
+            end
+            if state.physicalSpeed and state.physicalSpeed>=16.5 and not a.firstPhysical17Age then
+                a.firstPhysical17Age=state.rushAge
+            end
+            a.rampNetDisplacement=displacement
             local desired=10+7*math.clamp(state.rushAge/math.max(a.rampTarget or 4,1.5),0,1)
             a.rampPhysicalPeak=math.max(a.rampPhysicalPeak or 0,state.physicalSpeed or 0)
             a.lastRampReadback=state.rampSeconds
             hub:record("shield.ramp-speed-sample",{
-                attempt=a.id,rushAge=state.rushAge,
+                attempt=a.id,rushAge=state.rushAge,sampleNumber=a.rampSamples,
+                sampleGapSeconds=sampleGap,networkPingSeconds=a.requestNetworkPing,
                 targetRampSeconds=a.rampTarget,
                 nativeRampReadback=state.rampSeconds,
                 nativeRampMatched=state.rampSeconds==a.rampTarget,
                 theoreticalNativeSpeed=desired,
-                physicalSpeed=state.physicalSpeed,
+                physicalSpeed=state.physicalSpeed,nativeCommandedSpeed=commanded,
+                physicalMinusNativeRequest=commanded and state.physicalSpeed
+                    and state.physicalSpeed-commanded or nil,
+                sampledNetDisplacement=displacement,
+                samplePathGapCount=a.rampPathGaps or 0,
+                firstPhysical17Age=a.firstPhysical17Age,
                 measuredPathDistance=a.rampTravelObserved or 0,
                 serverSpeedAcceptance="unknown",
                 source="exact-native-RushVelocity-and-physical-assembly"},false)
@@ -856,9 +891,25 @@ function M.mount(hub)
                     attempt=a.id,rushAge=state.rushAge,target=a.rampTarget,
                     nativeRampMatched=state.rampSeconds==a.rampTarget,
                     physicalSpeed=state.physicalSpeed,
+                    firstPhysical17Age=a.firstPhysical17Age,
+                    sampledPathDistance=a.rampTravelObserved or 0,
                     speed17Reached=(state.physicalSpeed or 0)>=16.5,
                     note="actual client physics; not independent server acceptance"},true)
             end
+        end
+        if not a.stockStun3Observed and state.rushAge>=3 and state.rushAge<=3.6 then
+            a.stockStun3Observed=true
+            hub:record("shield.stock-stun-cue-boundary",{
+                attempt=a.id,nativeRushAge=state.rushAge,
+                originalStunIndicatorDuration=a.indicatorLaunchSeconds,
+                nativeIndicatorLaunchMatched=a.indicatorLaunchMatched==true,
+                earlyBoostRequested=a.burstRequestedAt~=nil,
+                chargedNativeAge=state.chargeAge,
+                physicalSpeed=state.physicalSpeed,
+                nativeRampSeconds=state.rampSeconds,
+                stockReferenceSeconds=3,
+                serverStunAccepted=false,
+                note="locally elapsed original 3s; not evidence of a server stun"},true)
         end
         if a.burstRequestedAt and not a.ended
             and now-a.burstRequestedAt>=0 and now-a.burstRequestedAt<=1
@@ -872,6 +923,12 @@ function M.mount(hub)
                 nativeChargeFlagSeen=state.chargeAge~=nil,
                 measuredSpeed=state.physicalSpeed,
                 speed20Reached=(state.physicalSpeed or 0)>=20,
+                chargedPhysicalMovementObserved=(state.physicalSpeed or 0)>=20
+                    and state.chargeAge~=nil and state.constraintAttached,
+                nativeControllerActive=state.active,
+                constraintAttached=state.constraintAttached,
+                nativePaused=state.paused,
+                networkPingSeconds=a.requestNetworkPing,
                 nativeRampSeconds=state.rampSeconds,
                 chargedDurationReadback=state.burstSeconds,
                 serverChargeAcknowledgement="not-exposed",
@@ -931,7 +988,16 @@ function M.mount(hub)
             if M.canApply(self.rush,character,now) then self.pending=a else self.rush=a end
             self.last="Native rush requested; awaiting server"
             hub:record("shield.early-rush-request",{attempt=a.id,sequenceKnown=true,
-                configured=a.target},true)
+                configured=a.target,diagnosticSchema=a.diagnosticSchema,
+                nativeStartupRampSeconds=a.rampTarget,fastRampEnabled=a.fastRamp,
+                manualBoostGateSeconds=a.target,boostLinkedToRamp=a.boostLinkedToRamp,
+                chargedPhaseTargetSeconds=a.burstTarget,
+                stockStunCueSeconds=3,networkPingSeconds=a.requestNetworkPing,
+                manualPursuitKey="LeftAlt",qSteeringEnabled=hub.cfg.assist.shieldSteer==true,
+                hasteEnabled=hub.cfg.assist.haste==true,
+                hasteSuppressedDuringShield=true,
+                source="native-remote-request",
+                note="speed, manual boost, and original three-second stun are independently observed"},true)
         elseif kind=="charge" then
             local a=self.rush
             local matched=M.matches(a,character,sequence) and M.canApply(a,character,now)
@@ -1059,6 +1125,10 @@ function M.mount(hub)
             attempt=a.id,configuredRamp=a.rampTarget,
             lastNativeRampReadback=state and state.rampSeconds or a.lastRampReadback,
             samples=a.rampSamples or 0,physicalPeak=a.rampPhysicalPeak,
+            firstPhysical17Age=a.firstPhysical17Age,
+            networkPingSeconds=a.requestNetworkPing,
+            sampledPathGaps=a.rampPathGaps or 0,
+            sampledNetDisplacement=a.rampNetDisplacement,
             observedPathDistance=a.rampTravelObserved or 0,
             nativeRushAge=state and state.rushAge,
             requestedCharge=a.burstRequestedAt~=nil,
