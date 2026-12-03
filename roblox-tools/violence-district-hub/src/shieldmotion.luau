@@ -729,6 +729,7 @@ function M.mount(hub)
         if not root or not hum or hum.Health<=0 or hum.MoveDirection.Magnitude<.35 then return end
         local speed=Vector3.new(root.AssemblyLinearVelocity.X,0,root.AssemblyLinearVelocity.Z).Magnitude
         local walk=hum.WalkSpeed
+        if type(walk)~="number" or walk~=walk then return end
         if speed>=math.min(4,math.max(2.8,walk*.4)) then return end
         a.slowFirstAt=a.slowFirstAt or now
         if now-a.slowFirstAt<.5 then return end
