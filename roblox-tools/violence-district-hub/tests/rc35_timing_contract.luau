@@ -167,9 +167,17 @@ local function fixture(options)
     hitbox.nativeValues=nativeValues
     local tween,run,fov={},{},{}
     local tracks,specs={},{}
+    for _,kind in ipairs({"startup","transition"}) do
+        local track={IsPlaying=true,Speed=1,changes=0}
+        function track:IsA(class) return class=="AnimationTrack" end
+        function track:AdjustSpeed(speed) self.Speed=speed self.changes+=1 end
+        tracks[kind]=track
+    end
+    F.nativeTracks=tracks
     local hub={S={Replicated=replicated,Tween=tween,Run=run,Workspace=world,Players={GetPlayers=function() return {player} end}},
         scope=scope(),player=player,active=true,cfg={assist={shieldCharge=true,shieldChargeSeconds=1.5,
-            shieldMotion=true,shieldFastRamp=true,shieldRampSeconds=2},menuVisible=false},
+            shieldMotion=true,shieldFastRamp=true,shieldRampSeconds=2,
+            shieldBoostAfterRamp=false},menuVisible=false},
         inputBlocked=false,heap=F.heap,events=F.events}
     function hub:record(kind,data) self.events[#self.events+1]={kind=kind,data=data} end
     function hub:cover() end
@@ -308,7 +316,8 @@ end
 
 case("native initialization copies timings instead of rereading patched table",function()
     local F=fixture()
-    check(F.nativeValues.STUN_READY_TIME==1.5,"Actual module patch did not apply")
+    check(F.nativeValues.STUN_READY_TIME==3,
+        "Local boost input illegally shortened the real stun-ready indicator")
     F:begin() local began=F.state.rushStarted.value
     F:advanceTo(began+1.5)
     check(not F.guard() and #F.sent==0,"Changing the table magically rewrote an already captured guard")
@@ -381,18 +390,29 @@ case("four-second native renderer stops at the actual boundary",function()
     F:close()
 end)
 
-case("readiness scheduling uses every real captured duration",function()
+case("native stun-ready indicator and callbacks remain three seconds despite early boost",function()
     local F=fixture() F:scan() F:begin() local began=F.state.rushStarted.value
     F:advanceTo(began+1.5)
-    local indicator,fov=false,false
-    for _,cue in ipairs(F.cues) do indicator=indicator or cue.kind=="indicator" fov=fov or cue.kind=="fov" end
-    check(indicator and fov,"Native indicator/FOV readiness copies disagree at1.5")
-    F:advanceTo(began+1.51)
-    local animation=false for _,cue in ipairs(F.cues) do animation=animation or cue.kind=="animation" end
-    check(animation,"Native ready animation retained its independent3s captured timer")
+    local indicator,fov,animation=false,false,false
+    for _,cue in ipairs(F.cues) do
+        indicator=indicator or cue.kind=="indicator"
+        fov=fov or cue.kind=="fov"
+        animation=animation or cue.kind=="animation"
+    end
+    check(not indicator and not fov and not animation,
+        "Native stun-ready visual or callback incorrectly finished at boost input time")
+    check(F.guard() and #F.sent==1,"Separate manual boost input did not become ready at1.5s")
+    F:advanceTo(began+3.02)
+    for _,cue in ipairs(F.cues) do
+        indicator=indicator or cue.kind=="indicator"
+        fov=fov or cue.kind=="fov"
+        animation=animation or cue.kind=="animation"
+    end
+    check(indicator and fov and animation,
+        "Native stun indicator and callbacks must finish at stock three seconds")
     F.resumeAnims()
-    check(F.cues[#F.cues].kind=="resume-ready","Native resume path still requires3s after the ready gate passed")
-    check(#F.sent==0 and F.serverStuns==0,"Readiness cues fabricated a gameplay request or stun")
+    check(F.cues[#F.cues].kind=="resume-ready","Native resume callback did not preserve three seconds")
+    check(F.serverStuns==0,"Client UI manufactured server stun evidence")
     F:close()
 end)
 

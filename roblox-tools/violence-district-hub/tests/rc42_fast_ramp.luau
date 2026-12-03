@@ -43,7 +43,7 @@ case("custom 1.6-second ramp is independent from the early Charge and burst dura
     F.hub.cfg.assist.shieldMotion=false
     F.motion.nextModule=0 F.motion:patch(clock) F:scan()
     check(near(F.nativeValues.RAMP_TIME,1.6)
-        and F.nativeValues.STUN_READY_TIME==1.5 and F.nativeValues.CHARGE_TIME==3,
+        and F.nativeValues.STUN_READY_TIME==3 and F.nativeValues.CHARGE_TIME==3,
         "Separately configured acceleration changed other timing fields")
     local a=F:begin() F:scan()
     check(near(debug.getupvalue(F.renderer,8),1.6),"Custom 1.6s factory copy was lost")
@@ -70,6 +70,7 @@ end)
 
 case("early manual boost changes client physics but cannot fabricate a server stun",function()
     local F=fixture({strictServer=true})
+    F.hub.cfg.assist.shieldBoostAfterRamp=true
     F.hub.cfg.assist.shieldMotion=false
     F.motion.nextModule=0 F.motion:patch(clock) F:scan()
     local a=F:begin() F:scan()
@@ -78,7 +79,9 @@ case("early manual boost changes client physics but cannot fabricate a server st
     F.renderer(.05) F.motion:step(clock)
     check(F.root.AssemblyLinearVelocity.Magnitude>16.9,
         "The native normal rush is not near full speed when boost becomes available")
-    check(F.guard() and #F.sent==1,"Manual native Charge cannot be triggered after two-second ramp")
+    check(F.guard() and #F.sent==1,
+        "Manual native boost cannot be triggered when native two-second ramp completes")
+    check(F.nativeValues.STUN_READY_TIME==3,"Manual boost changed native stun cue")
     check(F.serverChargeStarted==nil and F.serverStuns==0,
         "A server-rejected early Charge was wrongly labelled accepted")
     F:advanceTo(began+2.65) F.renderer(.05) F.motion:step(clock)
@@ -90,6 +93,22 @@ case("early manual boost changes client physics but cannot fabricate a server st
     F:advanceTo(began+3.01) F.renderer(.05)
     check(F:strictContact() and F.serverStuns==1,
         "The model server must retain the original three-second requirement")
+    F:close()
+end)
+
+case("verified native startup animations speed up subtly then restore at wall stop",function()
+    local F=fixture() F:scan()
+    local a=F:begin() F:scan()
+    F:advanceTo(F.state.rushStarted.value+.15) F.renderer(.02) F.motion:step(clock)
+    check(a.nativeStartupTracks==F.nativeTracks,"Native exact factory animation table not bound")
+    check(near(F.nativeTracks.startup.Speed,1.12)
+        and near(F.nativeTracks.transition.Speed,1.12),
+        "Startup/transition track playback was not subtly accelerated")
+    check((a.startupTrackEditCount or 0)==2 and F.nativeValues.STUN_READY_TIME==3,
+        "Animation speed and stock 3s stun readiness became conflated")
+    F:serverStop("wall")
+    check(near(F.nativeTracks.startup.Speed,1) and near(F.nativeTracks.transition.Speed,1),
+        "Matched server stop did not restore the exact original playback speeds")
     F:close()
 end)
 

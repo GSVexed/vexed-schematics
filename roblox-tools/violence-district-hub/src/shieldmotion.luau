@@ -401,11 +401,12 @@ function M.mount(hub)
             applied[key]=did and cfg[key]==value
             if applied[key] then self.lastWritten[key]=value end
         end
-        self.configPatched=on and seconds<3 and applied.STUN_READY_TIME==true
+        -- The native STUN_READY_TIME table remains stock 3s. Only a
+        -- verified Charge guard can have an earlier local boost input.
+        self.configPatched=false
         self.rampTablePatched=fastRamp and applied.RAMP_TIME==true
         self.motionTablePatched=movement and applied.CHARGE_TIME==true
-        if (on and seconds<3 and not self.configPatched)
-            or (fastRamp and not self.rampTablePatched)
+        if (fastRamp and not self.rampTablePatched)
             or (movement and not self.motionTablePatched) then
             self.stage="native config patch incomplete"
         elseif fastRamp and self.liveRampCount>0 then
@@ -415,7 +416,7 @@ function M.mount(hub)
         elseif on and seconds<3 and self.liveGuardCount>0 then
             self.stage="Native Charge gate patched; early server stun unverified"
         else
-            self.stage="Client timing configured; active native values unverified"
+            self.stage="Client manual boost and ramp configured; native readbacks pending"
         end
         if self.profileVerified then self:prepareStart(riot,cfg,now) end
     end
