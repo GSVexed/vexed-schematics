@@ -13,7 +13,8 @@ def main():
     root = Path(__file__).resolve().parents[1]
     program = (root/'tests/rc27_shield_harness.luau').read_text()
     modules = '\n'.join('local '+name+' = (function()\n'+(root/'src'/file).read_text()+'\nend)()'
-                        for name, file in [('ShieldMotion', 'shieldmotion.luau'), ('ShieldSteer', 'shieldsteer.luau')])
+                        for name, file in [('Rules', 'rules.luau'), ('ShieldMotion', 'shieldmotion.luau'),
+                        ('ShieldSteer', 'shieldsteer.luau'), ('ShieldHoming', 'shieldhoming.luau')])
     program = program.replace('-- @MODULES@', modules)
     with tempfile.TemporaryDirectory(prefix='vd-rc27-shield-') as directory:
         path = Path(directory)/'test.luau'
