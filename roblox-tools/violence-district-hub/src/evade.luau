@@ -27,6 +27,13 @@ local function modeHeading(mode,manual,away,phase)
     if mode:sub(1,4)=="spin" then
         return rotate(ax,az,sign*TAU*math.min(math.max(phase,0)/.66,1))
     end
+    if mode:sub(1,10)=="feint-spin" then
+        -- "feint-spin-right" = sell LEFT, then rotate RIGHT; mirror for left.
+        -- Return to outward travel after one circle rather than looping forever.
+        local t=math.max(0,phase)
+        if t<.12 then return rotate(ax,az,-sign*(.45+t*7)) end
+        return rotate(ax,az,sign*(TAU*math.min((t-.12)/.72,1)))
+    end
     if mode:sub(1,5)=="feint" then
         -- Sell one direction briefly, then rotate in the other direction.
         -- Use a bounded 0.11s fake; aim commitment is observational only.
@@ -58,7 +65,7 @@ function Evade.steer(previous,desired,elapsed,maxRadians)
 end
 local MODES={"escape","manual","step-left","step-right","arc-left","arc-right",
     "reverse-left","reverse-right","feint-left","feint-right",
-    "spin-left","spin-right"}
+    "feint-spin-left","feint-spin-right","spin-left","spin-right"}
 -- Short-term, opponent-scoped repetition penalty. It is a bounded tie-breaker,
 -- NOT permission to choose an obstructed route or a high-risk novelty move.
 -- One recorded commitment per manoeuvre; never per planning frame.
@@ -143,7 +150,8 @@ function Evade.choose(ctx, blocked, grounded)
     local lastResort=imminent and (ctx.openEscape~=true)
     local pastMode=type(ctx.previous)=="string" and ctx.previous or ""
     local committedSpin=pastMode:sub(1,4)=="spin" and (ctx.phase or 0)<.62
-    local committedFeint=pastMode:sub(1,5)=="feint" and (ctx.phase or 0)<.31
+    local committedFeint=pastMode:sub(1,5)=="feint"
+        and (ctx.phase or 0)<(pastMode:sub(1,10)=="feint-spin" and .78 or .31)
     -- A feint is not a magic button. Prefer it only when the killer is
     -- tracking the survivor or has shown a consistent turn response.
     local turnReaction=finite(ctx.turnReaction) and math.clamp(ctx.turnReaction,-1,1) or 0
@@ -184,6 +192,10 @@ function Evade.choose(ctx, blocked, grounded)
             if mode:sub(1,5)=="feint" then
                 score+=lastResort and (turnReaction>.20 and -4.0 or -1.2) or 8
                 if not aimed and not committedFeint then score+=3 end
+                if mode:sub(1,10)=="feint-spin" then
+                    -- Longer committed turn requires an actual pressured chase.
+                    score+=lastResort and (turnReaction>.25 and .25 or 2.5) or 10
+                end
             end
             -- Facing matters most when an attack is committed. Its value
             -- remains heuristic; never pretend this is the server hitbox.
@@ -554,8 +566,10 @@ function Evade.mount(hub)
         end
         local lastMode=self.mode
         local previous=now-self.modeAt
-        if lastMode and previous>.75 then
-            if lastMode:sub(1,4)=="spin" then self.spinCooldownAt=now+.65 end
+        if lastMode and previous>(lastMode:sub(1,10)=="feint-spin" and .88 or .75) then
+            if lastMode:sub(1,4)=="spin" or lastMode:sub(1,10)=="feint-spin" then
+                self.spinCooldownAt=now+.65
+            end
             lastMode=nil
         end
         local block,ground=geometry(character,root)
@@ -608,7 +622,8 @@ function Evade.mount(hub)
         self.reason=name
         emit(self.statusText,{mode=name,observedMorph=type(obs.morph)=="string" and obs.morph or "unknown",
             windup=obs.windup,opponentFacing=obs.facing,
-            lastResort360=name:sub(1,4)=="spin",feint=name:sub(1,5)=="feint",
+            lastResort360=name:sub(1,4)=="spin" or name:sub(1,10)=="feint-spin",
+            feint=name:sub(1,5)=="feint",
             turnReaction=obs.turnReaction,obstacleChecks=queries,
             recentJukes=#self.patternHistory})
     end
