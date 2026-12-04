@@ -1,0 +1,59 @@
+{
+  "schema": "VD_IMMUTABLE_RELEASE_V1",
+  "version": "2.0.0-rc.47",
+  "build": "20261204-rc47.1",
+  "universe": 6739698191,
+  "hubCommit": "216290c97f7fc05213be21ae8d4dcb065281c96d",
+  "files": {
+    "hub": {
+      "name": "violence-district-hub-v2.0.0-rc.47.lua",
+      "sha256": "9dcea2a4b314efd358ee1330addc741bfa4826586026014a29885c8e9b04adb0",
+      "bytes": 557754
+    },
+    "bootstrap": {
+      "name": "violence-district-autoexec-v2.0.0-rc.47.lua",
+      "sha256": "43b88fe7da160040c4ce571f1d284a94f51e72fb2a6076909f0c8c6848fb9953",
+      "bytes": 11488
+    }
+  },
+  "compilerCommit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "baselineCommit": "7ab439e1c8a203243acaedb1a86a9862e7641202",
+  "freshJoinsOnly": true,
+  "flashlightRearAnglesExcluded": true,
+  "rollback": {
+    "file": "violence-district-autoexec-v2.0.0-rc.46.lua",
+    "commit": "7ab439e1c8a203243acaedb1a86a9862e7641202",
+    "sha256": "ea57b967212178d6905bed876eff17af5ffa27791f6432c6d6eba0f7f7fbee96"
+  },
+  "liveAcceptance": {
+    "palletNoDamage": false,
+    "auraNoGaps": false,
+    "earlyStunAt1_5s": false,
+    "boostFourSeconds": false,
+    "normalRamPlus7Observed": false,
+    "chargedSpeedPlus5Observed": false,
+    "wallSelfStunShortened": false,
+    "qLeadPhysicalAccuracy": false,
+    "qPostReleaseHandoffLive": false,
+    "leftAltPursuitLiveVerified": false,
+    "leftAltManualHandoffLiveVerified": false,
+    "nativeIndicatorVisualMatch": false,
+    "nativeIndicatorActualServerStunReady": false,
+    "genuineKillerStunUnderThreeSeconds": false,
+    "earlyCarryDropWithoutStun": false,
+    "preAckIndicatorCorrelationLive": false,
+    "physicalNativeRampTwoSecondsObserved": false,
+    "earlyBoostAcceptedByServer": false,
+    "startupAnimationOnePointTwelveSpeedObserved": false,
+    "nativeStunCueStillThreeSecondsLive": false,
+    "extraTravelDistanceComparedWithRc41": false,
+    "physicsReconciliationLiveGain": false,
+    "magicFlashlightSideBlind": false,
+    "magicFlashlightBackBlind": false,
+    "pickupArrivalAccuracyLive": false,
+    "fastVaultDiagonalAcceptance": false,
+    "shieldRelativeControlsLive": false,
+    "earlyPickupCueLive": false,
+    "activatedZombiesOnlyLive": false
+  }
+}
