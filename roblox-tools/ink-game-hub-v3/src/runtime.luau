@@ -1,6 +1,6 @@
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="3.0.0"
+local VERSION="3.0.1"
 local env=type(getgenv)=="function" and getgenv() or _G
 local old=env.VEXED_INK_HUB
 if type(old)=="table" and old.running then
@@ -102,7 +102,7 @@ local function feature(name,fn,...)
 end
 function state.unload()
     if state.unloaded then return end state.unloaded=true state.running=false state.starting=false
-    if type(write)=="function" then pcall(write,"VEXED_INK_HUB_STATE_v3.0.0.txt","stopped") end
+    if type(write)=="function" then pcall(write,"VEXED_INK_HUB_STATE_v3.0.1.txt","stopped") end
     for _,c in ipairs(state.connections) do pcall(function() c:Disconnect() end) end state.connections={}
     for _,object in ipairs({qte,cookie,checks,assists,navigation,visuals,glass}) do if object then pcall(function() object:Destroy() end) end end
     sender:Destroy() restoreCamera()
@@ -295,7 +295,7 @@ local function startup()
     end)
     local queue=env.queue_on_teleport or queue_on_teleport or env.queueonteleport or queueonteleport
     if type(queue)=="function" and type(read)=="function" and type(write)=="function" then
-        local source='if not game:IsLoaded() then game.Loaded:Wait() end; if game.GameId==7008097940 then local e=type(getgenv)=="function" and getgenv() or _G; local r=e.readfile or readfile; local ok,s=pcall(r,"VEXED_INK_HUB_STATE_v3.0.0.txt"); if ok and s=="running" then local a,c=pcall(r,"VEXED_INK_HUB_CODE_v3.0.0.lua"); if a then local f=loadstring(c); if f then f() end end end end'
+        local source='if not game:IsLoaded() then game.Loaded:Wait() end; if game.GameId==7008097940 then local e=type(getgenv)=="function" and getgenv() or _G; local r=e.readfile or readfile; local ok,s=pcall(r,"VEXED_INK_HUB_STATE_v3.0.1.txt"); if ok and s=="running" then local a,c=pcall(r,"VEXED_INK_HUB_CODE_v3.0.1.lua"); if a then local f=loadstring(c); if f then f() end end end end'
         state.teleportContinuation=pcall(queue,source)
     end
     telemetry:record("hub","started",{version=VERSION,teleport=state.teleportContinuation==true})

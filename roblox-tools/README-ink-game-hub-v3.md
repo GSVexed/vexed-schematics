@@ -1,4 +1,4 @@
-# Vexed Ink hub v3.0.0
+# Vexed Ink hub v3.0.1
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/ink-game-hub.lua"))()
@@ -7,6 +7,8 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schemat
 Run once in the lobby. **Right Shift** toggles the menu. **End** unloads. Close the menu during automatic cookie tracing so pointer input belongs to the cookie. No practice session is required; normal matches can supply live diagnostics.
 
 Compilation and the offline regression suite pass. The new round adapters still need their first normal-match validation. Mock tests establish implemented behavior, not successful server acceptance in every mode or update.
+
+V3.0.1 also removes an unnecessary helper redefinition when resolving object parts.
 
 ## V3 changes (4 December 2026)
 
@@ -64,7 +66,7 @@ Recent history carries across teleport segments, so returning to the lobby does 
 
 ```bash
 python roblox-tools/ink-game-hub-v3/build.py
-luau-compile roblox-tools/ink-game-hub-v3.0.0.lua >/dev/null
+luau-compile roblox-tools/ink-game-hub-v3.0.1.lua >/dev/null
 python roblox-tools/ink-game-hub-v3/tests/run_tests.py --luau /path/to/luau
 ```
 

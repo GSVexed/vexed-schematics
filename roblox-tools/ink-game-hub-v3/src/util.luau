@@ -40,11 +40,7 @@ end
 function U.part(object)
     if not object then return nil end
     if object:IsA("BasePart") then return object end
-    function U.set(object,key,value)
-    if object[key]~=value then object[key]=value return true end
-    return false
-end
-return U.get(object,"PrimaryPart") or object:FindFirstChildWhichIsA("BasePart",true)
+    return U.get(object,"PrimaryPart") or object:FindFirstChildWhichIsA("BasePart",true)
 end
 function U.number(text)
     if type(text)=="number" then return text end

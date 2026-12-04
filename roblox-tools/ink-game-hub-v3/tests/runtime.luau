@@ -1,7 +1,7 @@
 local k=fixture()
 local state=k:load(BUNDLE)
 assert(state and state.running,"Complete hub failed startup: "..table.concat(k.warnings," | "))
-assert(state.ui.open and #k.queued==1 and k.files['VEXED_INK_HUB_STATE_v3.0.0.txt']=='running')
+assert(state.ui.open and #k.queued==1 and k.files['VEXED_INK_HUB_STATE_v3.0.1.txt']=='running')
 assert(k:load(BUNDLE)==state and #k.queued==1,"Duplicate load created another UI or queue")
 k.services.UserInputService.InputBegan:Fire({KeyCode=k.enum.KeyCode.RightShift})
 assert(not state.ui.open and k.services.UserInputService.MouseIconEnabled==false,"Menu did not restore the cursor")
@@ -21,7 +21,7 @@ k:advance(0.05)
 assert(not state.sender.held.E,"Normal key release was lost")
 state.unload()
 assert(not state.running and k.player.CameraMaxZoomDistance==40 and k.camera.FieldOfView==70,"Unload did not restore owned camera changes")
-assert(k.files['VEXED_INK_HUB_STATE_v3.0.0.txt']=='stopped')
+assert(k.files['VEXED_INK_HUB_STATE_v3.0.1.txt']=='stopped')
 assert(not next(state.sender.held))
 for _,c in ipairs(k.services.RunService.RenderStepped.handlers) do assert(not c.Connected,"Render listener leaked") end
 k:load(k.queued[1])
@@ -43,7 +43,7 @@ legacy.env.VEXED_INK_CAPTURE={running=true,stop=function() stops+=1 end}
 local otherRecorder={running=true}
 legacy.env.OtherRecorder=otherRecorder
 local upgraded=legacy:load(BUNDLE)
-assert(upgraded and upgraded.running and upgraded.version=="3.0.0" and stops==1 and upgraded.legacyCollectorStopped)
+assert(upgraded and upgraded.running and upgraded.version=="3.0.1" and stops==1 and upgraded.legacyCollectorStopped)
 assert(otherRecorder.running,"Startup stopped an unrelated recorder")
 upgraded.unload()
 print("PASS: v3 stops only its own older collector through the existing stop method.")

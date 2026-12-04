@@ -6,7 +6,7 @@ def literal(text):
     assert ']================]' not in text
     return '[================['+text+']================]'
 prefix='local fixture=assert(loadstring('+literal((root/'tests/mock.luau').read_text())+'))()\n'
-bundle=(root.parent/'ink-game-hub-v3.0.0.lua').read_text()
+bundle=(root.parent/'ink-game-hub-v3.0.1.lua').read_text()
 sources={x.stem:x.read_text() for x in (root/'src').glob('*.luau')}
 prefix+='local BUNDLE='+literal(bundle)+'\n'
 prefix+='local LEGACY_CHECKS='+literal((root.parent/'ink-game-hub-v2/src/checks.luau').read_text())+'\n'
