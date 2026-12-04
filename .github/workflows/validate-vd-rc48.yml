@@ -1,7 +1,7 @@
 name: VD rc48 fixed-direction A/D shield steering release
 on:
   push:
-    branches: ['vd-rc48-crouch-hold-20261204']
+    branches: ['vd-rc48-character-left-right-20261204']
     paths:
       - 'roblox-tools/violence-district-hub/src/**'
       - 'roblox-tools/violence-district-hub/build.py'
@@ -105,7 +105,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          git push origin "HEAD:refs/heads/vd-rc48-crouch-hold-20261204"
+          git push origin "HEAD:refs/heads/vd-rc48-character-left-right-20261204"
           commit="$(git rev-parse HEAD)"
           tag='vd-v2.0.0-rc.48'
           if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
