@@ -36,17 +36,24 @@ function Sender:allowed(owner,key)
 end
 function Sender:_event(key,down,backend)
     if down and backend=="native" and not self.focusVerified then return false end
-    if key=="Mouse1" then
-        self.expectedButton={down=down,untilTime=os.clock()+0.15}
+    if key=="Mouse1" or key=="Mouse2" then
+        local second=key=="Mouse2"
+        if not second then self.expectedButton={down=down,untilTime=os.clock()+0.15} end
         if backend=="virtual" then
             local p=self.input:GetMouseLocation()
-            return dispatch(self,function() self.manager:SendMouseButtonEvent(p.X,p.Y,0,down,self.game,0) end)
+            return dispatch(self,function() self.manager:SendMouseButtonEvent(p.X,p.Y,second and 1 or 0,down,self.game,0) end)
         end
-        local fn=down and (self.env.mouse1press or mouse1press) or (self.env.mouse1release or mouse1release)
+        local press,release
+        if second then press=self.env.mouse2press or mouse2press release=self.env.mouse2release or mouse2release
+        else press=self.env.mouse1press or mouse1press release=self.env.mouse1release or mouse1release end
+        if down and (type(press)~="function" or type(release)~="function") then return false end
+        local fn=down and press or release
         return type(fn)=="function" and dispatch(self,fn)
     end
     if backend=="virtual" then return dispatch(self,function() self.manager:SendKeyEvent(down,Enum.KeyCode[key],false,self.game) end) end
-    local fn=down and (self.env.keypress or keypress) or (self.env.keyrelease or keyrelease)
+    local press,release=self.env.keypress or keypress,self.env.keyrelease or keyrelease
+    if down and (type(press)~="function" or type(release)~="function") then return false end
+    local fn=down and press or release
     return type(fn)=="function" and VK[key] and dispatch(self,fn,VK[key])
 end
 function Sender:release(key)
@@ -54,6 +61,7 @@ function Sender:release(key)
     if not row then return true end
     local ok=self:_event(key,false,row.backend)
     if ok then
+        if row.releasePending and self.telemetry then self.telemetry:record(row.owner,"release_recovered",{key=key,retries=row.retries or 0}) end
         self.held[key]=nil
         if self.lastError=="Input release pending" then
             local pending=false for _,other in pairs(self.held) do if other.releasePending then pending=true end end
@@ -73,18 +81,19 @@ function Sender:releaseOwner(owner)
     if self.mouseOwner==owner then self.mouseOwner=nil end
 end
 function Sender:down(owner,key,lease)
-    if not self:allowed(owner,key) or not (VK[key] or PADS[key] or key=="Mouse1") then return false end
+    if not self:allowed(owner,key) or not (VK[key] or PADS[key] or key=="Mouse1" or key=="Mouse2") then return false end
     local old=self.held[key]
     if old then
         if old.owner~=owner or old.releasePending then return false end
         old.expires=os.clock()+(lease or 0.12) return true
     end
-    if key=="Mouse1" then
-        if self.input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then return false end
+    if key=="Mouse1" or key=="Mouse2" then
+        local button=key=="Mouse2" and Enum.UserInputType.MouseButton2 or Enum.UserInputType.MouseButton1
+        if self.input:IsMouseButtonPressed(button) then return false end
     elseif self.input:IsKeyDown(Enum.KeyCode[key]) then return false end
     local backend=self.manager and "virtual" or "native"
     local ok=self:_event(key,true,backend)
-    if not ok and backend=="virtual" and (VK[key] or key=="Mouse1") then backend="native" ok=self:_event(key,true,backend) end
+    if not ok and backend=="virtual" and (VK[key] or key=="Mouse1" or key=="Mouse2") then backend="native" ok=self:_event(key,true,backend) end
     if not ok then
         self.lastError="Input backend unavailable" self.blockedUntil[key]=os.clock()+0.15
         if self.telemetry and os.clock()-(self.lastFailure[owner] or -10)>2 then

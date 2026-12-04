@@ -1,4 +1,4 @@
-# Vexed Ink hub v3.1.0
+# Vexed Ink hub v3.1.1
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/ink-game-hub.lua"))()
@@ -7,6 +7,16 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schemat
 Run once in the lobby. **Right Shift** toggles the menu. **End** unloads. Close the menu during automatic cookie tracing so pointer input belongs to the cookie. No practice session is required; normal matches can supply live diagnostics.
 
 Compilation and the offline regression suite pass. The new round adapters still need their first normal-match validation. Mock tests establish implemented behavior, not successful server acceptance in every mode or update.
+
+## V3.1.1 delayed-input fix
+
+The old anti-idle handler used `VirtualUser:CaptureController()` and a separate right-button down/delayed-up pair. That pair bypassed the hub's input ownership, unload cleanup and release retry handling. A transient key-up exception was swallowed, leaving an untracked button held. A regression fixture reproduces that defect in the retained v3.1.0 bundle.
+
+The replacement sends a short, owned right-button pulse through the normal input manager. Focus/typing/menu/camera gates remain. A physical right-button hold is respected. Release is independent of the captured camera and remains tracked across backend failures, focus loss and unload. Native fallback requires both press and release functions; an absent right-button function cannot accidentally select the left-button function. Anti-idle remains available. These tests establish input lifecycle behavior, not that this defect caused every reported game hang or that every executor's synthetic input resets the idle timer.
+
+Startup emits one `[VEXED INK BOOT]` version marker. With diagnostics enabled, anti-idle emits small `[VEXED INK TRACE]` begin/outcome markers for post-hang correlation. They contain no names, chat, credentials or native game code. In-memory decision events remain bounded.
+
+The owned autoexec bootstrap keeps its v1 ownership header and moves to protocol 1.1. It cache-busts the stable-alias request and checks the declared release before executing it. A stale alias falls back directly to the known v3.1.1 core, without first running the old alias. It still makes zero requests in other universes, suppresses duplicate invocations within a job and resumes on a new job. Installation replaces only the recognized owned Ink autoexec file and preserves backups.
 
 ## V3.1 stability changes (4 December 2026)
 
@@ -43,7 +53,7 @@ These changes reduce this hub's work. They do not establish that every stall com
 | Combat awareness | Nearby-player guidance in relevant rounds and cooldowns from native item attributes. No automatic dodge/block or damage prediction is claimed. |
 | Camera | Zoom and optional FOV yield to scripted cameras, including cookie scenes. Restores values still owned by the hub on unload. |
 | Display | Draggable/scalable menu, saved position, per-feature statuses, compact round display, local preferences and explicit OFF controls. |
-| Anti-idle | Pauses during typing, interactions, menu use, loss of focus and scripted cameras. |
+| Anti-idle | Owned right-button pulse with release retries; pauses during typing, interactions, menu use, loss of focus and scripted cameras. |
 
 Predictive rope jumping and the reactive red-light brake are **OFF by default**. Rope prediction extrapolates a recognized native part and only acts while grounded in the native rope zone; collision prediction is experimental. The brake holds movement input after red, which does not establish that momentum, knockback or server movement checks have stopped.
 
@@ -65,7 +75,7 @@ Recent history carries across teleport segments, so returning to the lobby does 
 
 ```bash
 python roblox-tools/ink-game-hub-v3/build.py
-luau-compile roblox-tools/ink-game-hub-v3.1.0.lua >/dev/null
+luau-compile roblox-tools/ink-game-hub-v3.1.1.lua >/dev/null
 python roblox-tools/ink-game-hub-v3/tests/run_tests.py --luau /path/to/luau
 ```
 

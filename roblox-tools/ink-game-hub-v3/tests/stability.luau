@@ -7,7 +7,7 @@ local unloaded={running=false}
 k.env.VEXED_INK_BOOT={job=k.game.JobId,hub=unloaded}
 k.env.VEXED_INK_CAPTURE={running=false,version="1.0.1"}
 local h=k:load(BUNDLE)
-assert(h and h.running and h.version=="3.1.0")
+assert(h and h.running and h.version=="3.1.1")
 assert(k.env.VEXED_INK_BOOT.hub==h,"Bootstrap retained an unloaded hub")
 assert(k.env.VEXED_INK_CAPTURE==nil and h.legacyCollectorReleased,"Finished collector retained its closure graph")
 local writes=#(k.writes or {})

@@ -27,7 +27,7 @@ local recovered=Telemetry.new(k.env,k.services.HttpService,"2.0.0")
 assert(recovered.sequence==1512 and recovered.segment==2,"Invalid primary checkpoint did not recover from backup")
 print("PASS: bounded decisions/layout snapshots, cross-teleport history, backup recovery and diagnostics OFF behavior.")
 -- A slow filesystem call must not overlap another write or discard intervening events.
-local concurrent=Telemetry.new(k.env,k.services.HttpService,"3.1.0")
+local concurrent=Telemetry.new(k.env,k.services.HttpService,"3.1.1")
 concurrent:record("hub","before_write",{})
 local paused,writeCalls=false,0
 k.env.writefile=function(name,bytes)

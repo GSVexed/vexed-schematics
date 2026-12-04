@@ -1,6 +1,6 @@
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="3.1.0"
+local VERSION="3.1.1"
 local env=type(getgenv)=="function" and getgenv() or _G
 local old=env.VEXED_INK_HUB
 if type(old)=="table" and old.running then
@@ -339,12 +339,32 @@ local function startup()
             end)
         end
     end)
-    on(player.Idled,function()
-        if not config.antiidle or Input:GetFocusedTextBox() or qte.busy or cookie.holding or ui.open or not sender.focused then return end
-        feature("antiidle",function()
-            local camera=World.CurrentCamera if not camera or camera.CameraType~=Enum.CameraType.Custom then return end
-            local virtual=game:GetService("VirtualUser") virtual:CaptureController() virtual:Button2Down(Vector2.zero,camera.CFrame)
-            task.delay(0.08,function() pcall(function() virtual:Button2Up(Vector2.zero,camera.CFrame) end) end)
+    on(player.Idled,function(idleSeconds)
+        state.idleEvents=(state.idleEvents or 0)+1
+        if not state.running or not config.antiidle or Input:GetFocusedTextBox() or qte.busy or cookie.holding or ui.open or not sender.focused then return end
+        local camera=World.CurrentCamera
+        if not camera or camera.CameraType~=Enum.CameraType.Custom then return end
+        if sender.held.Mouse2 then return end
+        local started=os.clock()
+        state.idlePhase="dispatching"
+        telemetry:record("antiidle","dispatch_started",{idle_seconds=U.finite(idleSeconds) and idleSeconds or 0})
+        if config.diagnostics then print("[VEXED INK TRACE] antiidle_begin") end
+        local previousError=sender.lastError
+        local ran,sent=feature("antiidle",sender.pulse,sender,"antiidle","Mouse2")
+        if not ran or not sent then
+            state.idlePhase="skipped" state.statuses.antiidle="Idle input skipped · backend or physical input unavailable"
+            if sender.lastError=="Input backend unavailable" then sender.lastError=previousError end
+            telemetry:record("antiidle","input_skipped",{duration_ms=(os.clock()-started)*1000})
+            if config.diagnostics then print("[VEXED INK TRACE] antiidle_skipped") end
+            return
+        end
+        state.idlePhase="held" state.statuses.antiidle="Idle input sent · release tracked"
+        task.delay(0.06,function()
+            local held=sender.held.Mouse2
+            local released=not held or held.owner~="antiidle"
+            state.idlePhase=released and "released" or "release_pending"
+            telemetry:record("antiidle",released and "released" or "release_pending",{duration_ms=(os.clock()-started)*1000})
+            if config.diagnostics then print("[VEXED INK TRACE] antiidle_"..state.idlePhase) end
         end)
     end)
     local queue=env.queue_on_teleport or queue_on_teleport or env.queueonteleport or queueonteleport
@@ -353,6 +373,7 @@ local function startup()
         state.teleportContinuation=pcall(queue,source)
     end
     telemetry:record("hub","started",{version=VERSION,teleport=state.teleportContinuation==true})
+    print("[VEXED INK BOOT] version="..VERSION.." status=running")
 end
 local ok,reason=pcall(startup)
 if not ok then state.unload() if env.VEXED_INK_HUB==state then env.VEXED_INK_HUB=nil end warn("[INK] Startup stopped cleanly: "..tostring(reason)) return nil end

@@ -119,7 +119,7 @@ local function fixture()
     function methods:Destroy() for _,o in ipairs(self:GetChildren()) do o:Destroy() end self.Parent=nil self.props.destroyed=true end
     function methods:GetFocusedTextBox() return kit.focused end
     function methods:IsKeyDown(key) return kit.physical[key.Name]==true end
-    function methods:IsMouseButtonPressed() return kit.physical.Mouse1==true end
+    function methods:IsMouseButtonPressed(button) return kit.physical[button.Name=="MouseButton2" and "Mouse2" or "Mouse1"]==true end
     function methods:GetMouseLocation() return vector(kit.mouse.X,kit.mouse.Y) end
     function methods:GetServerTimeNow() return kit.clock end
     function methods:Move(v) self.props.lastMove=v end
@@ -167,7 +167,12 @@ local function fixture()
         kit.events[#kit.events+1]={key=key.Name,down=down,t=kit.clock}
     end
     function services.VirtualInputManager:SendMouseMoveEvent(x,y) kit.mouse.X=x kit.mouse.Y=y kit.events[#kit.events+1]={move=true,x=x,y=y} end
-    function services.VirtualInputManager:SendMouseButtonEvent(_,_,_,down) kit.mouseDown=down kit.events[#kit.events+1]={key="Mouse1",down=down,t=kit.clock} end
+    function services.VirtualInputManager:SendMouseButtonEvent(_,_,button,down)
+        if kit.failDown and down or kit.failUp and not down then error("Transient mouse backend failure") end
+        local key=button==1 and "Mouse2" or "Mouse1"
+        if button==1 then kit.mouse2Down=down else kit.mouseDown=down end
+        kit.events[#kit.events+1]={key=key,down=down,t=kit.clock}
+    end
     local env=setmetatable({game=game,Enum=enum,Instance={new=function(class) return object(class,class) end},
         Color3={new=function(r,g,b) return {R=r,G=g,B=b} end,fromRGB=function(r,g,b) return {R=r/255,G=g/255,B=b/255} end},
         UDim={new=function(a,b) return {Scale=a,Offset=b} end},UDim2={new=dim,fromOffset=function(x,y) return dim(0,x,0,y) end,fromScale=function(x,y) return dim(x,0,y,0) end},
@@ -179,7 +184,7 @@ local function fixture()
             kit.writes=kit.writes or {} kit.writes[#kit.writes+1]={name=name,bytes=#value,phase=kit.phase}
             kit.files[name]=value
         end,
-        queue_on_teleport=function(source) kit.queued[#kit.queued+1]=source end,warn=function(message) kit.warnings[#kit.warnings+1]=message end,
+        print=function(message) kit.prints=kit.prints or {} kit.prints[#kit.prints+1]=tostring(message) end,queue_on_teleport=function(source) kit.queued[#kit.queued+1]=source end,warn=function(message) kit.warnings[#kit.warnings+1]=message end,
         typeof=function(v) if type(v)=="table" and v.props then return "Instance" end return type(v) end,
     }, {__index=getfenv()})
     env.getgenv=function() return env end
