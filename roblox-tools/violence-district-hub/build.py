@@ -1,11 +1,11 @@
-"""Deterministically build the complete rc47 hub and immutable verified bootstrap."""
+"""Deterministically build the complete rc48 hub and immutable verified bootstrap."""
 from pathlib import Path
 import argparse
 import hashlib
 import re
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '2.0.0-rc.47'
+VERSION = '2.0.0-rc.48'
 MODULES = (
     ('config', 'Config'), ('scope', 'Scope'), ('rules', 'Rules'),
     ('bootstrap', 'Bootstrap'), ('recorder', 'Recorder'), ('inputs', 'Inputs'),
