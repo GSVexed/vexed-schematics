@@ -9,6 +9,7 @@ prefix='local fixture=assert(loadstring('+literal((root/'tests/mock.luau').read_
 bundle=(root.parent/'ink-game-hub-v2.0.0.lua').read_text()
 sources={x.stem:x.read_text() for x in (root/'src').glob('*.luau')}
 prefix+='local BUNDLE='+literal(bundle)+'\n'
+prefix+='local AUTOEXEC='+literal((root.parent/'ink-game-autoexec-v1.lua').read_text())+'\n'
 prefix+='local SOURCES={'+','.join('['+repr(k)+']='+literal(v) for k,v in sources.items())+'}\n'
 tests=[x for x in sorted((root/'tests').glob('*.luau')) if x.name!='mock.luau']
 with tempfile.TemporaryDirectory(prefix='ink-v2-tests-') as directory:
