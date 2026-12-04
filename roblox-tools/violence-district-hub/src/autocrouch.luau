@@ -1,13 +1,16 @@
--- VD rc27 - Abysswalker-only Dark Severance crouch with shared input ownership.
+-- VD rc47 - Abysswalker-only Dark Severance crouch with shared input ownership.
 -- Research provenance: validated VD v11007 client capture observed animation
 -- 100014992013740 -> SlashHitAt ~0.79s later and SlashPalletBreakAt ~0.78s.
 -- This code does not change Roblox hitboxes, player attributes, or server logic.
 local M={}
-M.version="1.1.0-rc27"
+M.version="1.2.1-rc47"
 local ANIM_ID="100014992013740"
 local ARM_PHASE=.24       -- Before recorded 0.78-0.79s slash impact.
 local NEAR_PHASE=.08      -- Faster reaction when the killer is already very close.
-local RELEASE_PHASE=1.24  -- Recorded impact + roughly 0.45s safety margin.
+local RELEASE_PHASE=1.50  -- Conservative candidate; last server damage frame is unexposed.
+local MIN_HOLD=.90
+local MARKER_QUIET=.40
+local STOP_QUIET=.35
 local TOO_LATE_PHASE=1.01
 local DANGER_RADIUS=54
 local KEY="LeftControl"   -- User crouch binding: Left Ctrl (not C).
@@ -50,9 +53,8 @@ function M.shouldDuck(morph,assetId,phase,distance,forward,activeRound)
     return distance<=projected
 end
 function M.safeToStand(phase,interrupted,markerAgo)
-    if interrupted then return true end
     if not finite(phase) or phase<RELEASE_PHASE then return false end
-    if finite(markerAgo) and markerAgo<.22 then return false end
+    if finite(markerAgo) and markerAgo<MARKER_QUIET then return false end
     return true
 end
 function M.mount(hub)
@@ -65,7 +67,8 @@ function M.mount(hub)
         cleanupAt=nil,resetPulseAt=nil,lastPhase=nil,startAt=nil,
         inputMode="unavailable",pressInput=nil,releaseInput=nil,
         lastLog="",lastDecision="waiting",lastAttemptAt=-100,
-        stats={detected=0,attempted=0,crouched=0,released=0,
+        scope=ownerScope,moduleVersion=M.version,retired=setmetatable({},{__mode="k"}),
+        stats={detected=0,attempted=0,crouched=0,released=0,ackDelayed=0,
             late=0,manual=0,unsupported=0,damageWhileCrouched=0,
             interrupted=0,keyRetries=0,otherKillersSkipped=0}
     }
@@ -131,28 +134,43 @@ function M.mount(hub)
         if self.startedByHub then
             local duration=self.startAt and now-self.startAt or 0
             record("release",{reason=reason,after=duration,verified=self.ownAck,
-                phase=self.lastPhase,input=self.inputMode},true)
+                phase=self.lastPhase,input=self.inputMode,
+                sinceCue=self.cueOriginAt and now-self.cueOriginAt,
+                sinceTrackStop=self.trackStoppedAt and now-self.trackStoppedAt,
+                sinceHit=self.serverHitAt and now-self.serverHitAt,moduleVersion=M.version},true)
             self.stats.released+=1
-            if self.ownAck and (reason=="slash-phase-complete" or reason=="attack-interrupted") then
+            if self.ownAck and (reason=="slash-phase-complete" or reason=="attack-interrupted" or reason=="native-recovery-complete" or reason=="strike-window-complete") then
                 -- Only a completed owned duck may request a toggle-mode reset.
                 self.resetPulseAt=now+.26
                 self.resetPulseCharacter=self.crouchCharacter
             else self.resetPulseAt=nil self.resetPulseCharacter=nil end
         end
         self.startedByHub,self.ownAck=false,false
+        if self.track and (reason=="native-recovery-complete" or reason=="strike-window-complete" or reason=="failsafe-timeout") then self.retired[self.track]=true end
         self.startAt=nil
         self.cleanupAt=nil
+        self.holdUntil,self.ackDeadline,self.ackDelayed=nil,nil,nil
         self.lastPhase=nil
         self.lastDecision=reason or "idle"
         self.lastAttemptAt=now
     end
-    local function attachAttack(track)
+    local function attachAttack(track,played)
         if not track or not M.attackIsDarkSeverance("Abysswalker",attackId(track)) then return end
-        if self.track==track and not self.trackStoppedAt then return end
+        if played then self.retired[track]=nil elseif self.retired[track] then return end
+        if self.track==track and not self.trackStoppedAt and not played then return end
         self.track=track
         self.trackStartedAt=os.clock()
+        local phase=finite(track.TimePosition) and math.max(0,track.TimePosition) or 0
+        local speed=finite(track.Speed) and track.Speed>0 and track.Speed or 1
+        self.cueOriginAt=self.trackStartedAt-math.min(.5,phase/math.clamp(speed,.25,4))
+        self.cueClockReliable=played==true or phase<=.1
         self.trackStoppedAt=nil
         self.serverHitAt=nil
+        if self.startedByHub then
+            self.holdUntil=math.max(self.holdUntil or 0,self.cueOriginAt+RELEASE_PHASE+(self.holdGrace or .08))
+            self.cleanupAt=math.min((self.startAt or self.trackStartedAt)+6,self.trackStartedAt+4)
+            if self.actionLease then self.actionLease.untilAt=self.cleanupAt end
+        end
         self.stats.detected+=1
         self.lastDecision="native Dark Severance animation detected"
         record("cue",{source="replicated-AnimationTrack",
@@ -163,6 +181,10 @@ function M.mount(hub)
         watch:connect(track.Stopped,function()
             if self.track==track then
                 self.trackStoppedAt=os.clock()
+                self.retired[track]=true
+                if self.startedByHub then
+                    self.holdUntil=math.max(self.holdUntil or 0,self.trackStoppedAt+STOP_QUIET+(self.ping or 0))
+                end
                 self.stats.interrupted+=1
                 record("track-stop",{phase=track.TimePosition},false)
             end
@@ -173,7 +195,7 @@ function M.mount(hub)
         if self.trackScope then self.trackScope:destroy() self.trackScope=nil end
         if self.targetScope then self.targetScope:destroy() self.targetScope=nil end
         self.target,self.killer,self.track,self.animator=nil,nil,nil,nil
-        self.trackStartedAt,self.trackStoppedAt,self.serverHitAt=nil,nil,nil
+        self.trackStartedAt,self.trackStoppedAt,self.serverHitAt,self.cueOriginAt=nil,nil,nil,nil
     end
     local function locateKiller()
         for _,player in ipairs(S.Players:GetPlayers()) do
@@ -202,6 +224,9 @@ function M.mount(hub)
         local function hitFlag()
             if self.target~=character then return end
             self.serverHitAt=os.clock()
+            if self.startedByHub then
+                self.holdUntil=math.max(self.holdUntil or 0,self.serverHitAt+MARKER_QUIET+(self.ping or 0))
+            end
             record("slash-hit",{source="replicated-SlashHitAt",
                 crouched=self.startedByHub and self.ownAck,phase=self.lastPhase},true)
         end
@@ -213,7 +238,7 @@ function M.mount(hub)
             return
         end
         self.animator=animator
-        watcher:connect(animator.AnimationPlayed,attachAttack)
+        watcher:connect(animator.AnimationPlayed,function(track) attachAttack(track,true) end)
         local ok,active=pcall(animator.GetPlayingAnimationTracks,animator)
         if ok and type(active)=="table" then
             for _,track in ipairs(active) do
@@ -231,7 +256,7 @@ function M.mount(hub)
         local track=self.track
         if not t or not char or not ownRoot or not killerRoot or not track then return nil end
         if t:GetAttribute("MorphedKiller")~="Abysswalker" then return nil end
-        if self.trackStoppedAt or track.IsPlaying==false or (finite(track.Speed) and track.Speed<=0) then return nil end
+        if self.retired[track] or self.trackStoppedAt or track.IsPlaying==false or (finite(track.Speed) and track.Speed<=0) then return nil end
         local age=track.TimePosition
         if not finite(age) then return nil end
         local offset=ownRoot.Position-killerRoot.Position
@@ -266,6 +291,12 @@ function M.mount(hub)
         self.actionLease={kind="abyssCrouch",untilAt=now+4}
         hub.actionOwner=self.actionLease
         self.startAt=now
+        local ok,ping=pcall(hub.player.GetNetworkPing,hub.player)
+        self.ping=ok and finite(ping) and math.clamp(ping,0,.25) or .06
+        self.holdGrace=.08+math.min(.4,self.ping*2)
+        self.holdUntil=math.max(now+MIN_HOLD,self.cueOriginAt and self.cueOriginAt+RELEASE_PHASE+self.holdGrace or now+RELEASE_PHASE)
+        self.ackDeadline=now+.65+math.min(.35,self.ping*2)
+        self.ackDelayed=false
         self.crouchCharacter=char
         self.lastPhase=data.phase
         self.cleanupAt=now+4
@@ -311,6 +342,11 @@ function M.mount(hub)
             elseif self.target and not self.targetScope then bindTarget(killer,character) end
         end
         if not self.target then return end
+        if self.startedByHub and self.track and not self.trackStoppedAt and self.track.IsPlaying==false then
+            self.trackStoppedAt=now self.retired[self.track]=true
+            self.holdUntil=math.max(self.holdUntil or 0,now+STOP_QUIET+(self.ping or 0))
+            record("track-stop",{phase=self.track.TimePosition,source="playing-state-backfill"},false)
+        end
         if not self.animator and self.target then
             local human=self.target:FindFirstChildOfClass("Humanoid")
             local animator=human and human:FindFirstChildOfClass("Animator")
@@ -342,17 +378,28 @@ function M.mount(hub)
                 self.lastDecision="server crouch state observed"
                 record("ack",{delay=now-self.startAt,phase=risk and risk.phase,source="Crouchingserver"},true)
             end
-            if not self.ownAck and now-(self.startAt or now)>.32 then
-                self:finish("crouch-not-acknowledged")
-                return
+            if not self.ownAck and not self.ackDelayed and now>=(self.ackDeadline or now+1) then
+                self.ackDelayed=true self.stats.ackDelayed+=1
+                record("ack-delayed",{after=now-(self.startAt or now),phase=risk and risk.phase,
+                    holdingThroughSafetyWindow=true},true)
             end
             if risk then self.lastPhase=risk.phase end
             local phase=risk and risk.phase or self.lastPhase
+            if self.trackStoppedAt and self.cueOriginAt then
+                -- Stopped is not a server cancellation receipt. Continue the
+                -- real-time safety window even if the track resets to zero.
+                phase=math.max(finite(phase) and phase or 0,now-self.cueOriginAt)
+            end
             local markerAgo=self.serverHitAt and now-self.serverHitAt or nil
             local interrupted=self.trackStoppedAt~=nil
-            if M.safeToStand(phase,interrupted,markerAgo) then
-                if interrupted and now-self.trackStoppedAt<.12 then return end
-                self:finish(interrupted and "attack-interrupted" or "slash-phase-complete")
+            -- Captured native client: .8s windup, slash request, .2s wait,
+            -- then a separate recovery loop. Its last server damage frame
+            -- remains unexposed. A reliable cue can use the bounded strike
+            -- estimate; a late/uncertain cue waits for native recovery instead.
+            local strikeEstimate=risk and (self.cueClockReliable or self.serverHitAt~=nil)
+            if (interrupted or strikeEstimate) and M.safeToStand(phase,interrupted,markerAgo)
+                and now>=(self.holdUntil or math.huge) then
+                self:finish(interrupted and "native-recovery-complete" or "strike-window-complete")
                 return
             end
             if self.cleanupAt and now>=self.cleanupAt then
@@ -412,6 +459,10 @@ function M.mount(hub)
             mode=self.inputMode,phase=self.lastPhase,
             state=self.lastDecision,crouchAcknowledged=self.ownAck,stats=self.stats,
             releaseAfterPhase=RELEASE_PHASE,
+            moduleVersion=M.version,minimumHoldSeconds=MIN_HOLD,
+            releasePolicy="strike estimate when cue is reliable; native-recovery fallback otherwise",
+            cueClockReliable=self.cueClockReliable==true,stopRecoverySeconds=STOP_QUIET,maximumHoldSeconds=4,
+            holdRemaining=self.holdUntil and math.max(0,self.holdUntil-os.clock()) or 0,
             caveat="Server-exact end of damage frames remains unverified"
         }
     end
