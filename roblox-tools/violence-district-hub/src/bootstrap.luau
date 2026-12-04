@@ -1,7 +1,7 @@
 local Bootstrap={}
 Bootstrap.template=[====[
 -- Vexed Violence District bootstrap v2 (owned autoexec file).
--- rc.42: immutable source, SHA-256 checked before execution, VD universe only.
+-- rc.43: immutable source, SHA-256 checked before execution, VD universe only.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 6739698191 then return end
 local env=type(getgenv)=="function" and getgenv() or _G
@@ -10,7 +10,7 @@ if type(old)=="table" and old.job==game.JobId
     and (old.loading or old.unloaded or (old.hub and old.hub.active)) then return end
 local state={job=game.JobId,loading=true,unloaded=false}
 env.VEXED_VD_BOOT=state
-local release={ref="@COMMIT@",sha256="@HASH@",version="2.0.0-rc.42"}
+local release={ref="@COMMIT@",sha256="@HASH@",version="2.0.0-rc.43"}
 local sha256=(function()
 -- SHA-256, FIPS 180-4. Used once before executing a pinned download.
 local function sha256(message)
@@ -68,21 +68,21 @@ end)()
 for attempt=1,3 do
     if state.unloaded then break end
     local ok,body=pcall(function()
-        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..release.ref.."/roblox-tools/violence-district-hub-v2.0.0-rc.42.lua")
+        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..release.ref.."/roblox-tools/violence-district-hub-v2.0.0-rc.43.lua")
     end)
     if ok and type(body)=="string" and #body<=1048576 then
         if sha256(body)~=release.sha256 then
             warn("[VD HUB] Integrity check failed; downloaded code was not executed.") break
         end
-        if not body:sub(1,64):find("Violence District Hub 2.0.0-rc.42",1,true) then
+        if not body:sub(1,64):find("Violence District Hub 2.0.0-rc.43",1,true) then
             warn("[VD HUB] Unexpected release identity; code was not executed.") break
         end
-        local chunk,err=loadstring(body,"VexedVD-rc42")
+        local chunk,err=loadstring(body,"VexedVD-rc43")
         if not chunk then warn("[VD HUB] Release did not compile: "..tostring(err)) break end
         env.VEXED_VD_RELEASE=release
         local ran,result=pcall(chunk)
         if ran and type(result)=="table" and result.active then state.hub=result
-        else warn("[VD HUB] Startup failed. rc33 rollback remains available; no automatic re-execution.") end
+        else warn("[VD HUB] Startup failed. rc42 rollback remains available; no automatic re-execution.") end
         break
     end
     if attempt<3 then task.wait(attempt) end
@@ -93,7 +93,7 @@ function Bootstrap.make(release)
     if type(release)~="table" or type(release.ref)~="string" or #release.ref~=40
         or not release.ref:match("^[0-9a-f]+$") or type(release.sha256)~="string"
         or #release.sha256~=64 or not release.sha256:match("^[0-9a-f]+$")
-        or release.version~="2.0.0-rc.42" then return nil end
+        or release.version~="2.0.0-rc.43" then return nil end
     return (Bootstrap.template:gsub("@COMMIT@",release.ref):gsub("@HASH@",release.sha256))
 end
 return Bootstrap

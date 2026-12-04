@@ -97,7 +97,7 @@ local tags = {Generator = "generators", GeneratorPoint = "generators", pallet = 
 local priority = {killer = 1, survivors = 2, traps = 3, zombies = 4, generators = 5, exits = 6, pallets = 7, windows = 8, hooks = 9}
 local function part(object)
     if object:IsA("BasePart") then return object end
-    if object:IsA("Model") and object.PrimaryPart then return object.PrimaryPart end
+    if object:IsA("Model") and object.PrimaryPart and object.PrimaryPart:IsDescendantOf(object) then return object.PrimaryPart end
     return object:FindFirstChild("Head") or object:FindFirstChild("HookPoint", true)
         or object:FindFirstChild("Main", true) or object:FindFirstChildWhichIsA("BasePart", true)
 end
@@ -151,7 +151,20 @@ function Visuals.mount(hub)
     local S, scope = hub.S, hub.scope:child()
     local self = {entries = {}, scope = scope, next = 0, highlightCount = 0,
         entryCount = 0, candidates = {}, colours = {}, colourCount = 0, nextCoverage = 0}
-    local playerNames = {}
+    local playerNames, playerInfo, nextPlayerSlot = {}, {}, 0
+    local function identity(player, character)
+        local info=playerInfo[player]
+        if not info then
+            nextPlayerSlot+=1
+            info={slot=nextPlayerSlot,epoch=0}
+            playerInfo[player]=info
+        end
+        if character and info.character~=character then
+            info.character=character
+            info.epoch+=1
+        end
+        return info
+    end
     local folder = Instance.new("Folder")
     folder.Name, folder.Parent = "VexedVD_Visuals", S.Workspace
     self.folder = folder
@@ -161,14 +174,15 @@ function Visuals.mount(hub)
         if entry.aura then entry.aura:Destroy() entry.aura = nil entry.edges = nil entry.windowSize = nil end
         if entry.billboard then entry.billboard:Destroy() entry.billboard, entry.label = nil, nil end
     end
-    local function remove(object)
+    local function remove(object, reason)
         local entry = self.entries[object]
         if entry then
             if entry.player then
                 hub:record("visual.player-lifecycle",{stage="registry-removed",
                     role=entry.category,team=entry.player.Team and entry.player.Team.Name,
                     currentCharacter=entry.player.Character==object,
-                    wasRendered=entry.highlight~=nil},true)
+                    wasRendered=entry.highlight~=nil,reason=reason or "registry-remove",
+                    playerSlot=entry.playerSlot,characterEpoch=entry.characterEpoch},true)
             end
             self.entries[object] = nil
             self.entryCount -= 1
@@ -188,6 +202,7 @@ function Visuals.mount(hub)
             end
         end
         if player == hub.player then return end
+        local info=player and identity(player,player.Character)
         local old = self.entries[object]
         if old then
             if old.player and not player then
@@ -197,6 +212,7 @@ function Visuals.mount(hub)
                 old.category, old.player = category, player or old.player
                 if old.player and category then old.lastRoleAt=os.clock() end
             end
+            if info then old.playerSlot,old.characterEpoch=info.slot,info.epoch end
             return
         end
         if self.entryCount >= 768 and not player then
@@ -204,12 +220,13 @@ function Visuals.mount(hub)
             return
         end
         local entry = {object = object, category = category, player = player, scope = scope:child(), nextGeometry=0,
-            lastRoleAt = player and os.clock() or nil}
+            lastRoleAt = player and os.clock() or nil,playerSlot=info and info.slot,
+            characterEpoch=info and info.epoch}
         self.entryCount += 1
         hub:record("visual.discovered", {target = object, category = category}, false)
         self.entries[object] = entry
         entry.scope:connect(object.AncestryChanged, function()
-            if not object:IsDescendantOf(S.Workspace) then remove(object) end
+            if not object:IsDescendantOf(S.Workspace) then remove(object,"ancestry-removed") end
         end)
         entry.scope:connect(object.AttributeChanged, function() self.next = 0 end)
         entry.scope:connect(object.ChildAdded, function() entry.anchor=nil entry.nextGeometry=0 self.next=0 end)
@@ -252,6 +269,7 @@ function Visuals.mount(hub)
         local own = scope:child()
         players[player] = own
         playerNames[player.Name] = player
+        identity(player,player.Character)
         local function attach(character)
             local category = Rules.role(player)
             -- CharacterAdded can arrive before Workspace parenting and ranked
@@ -262,7 +280,11 @@ function Visuals.mount(hub)
         end
         if player.Character then attach(player.Character) end
         own:connect(player.CharacterAdded, attach)
-        own:connect(player.CharacterRemoving, remove)
+        own:connect(player.CharacterRemoving,function(character) remove(character,"character-removing") end)
+        own:connect(player:GetPropertyChangedSignal("Character"),function()
+            if player.Character then attach(player.Character) end
+            self.next=0
+        end)
         own:connect(player:GetPropertyChangedSignal("Team"), function()
             if player.Character then attach(player.Character) end
             self.next = 0
@@ -275,8 +297,9 @@ function Visuals.mount(hub)
     for _, player in ipairs(S.Players:GetPlayers()) do watchPlayer(player) end
     scope:connect(S.Players.PlayerAdded, watchPlayer)
     scope:connect(S.Players.PlayerRemoving, function(player)
-        if player.Character then remove(player.Character) end
+        if player.Character then remove(player.Character,"player-left") end
         playerNames[player.Name] = nil
+        playerInfo[player] = nil
         if players[player] then players[player]:destroy() players[player] = nil end
     end)
     local function npc(object)
@@ -359,6 +382,15 @@ function Visuals.mount(hub)
         entry.tagAnchor,entry.nextGeometry=anchor,now+1
         entry.billboard.StudsOffsetWorldSpace=entry.tagOffset
     end
+    local function repair(entry, component, reason, now)
+        if not entry.player then return end
+        entry.repairs=(entry.repairs or 0)+1
+        if now<(entry.nextRepairLog or 0) and entry.lastRepairReason==reason then return end
+        entry.nextRepairLog,entry.lastRepairReason=now+.5,reason
+        hub:record("visual.player-repair",{playerSlot=entry.playerSlot,characterEpoch=entry.characterEpoch,
+            role=entry.category,component=component,reason=reason,count=entry.repairs,
+            pixelVisibility="unobserved"},true)
+    end
     function self:step(now)
         local activeRound = hub:roundActive()
         if activeRound and not roundScanned then
@@ -374,12 +406,32 @@ function Visuals.mount(hub)
         self.next = now + .2
         local camera = S.Workspace.CurrentCamera
         if not camera then return end
+        -- Camera-only intro/spectator/zoom transitions must not evict nearby
+        -- teammates from the player's configured range (recorded 5k/9k jumps).
+        local playerOrigin=camera.CFrame.Position
+        local playerOriginKind="camera-fallback"
+        local localCharacter=hub.player.Character
+        local localRoot=localCharacter and part(localCharacter)
+        if activeRound and localRoot and localRoot:IsA("BasePart") and localRoot:IsDescendantOf(S.Workspace) then
+            playerOrigin,playerOriginKind=localRoot.Position,"local-character"
+        end
+        -- A destroyed Folder or Highlight reference is still non-nil. Never
+        -- try to reparent a Destroy()-locked instance; rebuild our own views.
+        if folder.Parent~=S.Workspace then
+            for _,entry in pairs(self.entries) do destroyView(entry) end
+            folder:Destroy()
+            folder=Instance.new("Folder")
+            folder.Name,folder.Parent="VexedVD_Visuals",S.Workspace
+            self.folder=folder
+            hub:record("visual.root-repair",{reason="owned-root-detached",pixelVisibility="unobserved"},true)
+        end
         -- Reconcile the exact Player.Character every visual tick: a character
         -- can be spawned before Workspace parenting or briefly reparented,
         -- and neither event guarantees another CharacterAdded notification.
         -- No NPC may be promoted unless it is the player's current character.
         for player in pairs(players) do
             local character = player.Character
+            identity(player,character)
             if player.Parent and player ~= hub.player and character
                 and character:IsDescendantOf(S.Workspace) then
                 local category = Rules.role(player)
@@ -397,9 +449,14 @@ function Visuals.mount(hub)
                     remove(object)
                 end
             end
-            if not self.entries[object] or not object:IsDescendantOf(S.Workspace) then remove(object)
+            if entry.player and (not entry.player.Parent or entry.player.Character~=object) then
+                remove(object,"character-replaced")
+            end
+            if not self.entries[object] or not object:IsDescendantOf(S.Workspace) then remove(object,"ancestry-removed")
             else
                 if entry.player then
+                    local info=identity(entry.player,object)
+                    entry.playerSlot,entry.characterEpoch=info.slot,info.epoch
                     local role=Rules.role(entry.player)
                     if role then
                         entry.category,entry.lastRoleAt=role,now
@@ -440,7 +497,9 @@ function Visuals.mount(hub)
                     end
                 end
                 if entry.category and mode > 0 and not dead and not held and not sleeping and anchor and anchor:IsA("BasePart") then
-                    local distance = (anchor.Position - camera.CFrame.Position).Magnitude
+                    local origin=entry.player and playerOrigin or camera.CFrame.Position
+                    local distance = (anchor.Position - origin).Magnitude
+                    entry.distanceOrigin=entry.player and playerOriginKind or "camera"
                     entry.maxDistance = entry.player and hub.cfg.style.playerDistance or hub.cfg.style.distance
                     if distance <= entry.maxDistance then
                         entry.anchor, entry.distance, entry.mode = anchor, distance, mode
@@ -493,12 +552,26 @@ function Visuals.mount(hub)
                         entry.aura:Destroy() entry.aura=nil entry.edges=nil entry.windowSize=nil
                     end
                 else
-                if not entry.highlight then
+                if entry.highlight and entry.highlight.Parent~=folder then
+                    entry.highlight:Destroy() entry.highlight=nil
+                    repair(entry,"outline","detached-highlight",now)
+                end
+                local fresh=entry.highlight==nil
+                if fresh then
                     entry.highlight = Instance.new("Highlight")
                     entry.highlight.Name, entry.highlight.Adornee = "VD_" .. entry.category, entry.object
                     entry.highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                     entry.highlight.Parent = folder
                 end
+                if not fresh and (entry.highlight.Enabled~=true or entry.highlight.Adornee~=entry.object
+                    or entry.highlight.DepthMode~=Enum.HighlightDepthMode.AlwaysOnTop
+                    or entry.highlight.FillTransparency~=1) then
+                    repair(entry,"outline","changed-highlight-state",now)
+                end
+                entry.highlight.Name="VD_"..entry.category
+                entry.highlight.Adornee=entry.object
+                entry.highlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+                entry.highlight.Enabled=true
                 active = active + 1
                 entry.highlight.FillTransparency = 1
                 entry.highlight.OutlineTransparency = (1 - hub.cfg.style.strength) * .35
@@ -510,6 +583,10 @@ function Visuals.mount(hub)
                 if not entry.budgetLogged then hub:record("visual.budget",{target = entry.object,category = entry.category},false) entry.budgetLogged = true end
             end
             if entry.mode == 2 and index <= 128 then
+                if entry.billboard and (entry.billboard.Parent~=folder or not entry.label or entry.label.Parent~=entry.billboard) then
+                    entry.billboard:Destroy() entry.billboard,entry.label=nil,nil
+                    repair(entry,"tag","detached-billboard-or-label",now)
+                end
                 if not entry.billboard then
                     local gui = Instance.new("BillboardGui")
                     gui.Name, gui.AlwaysOnTop, gui.LightInfluence = "VD_Tag", true, 0
@@ -522,6 +599,8 @@ function Visuals.mount(hub)
                     label.Parent = gui
                     entry.billboard, entry.label = gui, label
                 end
+                entry.billboard.Enabled,entry.billboard.AlwaysOnTop=true,true
+                entry.label.Visible,entry.label.TextTransparency=true,0
                 entry.billboard.Adornee, entry.billboard.MaxDistance = entry.anchor, entry.maxDistance
                 -- Width only grows for the killer identity; all other tags
                 -- and both hollow-outline render modes remain unchanged.
@@ -538,14 +617,16 @@ function Visuals.mount(hub)
         -- Highlight objects which exist but may not be visible to the engine.
         for object,entry in pairs(self.entries) do
             if entry.player and entry.player~=hub.player then
-                local shown=entry.highlight~=nil
+                local highlight=entry.highlight
+                local shown=highlight~=nil and highlight.Parent==folder and highlight.Enabled
+                    and highlight.Adornee==object and highlight.DepthMode==Enum.HighlightDepthMode.AlwaysOnTop
                 if shown~=entry.lastShown then
                     local role=entry.category
                     local mode=role and hub.cfg.modes[role] or 0
                     local anchor=entry.anchor
                     local human=object:FindFirstChildOfClass("Humanoid")
                     local dist=anchor and anchor:IsA("BasePart")
-                        and (anchor.Position-camera.CFrame.Position).Magnitude or nil
+                        and (anchor.Position-playerOrigin).Magnitude or nil
                     local limit=hub.cfg.style.playerDistance
                     local reason=shown and "highlight-created"
                         or entry.player.Character~=object and "character-replaced"
@@ -561,8 +642,32 @@ function Visuals.mount(hub)
                     hub:record("visual.player-visibility",{rendered=shown,reason=reason,
                         role=role,mode=mode,team=entry.player.Team and entry.player.Team.Name,
                         currentCharacter=entry.player.Character==object,
-                        distance=dist,maxDistance=limit,
+                        playerSlot=entry.playerSlot,characterEpoch=entry.characterEpoch,
+                        distance=dist,maxDistance=limit,distanceOrigin=playerOriginKind,
+                        cameraDistance=anchor and (anchor.Position-camera.CFrame.Position).Magnitude or nil,
                         note=shown and "highlight-instance-created-not-pixel-proof" or nil},true)
+                end
+                -- Direct character children only, at most 64 every two seconds;
+                -- emit only changed state. A healthy instance is not pixel proof.
+                if now>=(entry.nextHealth or 0) then
+                    entry.nextHealth=now+2
+                    local bodyParts,opaqueParts,nativeHighlights=0,0,0
+                    for i,node in ipairs(object:GetChildren()) do
+                        if i>64 then break end
+                        if node:IsA("BasePart") then
+                            bodyParts+=1
+                            if node.Transparency<1 and node.LocalTransparencyModifier<1 then opaqueParts+=1 end
+                        elseif node:IsA("Highlight") then nativeHighlights+=1 end
+                    end
+                    local signature=table.concat({tostring(shown),tostring(entry.category),tostring(hub.cfg.modes[entry.category]),
+                        tostring(entry.player.Character==object),tostring(bodyParts),tostring(opaqueParts),tostring(nativeHighlights)},":")
+                    if signature~=entry.lastHealth then
+                        entry.lastHealth=signature
+                        hub:record("visual.player-health",{playerSlot=entry.playerSlot,characterEpoch=entry.characterEpoch,
+                            role=entry.category,currentCharacter=entry.player.Character==object,outlineHealthy=shown,
+                            bodyParts=bodyParts,opaqueBodyParts=opaqueParts,nativeChildHighlights=nativeHighlights,
+                            distanceOrigin=playerOriginKind,pixelVisibility="unobserved"},false)
+                    end
                 end
             end
         end
@@ -585,6 +690,7 @@ function Visuals.mount(hub)
         for object in pairs(self.entries) do remove(object) end
         table.clear(players)
         table.clear(playerNames)
+        table.clear(playerInfo)
         table.clear(self.candidates)
         table.clear(self.colours)
         table.clear(tagTargets)
