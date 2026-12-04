@@ -1,0 +1,120 @@
+name: VD rc46 aura continuity, pallet timing and pickup counterplay release
+on:
+  push:
+    branches: ['vd-rc46-aura-pallet-save-20261204']
+    paths:
+      - 'roblox-tools/violence-district-hub/src/**'
+      - 'roblox-tools/violence-district-hub/build.py'
+      - 'roblox-tools/violence-district-hub/tests/**'
+      - 'roblox-tools/VD_RC46_*'
+      - '.github/workflows/validate-vd-rc46.yml'
+permissions:
+  contents: write
+concurrency:
+  group: vd-rc46-final-release
+  cancel-in-progress: false
+jobs:
+  validate-and-publish:
+    if: github.repository == 'GSVexed/vexed-schematics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: true
+          fetch-depth: 1
+      - name: Build pinned official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/luau"
+          git -C "$RUNNER_TEMP/luau" remote add origin https://github.com/luau-lang/luau.git
+          git -C "$RUNNER_TEMP/luau" fetch --depth 1 origin 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
+          git -C "$RUNNER_TEMP/luau" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+      - name: Build checksum-pinned payload and prepare immutable release identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth 1 origin bda8accfe962b9a26552adb0b29392f57ca8a443 32b2de13b285e160031bebbd955ebd243802974e 87f065e9c092578271ba0d2f009cacc199b037c3 2897d23f571d929f9e19442312df7ab6b7997e00 130aef63dc6fbe70b24736f8cb32c4e34bf29090 30af46bea5e6617efb29f051f614cdba066c96eb fa34980401b43d0bf5e21008c3876638241c4587
+          python3 roblox-tools/violence-district-hub/build.py
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' add -f roblox-tools/violence-district-hub-v2.0.0-rc.46.lua
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' commit -m 'Build exact rc46 hub payload from reviewed source'
+          HUB_COMMIT="$(git rev-parse HEAD)"
+          python3 roblox-tools/violence-district-hub/build.py --bootstrap-ref "$HUB_COMMIT"
+          HUB_COMMIT="$HUB_COMMIT" python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          root=pathlib.Path('roblox-tools')
+          def artifact(name):
+              payload=(root/name).read_bytes()
+              return {'name':name,'sha256':hashlib.sha256(payload).hexdigest(),'bytes':len(payload)}
+          manifest={'schema':'VD_IMMUTABLE_RELEASE_V1','version':'2.0.0-rc.46',
+              'build':'20261204-rc46.1','universe':6739698191,'hubCommit':os.environ['HUB_COMMIT'],
+              'files':{'hub':artifact('violence-district-hub-v2.0.0-rc.46.lua'),
+                       'bootstrap':artifact('violence-district-autoexec-v2.0.0-rc.46.lua')},
+              'compilerCommit':'97b2f4bf9cd935bed666f3e643a3b749b4d22f38',
+              'baselineCommit':'fa34980401b43d0bf5e21008c3876638241c4587',
+              'freshJoinsOnly':True,
+              'flashlightRearAnglesExcluded':True,
+              'rollback':{'file':'violence-district-autoexec-v2.0.0-rc.45.lua',
+                  'commit':'fa34980401b43d0bf5e21008c3876638241c4587',
+                  'sha256':'b452dd386334d5949810ca452ba7a82db42809efb3fdcb9c376cf242e8054f5c'},
+              'liveAcceptance':{'palletNoDamage':False,'auraNoGaps':False,
+                  'earlyStunAt1_5s':False,'boostFourSeconds':False,
+                  'normalRamPlus7Observed':False,'chargedSpeedPlus5Observed':False,
+                  'wallSelfStunShortened':False,'qLeadPhysicalAccuracy':False,
+                  'qPostReleaseHandoffLive':False,'leftAltPursuitLiveVerified':False,
+                  'leftAltManualHandoffLiveVerified':False,
+                  'nativeIndicatorVisualMatch':False,
+                  'nativeIndicatorActualServerStunReady':False,
+                  'genuineKillerStunUnderThreeSeconds':False,
+                  'earlyCarryDropWithoutStun':False,
+                  'preAckIndicatorCorrelationLive':False,
+                  'physicalNativeRampTwoSecondsObserved':False,
+                  'earlyBoostAcceptedByServer':False,
+                  'startupAnimationOnePointTwelveSpeedObserved':False,
+                  'nativeStunCueStillThreeSecondsLive':False,
+                  'extraTravelDistanceComparedWithRc41':False,
+                  'physicsReconciliationLiveGain':False,'magicFlashlightSideBlind':False,
+                  'magicFlashlightBackBlind':False,'pickupArrivalAccuracyLive':False,
+                  'fastVaultDiagonalAcceptance':False,'shieldRelativeControlsLive':False,
+                  'earlyPickupCueLive':False,'activatedZombiesOnlyLive':False}}
+          (root/'violence-district-rc46-release.json').write_text(json.dumps(manifest,indent=2)+'\n')
+          print('RC46_HUB_COMMIT='+os.environ['HUB_COMMIT'])
+          PY
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' add -f roblox-tools/violence-district-autoexec-v2.0.0-rc.46.lua roblox-tools/violence-district-rc46-release.json
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' commit -m 'Pin rc46 loader and release manifest to exact payload'
+      - name: Run full original plus new real Luau regression suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/violence-district-hub/tests/validate_rc46.py \
+            --luau "$RUNNER_TEMP/luau/build/release/luau" \
+            --compile "$RUNNER_TEMP/luau/build/release/luau-compile" \
+            --check-git-isolation --output "$RUNNER_TEMP/rc46-validation.json"
+          test "$(git status --porcelain | wc -l)" -eq 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vd-rc46-validation
+          path: ${{ runner.temp }}/rc46-validation.json
+          if-no-files-found: error
+      - name: Push validated pinned release, then publish once
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git push origin "HEAD:refs/heads/vd-rc46-aura-pallet-save-20261204"
+          commit="$(git rev-parse HEAD)"
+          tag='vd-v2.0.0-rc.46'
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo 'Refusing to republish existing rc46 tag'; exit 1
+          fi
+          gh release create "$tag" --target "$commit" --prerelease \
+            --title 'Violence District Hub 2.0.0-rc.46' \
+            --notes-file roblox-tools/VD_RC46_AURA_PALLET_SAVE_RELEASE_NOTES.md \
+            roblox-tools/violence-district-hub-v2.0.0-rc.46.lua \
+            roblox-tools/violence-district-autoexec-v2.0.0-rc.46.lua \
+            roblox-tools/violence-district-rc46-release.json \
+            "$RUNNER_TEMP/rc46-validation.json"

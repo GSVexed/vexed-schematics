@@ -3,6 +3,80 @@ local function flat(v) return Vector3.new(v.X,0,v.Z) end
 local function finite(n) return type(n) == "number" and n == n and math.abs(n) < math.huge end
 local function vector(v) return typeof(v) == "Vector3" and finite(v.X) and finite(v.Y) and finite(v.Z) end
 local decisionNumbers={"delay","x","z","vx","vz","hx","hz","confidence","history","speed","distance","insideFor"}
+-- Remote characters can replicate position while their assembly velocity is
+-- zero or points along an old animation. Hold each real displacement sample
+-- between packets instead of alternating that sample with a per-frame zero.
+function Pallet.motion(old,position,native,now)
+    if not vector(position) or not finite(now) then return nil end
+    native=vector(native) and flat(native) or nil
+    if native and native.Magnitude>65 then native=nil end
+    if not old or not finite(old.at) or now<=old.at or now-old.at>.2 then
+        return {at=now,position=position,sampleAt=now,samplePosition=position,movedAt=now,
+            velocity=native or Vector3.new(),confidence=.4,history=0,steadyFor=0,
+            source="native-unconfirmed",samples=0,native=native}
+    end
+    local dt=now-old.at
+    local movement=flat(position-old.position).Magnitude
+    local discontinuous=movement>math.max(6,65*dt)
+    local nextState=table.clone(old)
+    nextState.at,nextState.position=now,position
+    nextState.native=native
+    if native and old.native and native.Magnitude>2 and old.native.Magnitude>2
+        and native.Unit:Dot(old.native.Unit)<.25 then nextState.reversalUntil=now+.22 end
+    if movement>.02 then nextState.movedAt=now end
+    local span=now-old.sampleAt
+    local measured
+    if span>=.065 and (movement>.02 or span>=.14) then
+        measured=flat(position-old.samplePosition)/span
+        nextState.sampleAt,nextState.samplePosition=now,position
+        if measured.Magnitude>65 then measured=nil discontinuous=true end
+    end
+    if discontinuous then
+        nextState.velocity,nextState.confidence,nextState.history,nextState.steadyFor=Vector3.new(),.1,0,0
+        nextState.sampleAt,nextState.samplePosition,nextState.movedAt=now,position,now
+        nextState.measured,nextState.measuredAt,nextState.samples=nil,nil,0
+        nextState.reversalUntil,nextState.reversed,nextState.source=now+.22,true,"position-discontinuity"
+        return nextState
+    end
+    local velocity,confidence=old.velocity,old.confidence or .4
+    if measured then
+        nextState.measured,nextState.measuredAt=measured,now
+        nextState.samples=(old.samples or 0)+1
+        velocity=measured
+        local nativeAgrees=native and native.Magnitude>1 and measured.Magnitude>1
+            and native.Unit:Dot(measured.Unit)>=.8
+            and native.Magnitude/measured.Magnitude>=.5 and native.Magnitude/measured.Magnitude<=2
+        if nativeAgrees then
+            velocity=native
+        end
+        nextState.measured=velocity
+        local previous=old.velocity
+        if previous.Magnitude<=2 and old.lastTravelVelocity and old.lastTravelAt
+            and now-old.lastTravelAt<=.35 then previous=old.lastTravelVelocity end
+        local before,after=previous.Magnitude,velocity.Magnitude
+        local reversed=before>2 and after>2 and velocity.Unit:Dot(previous.Unit)<.25
+        if reversed then nextState.reversalUntil=now+.22 end
+        confidence=math.clamp(1-(velocity-old.velocity).Magnitude/24,.35,.98)
+        if nextState.samples==1 then confidence=nativeAgrees and .90 or math.min(confidence,.65)
+        elseif not reversed and before>=2 and after>=2 and velocity.Unit:Dot(previous.Unit)>=.94 then
+            confidence=math.max(confidence,.88)
+        end
+        nextState.source="observed-position"
+        if after>2 then nextState.lastTravelVelocity,nextState.lastTravelAt=velocity,now end
+    elseif old.measured and old.measuredAt and now-old.measuredAt<=.18 then
+        velocity=old.measured nextState.source="held-position-sample"
+    elseif native then
+        velocity,confidence=native,.4 nextState.source="native-unconfirmed"
+    else
+        velocity,confidence=Vector3.new(),.1 nextState.source="motion-unavailable"
+    end
+    nextState.velocity,nextState.confidence=velocity,confidence
+    nextState.reversed=now<(nextState.reversalUntil or 0)
+    nextState.history=math.min(.5,(old.history or 0)+dt)
+    nextState.steadyFor=not nextState.reversed and confidence>=.72
+        and math.min(.5,(old.steadyFor or 0)+dt) or 0
+    return nextState
+end
 -- A conservative client estimate, not the unobserved server stun volume.
 -- Intersect a short motion segment with the inner footprint, then require the
 -- estimated contact time to lie inside it. Reversals remove speculative entries.
@@ -28,6 +102,15 @@ function Pallet.decide(s)
     end
     local stable = s.confidence >= .72 and not s.reversed
     local deep = math.abs(s.x) < s.hx-.35 and math.abs(s.z) < s.hz-.35
+    -- Actual, repeated occupancy is usable even when velocity replication is
+    -- poor. The completed match crossed the real footprint for 55ms while
+    -- confidence was .1; waiting for a zero-velocity frame produced a trade.
+    if inside and s.insideFor>=.035 and s.history>=.10 and s.facing
+        and s.distance<=8 and s.height<=3 and s.delay<=.45
+        and finite(s.pointDistance) and s.pointDistance<=3.5 then
+        return true,"observed-close-occupancy-block",{delay=s.delay,insideFor=s.insideFor,
+            confidence=s.confidence,predictedStun=false}
+    end
     -- A confirmed close and facing threat can demand a defensive pallet even
     -- before a reliable killer animation or predicted pallet stun is visible.
     -- This is a last-chance BLOCK request, not a promised stun. The rc34
@@ -37,11 +120,12 @@ function Pallet.decide(s)
     -- neighborhood, and with a settled observed threat; it cannot turn an
     -- outside or far-away bait into an automatic drop.
     local closeDefence = finite(s.pointDistance) and s.pointDistance <= 4
-        and s.distance <= 4.25 and s.height <= 3 and s.delay <= .38
-        and s.confidence >= .68 and s.history >= .08
+        and s.distance <= 5.75 and s.height <= 3 and s.delay <= .45
+        and s.confidence >= .35 and s.history >= .10
         and (s.facing or s.attacking)
         and math.abs(s.x) <= s.hx + 4.75 and math.abs(s.z) <= s.hz + 4.75
-        and (s.distance <= 3.5 or s.attacking or (finite(s.relativeClosing) and s.relativeClosing >= 1))
+        and (s.distance<=4.25 or math.abs(s.x)<=s.hx+3 and math.abs(s.z)<=s.hz+3)
+        and (s.distance <= 5.75 or s.attacking or (finite(s.relativeClosing) and s.relativeClosing >= 1))
     if closeDefence then
         return true,"close-threat-defensive-block",{delay=s.delay,distance=s.distance,
             pointDistance=s.pointDistance,reversed=s.reversed,confidence=s.confidence}
@@ -296,74 +380,13 @@ function Pallet.mount(hub)
             end
         end
         if not best then return nil end
-        local old = self.history[best.character]
-        if not vector(best.root.Position) then return nil end
-        local nativeVelocity = vector(best.root.AssemblyLinearVelocity) and flat(best.root.AssemblyLinearVelocity) or nil
-        local velocity = nativeVelocity or Vector3.new()
-        if velocity.Magnitude>65 then return nil end
-        local reversed,confidence,history,steadyFor = false,.4,0,0
-        if old and now-old.at <= .2 and now > old.at then
-            local dt=now-old.at
-            local moved=flat(best.root.Position-old.position).Magnitude>.02
-            if moved then old.movedAt=now end
-            -- Position replication can arrive in 50-ms batches while this
-            -- controller runs at 60 Hz. Blending each frame's zero/burst delta
-            -- with native velocity manufactured brakes, accelerations and low
-            -- confidence. Measure displacement over a real sampling window and
-            -- keep valid native velocity as the primary direction/speed signal.
-            local sampleAt,samplePosition=old.sampleAt or old.at,old.samplePosition or old.position
-            local span=now-sampleAt
-            local measured,discontinuous
-            discontinuous=flat(best.root.Position-old.position).Magnitude>math.max(6,65*dt)
-            if span>=.05 and (moved or span>=.12) then
-                measured=flat(best.root.Position-samplePosition)/span
-                old.sampleAt,old.samplePosition=now,best.root.Position
-                if measured.Magnitude>65 then measured=nil discontinuous=true end
-            end
-            local inconsistent=false
-            if measured then
-                if not nativeVelocity then velocity=measured
-                elseif nativeVelocity.Magnitude<.1 and measured.Magnitude>1 then
-                    velocity=measured inconsistent=true
-                elseif nativeVelocity.Magnitude>1 and measured.Magnitude>1
-                    and nativeVelocity.Unit:Dot(measured.Unit)<.25 then
-                    inconsistent=true
-                end
-            end
-            if nativeVelocity or measured then
-                reversed = velocity.Magnitude > 1 and old.velocity.Magnitude > 1 and velocity.Unit:Dot(old.velocity.Unit) < .25
-                if inconsistent and measured and measured.Magnitude>1 and old.velocity.Magnitude>1
-                    and measured.Unit:Dot(old.velocity.Unit)<.25 then reversed=true end
-                if reversed then old.reversalUntil = now+.22 end
-                local variance = (velocity-old.velocity).Magnitude
-                confidence = math.clamp(1-variance/18,.1,1)
-                -- A straight acceleration into a lunge is different from a
-                -- turn or brake. Keep those uncertain; do not reject a stable
-                -- heading solely because its speed increased.
-                local before,after = old.velocity.Magnitude,velocity.Magnitude
-                if not reversed and before>=2 and after>=before and velocity.Unit:Dot(old.velocity.Unit)>=.97 then
-                    confidence = math.max(confidence,math.clamp(1-(after-before)/math.max(after*3,1),.1,.94))
-                end
-                if inconsistent or (velocity.Magnitude>1 and now-(old.movedAt or old.at)>.14) then confidence=math.min(confidence,.4) end
-                history = math.min(.5,old.history+dt)
-                if not reversed and confidence>=.72 then steadyFor=math.min(.5,(old.steadyFor or 0)+dt) end
-            end
-            if discontinuous then
-                -- A position correction/teleport is not evidence of traversal
-                -- into the pallet. Restart confidence rather than pairing its
-                -- new position with the old, still-replicated velocity.
-                reversed,confidence,history,steadyFor=true,.1,0,0
-                old.reversalUntil,old.sampleAt,old.samplePosition=now+.22,now,best.root.Position
-            end
-        end
-        best.velocity,best.reversed,best.confidence,best.history,best.distance = velocity,reversed or (old and now<(old.reversalUntil or 0)) or false,confidence,history,bestDistance
-        best.steadyFor=steadyFor
+        local state=Pallet.motion(self.history[best.character],best.root.Position,best.root.AssemblyLinearVelocity,now)
+        if not state then return nil end
+        best.velocity,best.reversed,best.confidence=state.velocity,state.reversed==true,state.confidence
+        best.history,best.steadyFor,best.distance=state.history,state.steadyFor,bestDistance
+        best.motionSource,best.motionSamples=state.source,state.samples
         if self.historyCharacter and self.historyCharacter~=best.character then self.history[self.historyCharacter]=nil end
-        self.historyCharacter=best.character
-        old=old or {} self.history[best.character]=old
-        old.sampleAt,old.samplePosition=old.sampleAt or now,old.samplePosition or best.root.Position
-        old.movedAt=old.movedAt or now
-        old.at,old.position,old.velocity,old.history,old.steadyFor=now,best.root.Position,velocity,history,steadyFor
+        self.historyCharacter=best.character self.history[best.character]=state
         best.attackCue=Pallet.cue(best.character)
         best.attacking,best.holding,best.stunned,best.cue=best.attackCue.attacking,best.attackCue.holding,best.attackCue.stunned,best.attackCue.id
         return best
@@ -442,6 +465,7 @@ function Pallet.mount(hub)
             ownVelocity = ownVelocity,relativeClosing = closing,windupSpeed = speed,holding = enemy.holding,
             insideFor = now-(self.insideAt or now),attacking = enemy.attacking,facing = facing,distance = enemy.distance,hitTime = hitTime,
             pointDistance = (point.Position-ctx.humanoidRootPart.Position).Magnitude,
+            motionSource=enemy.motionSource,motionSamples=enemy.motionSamples,
             ping=self.ping,highPing=self.ping>=.17}
         local drop,reason,window = Pallet.decide(state)
         if drop then

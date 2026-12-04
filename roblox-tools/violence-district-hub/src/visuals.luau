@@ -129,6 +129,10 @@ local tags = {Generator = "generators", GeneratorPoint = "generators", pallet = 
     window = "windows", VaultPoint = "windows", Spike = "hooks", HookPoint = "hooks", UnhookPoint = "hooks",
     Exit = "exits", BearTrap = "traps", Zombie = "zombies"}
 local priority = {killer = 1, survivors = 2, traps = 3, zombies = 4, generators = 5, exits = 6, pallets = 7, windows = 8, hooks = 9}
+local bodyPartNames={Head=true,Torso=true,UpperTorso=true,LowerTorso=true,
+    ["Left Arm"]=true,["Right Arm"]=true,["Left Leg"]=true,["Right Leg"]=true,
+    LeftUpperArm=true,LeftLowerArm=true,LeftHand=true,RightUpperArm=true,RightLowerArm=true,RightHand=true,
+    LeftUpperLeg=true,LeftLowerLeg=true,LeftFoot=true,RightUpperLeg=true,RightLowerLeg=true,RightFoot=true}
 local function part(object)
     if object:IsA("BasePart") then return object end
     if object:IsA("Model") and object.PrimaryPart and object.PrimaryPart:IsDescendantOf(object) then return object.PrimaryPart end
@@ -184,7 +188,8 @@ end
 function Visuals.mount(hub)
     local S, scope = hub.S, hub.scope:child()
     local self = {entries = {}, scope = scope, next = 0, highlightCount = 0,
-        entryCount = 0, candidates = {}, colours = {}, colourCount = 0, nextCoverage = 0}
+        entryCount = 0, candidates = {}, colours = {}, colourCount = 0, nextCoverage = 0,
+        foreignHighlights=setmetatable({},{__mode="k"}),foreignHighlightCount=0,bodyEdgeCount=0}
     local playerNames, playerInfo, nextPlayerSlot = {}, {}, 0
     local function identity(player, character)
         local info=playerInfo[player]
@@ -203,7 +208,12 @@ function Visuals.mount(hub)
     folder.Name, folder.Parent = "VexedVD_Visuals", S.Workspace
     self.folder = folder
     scope:add(function() folder:Destroy() end)
+    local function clearBody(entry)
+        if entry.bodyAura then entry.bodyAura:Destroy() entry.bodyAura=nil end
+        entry.bodyEdges=nil entry.bodyEdgeCount=0
+    end
     local function destroyView(entry)
+        clearBody(entry)
         if entry.highlight then entry.highlight:Destroy() entry.highlight = nil end
         if entry.aura then entry.aura:Destroy() entry.aura = nil entry.edges = nil entry.windowSize = nil end
         if entry.billboard then entry.billboard:Destroy() entry.billboard, entry.label = nil, nil end
@@ -345,7 +355,12 @@ function Visuals.mount(hub)
         if owner(S, object, playerNames) or playerNames[object.Name] then return end
         if Rules.zombie(object, false, hub:roundActive()) then add(object, "zombies") end
     end
-    scope:connect(S.Workspace.DescendantAdded, npc)
+    local function trackHighlight(object)
+        if object:IsA("Highlight") and not object:IsDescendantOf(folder) then
+            self.foreignHighlights[object]=true
+        end
+    end
+    scope:connect(S.Workspace.DescendantAdded,function(object) npc(object) trackHighlight(object) end)
     local scanning, roundScanned = false, hub:roundActive()
     local function scanNpcRigs()
         if scanning then return end
@@ -355,6 +370,7 @@ function Visuals.mount(hub)
             if ok then
                 for i, object in ipairs(descendants) do
                     if not scope.alive then return end
+                    trackHighlight(object)
                     if object:IsA("Humanoid") or object:IsA("AnimationController")
                         or (object:IsA("Model") and object:HasTag("Zombie")) then npc(object) end
                     if i % 300 == 0 then task.wait() end
@@ -427,6 +443,62 @@ function Visuals.mount(hub)
             role=entry.category,component=component,reason=reason,count=entry.repairs,
             pixelVisibility="unobserved"},true)
     end
+    -- A healthy Highlight instance does not prove a visible silhouette. Game
+    -- highlights sharing a character and the global engine slot cap can defeat
+    -- it. Use thin, always-on-top body edges only during those conflicts.
+    -- These adorn the existing live parts: no cloned rig, fill, physics writes,
+    -- native-highlight changes or per-frame transform synchronization.
+    local function bodyFallback(entry,col,now,budget)
+        if entry.bodyAura and entry.bodyAura.Parent~=folder then clearBody(entry) end
+        if not entry.bodyAura then
+            entry.bodyAura=Instance.new("Folder")
+            entry.bodyAura.Name,entry.bodyAura.Parent="VD_PlayerOutlineFallback",folder
+            entry.bodyEdges={}
+        end
+        local present,count={},0
+        for index,node in ipairs(entry.object:GetChildren()) do
+            if index>64 then break end
+            if node:IsA("BasePart") and bodyPartNames[node.Name] and node.Transparency<1
+                and node.LocalTransparencyModifier<1 and count<16 and budget>=12 then
+                local geometry=Visuals.windowEdges(node.Size)
+                if geometry then
+                    present[node]=true count+=1 budget-=12
+                    local view=entry.bodyEdges[node]
+                    if view then
+                        for _,edge in ipairs(view.edges) do
+                            if edge.Parent~=entry.bodyAura then
+                                for _,old in ipairs(view.edges) do old:Destroy() end
+                                entry.bodyEdges[node]=nil view=nil break
+                            end
+                        end
+                    end
+                    if not view then
+                        view={edges={}} entry.bodyEdges[node]=view
+                        for i=1,12 do
+                            local edge=Instance.new("BoxHandleAdornment")
+                            edge.Name,edge.AlwaysOnTop,edge.ZIndex="BodyEdge"..i,true,1
+                            edge.Adornee,edge.Parent=node,entry.bodyAura view.edges[i]=edge
+                        end
+                    end
+                    for i,edge in ipairs(view.edges) do
+                        edge.Adornee,edge.Color3,edge.Transparency=node,col,(1-hub.cfg.style.strength)*.35
+                        if view.size~=node.Size then
+                            edge.Size,edge.CFrame=geometry[i].size,CFrame.new(geometry[i].offset)
+                        end
+                    end
+                    view.size=node.Size
+                end
+            end
+        end
+        for node,view in pairs(entry.bodyEdges) do
+            if not present[node] then
+                for _,edge in ipairs(view.edges) do edge:Destroy() end entry.bodyEdges[node]=nil
+            end
+        end
+        entry.bodyEdgeCount=count*12
+        if count==0 then clearBody(entry) end
+        return count*12
+    end
     function self:step(now)
         local activeRound = hub:roundActive()
         if activeRound and not roundScanned then
@@ -480,6 +552,13 @@ function Visuals.mount(hub)
         end
         local candidates = self.candidates
         table.clear(candidates)
+        local foreignCount=0
+        for highlight in pairs(self.foreignHighlights) do
+            if not highlight:IsDescendantOf(S.Workspace) or highlight:IsDescendantOf(folder) then
+                self.foreignHighlights[highlight]=nil
+            else foreignCount+=1 end
+        end
+        self.foreignHighlightCount=foreignCount
         for object, entry in pairs(self.entries) do
             if entry.category == "zombies" then
                 local realPlayer = playerFor(S, object, playerNames)
@@ -570,9 +649,30 @@ function Visuals.mount(hub)
             if ap ~= bp then return ap end
             return a.distance + (priority[a.category] or 10) * 2 < b.distance + (priority[b.category] or 10) * 2
         end)
-        local active, windowInstances = 0, 0
+        local active, windowInstances, bodyEdges = 0, 0, 0
         for index, entry in ipairs(candidates) do
             local col = colour(entry)
+            if entry.player then
+                local conflict=foreignCount+(self.highlightCount or 0)>=240
+                if not conflict then
+                    for highlight in pairs(self.foreignHighlights) do
+                        local target=highlight.Adornee or highlight.Parent
+                        if highlight.Enabled~=false and target and (target==entry.object
+                            or target:IsDescendantOf(entry.object)) then conflict=true break end
+                    end
+                end
+                if conflict then entry.bodyFallbackUntil=now+.6 end
+                local needed=conflict or now<(entry.bodyFallbackUntil or 0)
+                if needed and bodyEdges<960 then bodyEdges+=bodyFallback(entry,col,now,960-bodyEdges)
+                else clearBody(entry) end
+                if needed~=entry.lastBodyFallback then
+                    entry.lastBodyFallback=needed
+                    hub:record("visual.player-fallback",{playerSlot=entry.playerSlot,characterEpoch=entry.characterEpoch,
+                        active=needed,edges=entry.bodyEdgeCount,foreignHighlights=foreignCount,
+                        reason=needed and "native-highlight-or-slot-conflict" or "conflict-cleared",
+                        pixelVisibility="unobserved"},false)
+                end
+            end
             -- Destroy disabled highlights: even disabled instances use engine slots.
             if active < 96 then
                 if entry.category == "windows" then
@@ -730,6 +830,7 @@ function Visuals.mount(hub)
         end
         self.highlightCount = active
         self.windowInstances=windowInstances
+        self.bodyEdgeCount=bodyEdges
         if now>=self.nextCoverage then
             self.nextCoverage=now+2
             local counts={}

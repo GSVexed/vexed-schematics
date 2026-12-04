@@ -43,7 +43,7 @@ function ShieldGuide.pickup(character)
     if not id or not animator then return false end
     for index,track in ipairs(animator:GetPlayingAnimationTracks()) do
         if index>16 then break end
-        if track.IsPlaying and number(track.Speed) and track.Speed>0 and track.Animation
+        if track.IsPlaying and track.Looped~=true and number(track.Speed) and track.Speed>0 and track.Animation
             and tostring(track.Animation.AnimationId):match("(%d+)$")==id then
             local remaining=number(track.Length) and track.Length>0 and number(track.TimePosition)
                 and track.TimePosition>=0 and track.TimePosition<=track.Length
@@ -52,6 +52,42 @@ function ShieldGuide.pickup(character)
         end
     end
     return false
+end
+-- Compare two observed/local clocks, never invent a shorter server stun gate.
+-- The margin covers our measured one-way ping plus a small observation budget;
+-- it is not the killer's unknown latency or a guaranteed release window.
+function ShieldGuide.pickupWindow(remaining,age,arrival,ping)
+    if not number(remaining) or remaining<0 or remaining>10 then return "UNKNOWN",nil,nil end
+    age=number(age) and age>=0 and age<37 and age or 0
+    local ready=math.max(0,3-age)
+    local contact=number(arrival) and arrival>=0 and arrival<=10 and arrival or 0
+    local margin=.12+(number(ping) and math.clamp(ping,0,.45) or .06)
+    local available=math.max(0,remaining-margin)
+    local impact=math.max(ready,contact)
+    if impact>available then
+        return "PRECHARGE NEEDED",impact-available,ready
+    end
+    return contact>0 and "CONTACT WINDOW ESTIMATE" or "READY WINDOW ESTIMATE",available-impact,ready
+end
+-- Before a carry weld exists, associate only a real playing pickup beside one
+-- unique downed body. Two nearby bodies are deliberately ambiguous.
+function ShieldGuide.nearbyPickup(body,killers,bodies)
+    local found,left
+    for _,killer in ipairs(killers) do
+        local delta=killer.root.Position-body.root.Position
+        if flat(delta).Magnitude<=7 and math.abs(delta.Y)<=3.5 then
+            local seen,remaining=ShieldGuide.pickup(killer.character)
+            if seen and number(remaining) and remaining>0 then
+                for _,other in ipairs(bodies) do
+                    if other~=body and other.kind=="BODY"
+                        and (other.root.Position-killer.root.Position).Magnitude<=7 then return nil end
+                end
+                if found then return nil end
+                found,left=killer,remaining
+            end
+        end
+    end
+    return found,left
 end
 -- Three-second run-up is a placement heuristic, not an early stun.
 -- Using the captured 10 -> 17 studs/s native client speed profile:
@@ -120,6 +156,23 @@ function ShieldGuide.mount(hub)
             pickupRemaining=self.pickupRemaining,arrivalBasis=self.arrivalBasis,
             advice="Pre-charge at least three seconds before impact; early server stun unverified"}
     end
+    function self:pickupWindow(remaining,arrival,now)
+        local rush=hub.shieldCharge and hub.shieldCharge.rush
+        local character=hub.player.Character
+        local age
+        if rush and rush.character==character and rush.ackAt and not rush.ended then
+            age=math.max(0,now-rush.ackAt)
+            if type(hub.shieldCharge.readNativeTiming)=="function" then
+                local ok,state=pcall(hub.shieldCharge.readNativeTiming,hub.shieldCharge,rush,now)
+                if ok and type(state)=="table" and number(state.rushAge) and state.rushAge>=0 and state.rushAge<37 then
+                    age=state.rushAge
+                end
+            end
+        end
+        local ok,ping=pcall(hub.player.GetNetworkPing,hub.player)
+        local state,slack,ready=ShieldGuide.pickupWindow(remaining,age,arrival,ok and ping or nil)
+        return state,slack,ready,age
+    end
     function self:step(now)
         if not scope.alive or now<self.next then return end
         self.next=now+.2 -- Five Hz; one selected route, no workspace/NPC scan.
@@ -168,6 +221,10 @@ function ShieldGuide.mount(hub)
         local anchor=carrier and carrier.root or selected.root
         local pickupSeen,pickupRemaining=false,nil
         if carrier then pickupSeen,pickupRemaining=ShieldGuide.pickup(carrier.character) end
+        if not carrier and selected.kind=="BODY" then
+            local pickupKiller,left=ShieldGuide.nearbyPickup(selected,killers,candidates)
+            if pickupKiller then carrier,pickupSeen,pickupRemaining=pickupKiller,true,left anchor=carrier.root end
+        end
         self.targetKind=pickupSeen and "PICKUP OBSERVED" or selected.kind
         self.pickupRemaining=pickupRemaining
         self.stage=self.targetKind=="BODY" and "body" or self.targetKind=="CARRIED" and "carried" or "pickup-observed"
@@ -250,6 +307,19 @@ function ShieldGuide.mount(hub)
             pickupNote..="; may finish first"
         end
         local carry=self.targetKind=="CARRIED" and not carrier and " (carrier unknown)" or ""
+        if pickupSeen then
+            local state,slack=self:pickupWindow(pickupRemaining,self.eta,now)
+            if state=="PRECHARGE NEEDED" then
+                self.readiness=string.format("PICKUP MAY FINISH FIRST | ~%.1fs earlier charge needed",slack)
+            elseif state~="UNKNOWN" then self.readiness=state.." | 3s reference; drop can cancel save" end
+        elseif selected.kind=="BODY" and not locked and self.route=="STRAIGHT-LINE ESTIMATE" then
+            for _,killer in ipairs(killers) do
+                if (killer.root.Position-selected.root.Position).Magnitude<=10 then
+                    self.readiness="PRE-CHARGE | killer near body; stun unverified"
+                    break
+                end
+            end
+        end
         self.label.Text=self.targetKind..carry..string.format(" | %.0f studs",self.distance or 0)
             .."\n"..self.route..eta..pickupNote.."\n"..self.readiness
         local key=self.stage..":"..self.route

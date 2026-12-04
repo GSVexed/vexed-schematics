@@ -66,10 +66,12 @@ function ShieldPickup.mount(hub)
         local entry={player=binding.player,character=binding.character,animator=binding.animator,
             root=root,track=track,at=now,scope=binding.scope:child(),source=source,binding=binding}
         self.active[binding.player]=entry self.count+=1
+        binding.pickupAt=now binding.lastCarrying=binding.character:GetAttribute("IsCarrying")==true
         if track.Stopped then entry.scope:connect(track.Stopped,function()
             endPickup(binding.player,entry,"native-track-stopped")
         end) end
         hub:record("shield.pickup-started",{source=source,remaining=info.remaining,
+            trackLength=track.Length,playbackSpeed=track.Speed,
             carrying=binding.character:GetAttribute("IsCarrying")==true,
             distance=math.floor((root.Position-ownRoot.Position).Magnitude),
             authoritativePickupTime=false,automaticRush=false},true)
@@ -119,7 +121,7 @@ function ShieldPickup.mount(hub)
             local label=Instance.new("TextLabel")
             label.Name="PickupWarning"
             label.AnchorPoint=Vector2.new(.5,0)
-            label.Position,label.Size=UDim2.new(.5,0,0,82),UDim2.fromOffset(328,52)
+            label.Position,label.Size=UDim2.new(.5,0,0,82),UDim2.fromOffset(360,72)
             label.BackgroundColor3=Color3.fromRGB(25,28,34)
             label.BackgroundTransparency,label.BorderSizePixel=.15,0
             label.Font,label.TextSize=Enum.Font.GothamMedium,13
@@ -129,7 +131,13 @@ function ShieldPickup.mount(hub)
             self.gui,self.label=gui,label
         end
         local left=info.remaining and string.format("~%.1fs animation left",info.remaining) or "Pickup animation observed"
-        self.label.Text=string.format("KILLER PICKING UP\n%s  |  %.0f studs",left,distance)
+        local advice="Pre-charge before pickup; 3s stun reference"
+        if hub.shieldGuide and type(hub.shieldGuide.pickupWindow)=="function" then
+            local state,slack=hub.shieldGuide:pickupWindow(info.remaining,nil,os.clock())
+            if state=="PRECHARGE NEEDED" then advice=string.format("PICKUP MAY FINISH FIRST | need ~%.1fs earlier charge",slack)
+            elseif state~="UNKNOWN" then advice="3s reference elapsed in time; contact still required" end
+        end
+        self.label.Text=string.format("KILLER PICKING UP\n%s  |  %.0f studs\n%s",left,distance,advice)
         self.gui.Enabled=hub:isFocused()
     end
     function self:step(now)
@@ -141,6 +149,19 @@ function ShieldPickup.mount(hub)
         end
         self:bindingsStep(now)
         for _,binding in pairs(self.bindings) do
+            local carrying=binding.character:GetAttribute("IsCarrying")==true
+            if binding.pickupAt and carrying~=binding.lastCarrying and now-binding.pickupAt<=10 then
+                local active=self.active[binding.player]
+                local info=active and ShieldPickup.trackInfo(binding.character,active.track)
+                local _,_,ready,age
+                if hub.shieldGuide and type(hub.shieldGuide.pickupWindow)=="function" then
+                    _,_,ready,age=hub.shieldGuide:pickupWindow(info and info.remaining or 0,nil,now)
+                end
+                hub:record("shield.pickup-carry-transition",{carrying=carrying,
+                    secondsSincePickupObserved=now-binding.pickupAt,pickupTrackPlaying=info~=nil,
+                    nativeRushAge=age,threeSecondReferenceRemaining=ready,saveConfirmed=false},true)
+            end
+            binding.lastCarrying=carrying
             local ok,tracks=pcall(binding.animator.GetPlayingAnimationTracks,binding.animator)
             if ok then for index,track in ipairs(tracks) do
                 if index>16 then break end observe(binding,track,"playing-track-backfill",now)
