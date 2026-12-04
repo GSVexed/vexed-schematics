@@ -11,7 +11,7 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument('--luau', required=True)
 args = parser.parse_args()
-source = (root.parent/'ink-game-collector-v1.0.0.lua').read_text()
+source = (root.parent/'ink-game-collector-v1.0.1.lua').read_text()
 parts = []
 for name, text in [('SOURCE', source), ('WRITER', (root/'src/writer.luau').read_text()), ('SERIALIZER', (root/'src/serializer.luau').read_text())]:
     assert ']====]' not in text

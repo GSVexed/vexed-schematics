@@ -29,3 +29,7 @@ Readable third-party implementations, if located later, can be compared with the
 Features affecting hit results, cooldowns, damage, rewards or authority need verified game evidence. A displayed animation or locally changed bar does not establish a server-accepted effect. Start with the feature the user specifically misses: dependable current QTE handling. Add features only when their behavior is supported by the recording and subsequent testing.
 
 The collector does not yet contain an auto-fight/QTE solver or gameplay modifications. Its output will be used for offline analysis; bytecode recovery and reconstruction do not guarantee that a decompiler can reconstruct every function perfectly.
+
+## First implementation
+
+The recovered current HBGQTE module supplies the exact active-button structure and acceptance/expiry rules. The first hub release uses that contract with ordinary key input, and includes breathing, rope-balance, traffic-light and glass adapters from the captured client implementations. See [the release instructions](../README-ink-game-hub-v1.md) for implemented scope and live-test limits. Third-party protected payloads were not reused.

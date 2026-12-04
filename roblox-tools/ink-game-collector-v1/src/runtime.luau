@@ -1,8 +1,8 @@
 
 -- Only client/replicated game data. No UI creation, module execution, remote calls,
 -- decompilation, Source reads, hooks, input synthesis or gameplay property writes.
-if game.GameId ~= 7008097940 then return end
 if not game:IsLoaded() then game.Loaded:Wait() end
+if game.GameId ~= 7008097940 then return end
 local Players = game:GetService("Players")
 local Replicated = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -11,7 +11,9 @@ local Http = game:GetService("HttpService")
 local Tags = game:GetService("CollectionService")
 local Input = game:GetService("UserInputService")
 local player = Players.LocalPlayer
-if not player then return end
+local playerDeadline=os.clock()+30
+while not player and os.clock()<playerDeadline do task.wait(0.1) player=Players.LocalPlayer end
+if not player then warn("[INK CAPTURE] Local player is unavailable; recording did not start.") return end
 local env = type(getgenv) == "function" and getgenv() or _G
 if type(env.VEXED_INK_CAPTURE) == "table" and env.VEXED_INK_CAPTURE.running then
     return env.VEXED_INK_CAPTURE
@@ -37,7 +39,7 @@ env.VEXED_INK_CHAIN = chain
 local stopFile = "INK_CAPTURE_STOP_" .. chain.id .. ".txt"
 local prefix = "INK_CAPTURE_v1_" .. tostring(game.PlaceVersion) .. "_" .. chain.id .. string.format("_s%06d", segment)
 local guiActive = false
-local state = {running = true, phase = "starting", run_id = runId, prefix = prefix,
+local state = {running = true, version = "1.0.1", phase = "starting", run_id = runId, prefix = prefix,
     manifest = prefix .. "_manifest.json", session_id = chain.id, segment = segment, scripts_discovered = 0, scripts_exported = 0,
     script_failures = 0, programs = 0, bytecode_bytes = 0, world_objects = 0,
     movement_samples = 0, skill_frames = 0, trigger_inputs = 0, remote_events = 0,
@@ -51,6 +53,7 @@ local function read(object, name)
     if not object then return nil end
     local ok, value = pcall(function() return object[name] end)
     if ok then return value end
+    return nil
 end
 local function children(object)
     local ok, value = pcall(function() return object:GetChildren() end)
@@ -105,7 +108,9 @@ local function scalar(value)
     if kind == "NumberSequence" or kind == "ColorSequence" then
         local points = {}
         for _, point in ipairs(value.Keypoints) do
-            points[#points + 1] = {time = point.Time, value = scalar(point.Value), envelope = point.Envelope}
+            local item = {time = point.Time, value = scalar(point.Value)}
+            if kind == "NumberSequence" then item.envelope = point.Envelope end
+            points[#points + 1] = item
         end
         return {datatype = kind, keypoints = points}
     end
@@ -190,7 +195,7 @@ local function connect(signal, where, fn)
     end)
     if ok then connections[value] = true return value else errorAt(where, value) end
 end
-local header = {kind = "header", schema = "INK_CLIENT_CAPTURE_V1", collector_version = "1.0.0",
+local header = {kind = "header", schema = "INK_CLIENT_CAPTURE_V1", collector_version = "1.0.1",
     run_id = runId, prefix = prefix, session_id = chain.id, segment = segment, universe_id = game.GameId, place_id = game.PlaceId,
     place_version = game.PlaceVersion, captured_utc = os.date("!%Y-%m-%dT%H:%M:%SZ"),
     baseline_expected = true, in_game_decompilation = false, source_reads = false,
@@ -398,6 +403,7 @@ local function snapshotObject(object, label)
 end
 local function watchObject(object, label)
     if watched[object] or forbidden(object) then return end
+    if not below(object, Workspace) and not below(object, player) and label~="replicated_value" then return end
     -- Bound live subscriptions, not match length. Retirement frees capacity.
     if watchedCount >= 4096 then
         state.coverage.object_subscription_limit = (state.coverage.object_subscription_limit or 0) + 1
@@ -506,7 +512,11 @@ local function inspectTree(root)
         if not state.running or state.stopping then return end
         if forbidden(object) then return end
         visited = visited + 1
-        inspect(object)
+        local ok, reason = pcall(inspect, object)
+        if not ok then
+            state.coverage.instance_read_failures = (state.coverage.instance_read_failures or 0) + 1
+            errorAt("instance_scan", reason)
+        end
         state.nodes_scanned = state.nodes_scanned + 1
         if visited % 100 == 0 then task.wait(0.03) end
         for _, child in ipairs(children(object)) do visit(child) end
@@ -680,6 +690,11 @@ task.spawn(function()
                 end
             end
         end
+        local values=find(Workspace,"Values")
+        if values then
+            local ok, reason=pcall(inspectTree,values)
+            if not ok then errorAt("round_value_scan",reason) end
+        end
         for _, root in ipairs(roots) do
             local ok, reason = pcall(inspectTree, root)
             if not ok then errorAt("tree_scan", reason) end
@@ -848,12 +863,12 @@ local queueTeleport = api("queue_on_teleport", queue_on_teleport) or api("queueo
 if not queueTeleport and type(env.syn) == "table" then queueTeleport = env.syn.queue_on_teleport end
 local localRead = api("readfile", readfile)
 local bootstrapOK, bootstrap = false, nil
-if localRead then bootstrapOK, bootstrap = pcall(localRead, "INK_COLLECTOR_CODE_v1.0.0.lua") end
+if localRead then bootstrapOK, bootstrap = pcall(localRead, "INK_COLLECTOR_CODE_v1.0.1.lua") end
 if queueTeleport and bootstrapOK and type(bootstrap) == "string" and #bootstrap > 0 then
-    local resume = 'if game.GameId == 7008097940 then local e = type(getgenv)=="function" and getgenv() or _G; '
+    local resume = 'if not game:IsLoaded() then game.Loaded:Wait() end; if game.GameId == 7008097940 then local e = type(getgenv)=="function" and getgenv() or _G; '
         .. 'local r=e.readfile or readfile; local ok,v=pcall(r,' .. string.format("%q", stopFile)
         .. '); if not (ok and v=="stopped") then e.VEXED_INK_CHAIN={id=' .. string.format("%q",chain.id)
-        .. ',segment=' .. tostring(segment) .. '}; local loaded,code=pcall(r,"INK_COLLECTOR_CODE_v1.0.0.lua"); '
+        .. ',segment=' .. tostring(segment) .. '}; local loaded,code=pcall(r,"INK_COLLECTOR_CODE_v1.0.1.lua"); '
         .. 'if loaded then local fn,err=loadstring(code); if fn then fn() else warn("[INK CAPTURE] Resume compile failure: "..tostring(err)) end '
         .. 'else warn("[INK CAPTURE] Local resume file unavailable") end end end'
     local ok, reason = pcall(queueTeleport, resume)
@@ -868,10 +883,10 @@ if not state.teleport_queued then
 end
 emit({kind = "continuation", queued = state.teleport_queued == true, session_id = chain.id, segment = segment})
 state.phase = "recording"
-print("[INK CAPTURE] v1.0.0 recording | teleport resume: " .. tostring(state.teleport_queued == true)
+print("[INK CAPTURE] v1.0.1 recording | teleport resume: " .. tostring(state.teleport_queued == true)
     .. " | bytecode: " .. tostring(bytecode ~= nil) .. " | " .. state.manifest)
 local lastMotion, lastOthers, lastCamera, lastSkill, lastRound = -10, -10, -10, -10, -10
-local roundFingerprint = nil
+local roundFingerprint,valuesFingerprint = nil,nil
 connect(read(Run, "RenderStepped"), "skill_gui", function()
     local now = os.clock()
     if now - lastSkill >= 1 / 60 then lastSkill = now skillSample() end
@@ -901,6 +916,15 @@ connect(read(Run, "Heartbeat"), "heartbeat", function()
         if fingerprint ~= roundFingerprint then
             roundFingerprint = fingerprint
             emit({kind = "round_state", state = snapshot})
+        end
+        local values=find(Workspace,"Values")
+        if values then
+            local data={}
+            for _,value in ipairs(children(values)) do
+                if class(value,"ValueBase") and not secretName(value.Name) then data[value.Name]=scalar(read(value,"Value")) end
+            end
+            local encoded=safeEncode(data)
+            if encoded~=valuesFingerprint then valuesFingerprint=encoded emit({kind="round_values",values=data}) end
         end
     end
     if now - lastCamera >= 1 then

@@ -82,6 +82,7 @@ local function object(className, name, parent, properties)
         "Played", "Ended", "Stopped", "Equipped", "Unequipped", "Activated", "Deactivated"}) do self[key] = signal() end
     setmetatable(self, {__index = function(_, key)
         if key == "Source" then error("Source reads are forbidden") end
+        if key == "Text" and className ~= "TextLabel" then error("Text is not a valid member of " .. className) end
         return methods[key]
     end})
     if parent then table.insert(parent.children, self) end
@@ -182,6 +183,7 @@ local function scenario(options)
     local env = setmetatable({}, {__index = getfenv()})
     env.game, env.getgenv = gameObject, function() return env end
     env.typeof = function(value)
+        if type(value) == "table" and value.capture_fixture_type then return value.capture_fixture_type end
         if type(value) == "table" and value.ClassName then return "Instance" end
         return typeof(value)
     end
@@ -372,6 +374,18 @@ ordinary.frame.Visible = true
 ordinary.advance(5)
 check(ordinary.state.skill_frames == 0 and ordinary.state.scripts_exported > 0, "Ordinary ability key was mistaken for a QTE")
 ordinary.state.stop() ordinary.advance(6)
+local gradient = scenario()
+local point = setmetatable({Time=0,Value={capture_fixture_type="Color3",R=1,G=0,B=0}}, {
+    __index=function(_,key) if key=="Envelope" then error("Envelope is not a valid member of ColorSequenceKeypoint") end end})
+local colour = {capture_fixture_type="ColorSequence",Keypoints={point}}
+local number = {capture_fixture_type="NumberSequence",Keypoints={{Time=0,Value=0.5,Envelope=0.1}}}
+local effect = object("UIGradient", "Gradient", gradient.frame, {Color=colour,Transparency=number})
+gradient.frame.Visible = true
+gradient.player.DescendantAdded:Fire(effect)
+gradient.advance(8)
+check(gradient.state.skill_frames > 0 and not gradient.state.errors.skill_gui and not gradient.state.errors.new_game_object,
+    "Real ColorSequence or unsupported GUI properties broke recording")
+gradient.state.stop() gradient.advance(9)
 print("PASS: Ink-only guard; duplicate load; queued continuation and stop marker; failed teleports; late scripts and bytecode retries;")
 print("      QTE geometry and processed inputs; hidden ancestors; renamed-key fallback; textbox exclusion; listener cleanup;")
 print("      empty-write compatibility; explicit disk/queue errors; invalid JSON normalization; segment IDs; binary dedup/collisions.")
