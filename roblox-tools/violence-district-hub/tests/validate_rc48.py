@@ -17,6 +17,7 @@ VERSION = '2.0.0-rc.48'
 LUAU_COMMIT = '97b2f4bf9cd935bed666f3e643a3b749b4d22f38'
 BASELINE = '32b2de13b285e160031bebbd955ebd243802974e'
 ISOLATION_BASELINE = '79c27c82a0869368c41fa078a94a04561d536ec1'
+CROUCH_BEHAVIOR_BASELINE = '7ab439e1c8a203243acaedb1a86a9862e7641202'
 LEGACY_RC46_BASELINE = 'fa34980401b43d0bf5e21008c3876638241c4587'
 LEGACY_RC45_BASELINE = '30af46bea5e6617efb29f051f614cdba066c96eb'
 LEGACY_RC44_BASELINE = '130aef63dc6fbe70b24736f8cb32c4e34bf29090'
@@ -252,7 +253,7 @@ def main():
         required_output='VD_RC47_CROUCH=PASS')
     run('crouch-release-regressions-fail-on-rc46', [sys.executable,
         str(ROOT/'tests/rc47_crouch.py'), '--luau', args.luau,
-        '--baseline-git-ref', ISOLATION_BASELINE], expected_code=1,
+        '--baseline-git-ref', CROUCH_BEHAVIOR_BASELINE], expected_code=1,
         required_output='VD_RC47_CROUCH=FAIL')
     run('bootstrap-promotes-known-old-queued-release-only-when-idle', [sys.executable,
         str(ROOT/'tests/rc48_bootstrap.py'), '--luau', args.luau],
