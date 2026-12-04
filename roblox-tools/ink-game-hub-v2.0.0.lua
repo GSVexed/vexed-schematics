@@ -1,0 +1,1676 @@
+-- Vexed Ink hub v2.0.0
+if not game:IsLoaded() then game.Loaded:Wait() end
+if game.GameId~=7008097940 then return end
+local env=type(getgenv)=="function" and getgenv() or _G
+local core=[========[
+local U=(function()
+local U={}
+function U.get(object,key)
+    if not object then return nil end
+    local ok,value=pcall(function() return object[key] end)
+    if ok then return value end
+    return nil
+end
+function U.find(object,name,recursive)
+    return object and object:FindFirstChild(name,recursive==true) or nil
+end
+function U.path(object,...)
+    for _,name in ipairs({...}) do object=U.find(object,name) if not object then return nil end end
+    return object
+end
+function U.visible(object,root)
+    if not object or not object.Parent then return false end
+    local node=object
+    while node and node~=root do
+        if node:IsA("GuiObject") and not node.Visible then return false end
+        if node:IsA("LayerCollector") and not node.Enabled then return false end
+        if node:IsA("CanvasGroup") and node.GroupTransparency>=0.99 then return false end
+        node=node.Parent
+    end
+    return node==root
+end
+function U.weak() return setmetatable({}, {__mode="k"}) end
+function U.finite(v) return type(v)=="number" and v==v and v>-math.huge and v<math.huge end
+function U.children(root) return root and root:GetChildren() or {} end
+function U.descendants(root,limit)
+    local out,queue,cursor={},{root},1
+    while queue[cursor] and #out<(limit or 4096) do
+        local object=queue[cursor] cursor+=1
+        for _,child in ipairs(object:GetChildren()) do
+            out[#out+1]=child queue[#queue+1]=child
+            if #out>=(limit or 4096) then break end
+        end
+    end
+    return out
+end
+function U.part(object)
+    if not object then return nil end
+    if object:IsA("BasePart") then return object end
+    return U.get(object,"PrimaryPart") or object:FindFirstChildWhichIsA("BasePart",true)
+end
+function U.number(text)
+    if type(text)=="number" then return text end
+    return type(text)=="string" and tonumber(text:match("%-?%d+%.?%d*")) or nil
+end
+function U.guiX(object)
+    local pos,size=U.get(object,"AbsolutePosition"),U.get(object,"AbsoluteSize")
+    return pos and size and pos.X+size.X/2 or nil
+end
+function U.key(text)
+    if type(text)~="string" then return nil end
+    local clean=text:gsub("<.->",""):upper()
+    local token=clean:match("^%s*([A-Z0-9]+)%s*$") or clean:match("^%s*PRESS%s+%[?([A-Z0-9]+)%]?%s*!?%s*$") or clean:match("^%s*%[([A-Z0-9]+)%]%s*$")
+    local alias=({["1"]="One",["2"]="Two",["3"]="Three",["4"]="Four",SPACE="Space",SPACEBAR="Space",
+        BUTTONX="ButtonX",BUTTONY="ButtonY",BUTTONB="ButtonB",BUTTONA="ButtonA"})[token]
+    if alias then return alias end
+    return ({Q=true,E=true,R=true,F=true,G=true,A=true,D=true,W=true,S=true,X=true,Y=true,B=true})[token] and token or nil
+end
+return U
+
+end)()
+local Logic=(function()
+local Logic={}
+function Logic.angleError(angle,goal) return (angle-goal+180)%360-180 end
+function Logic.angleHit(angle,goal,margin)
+    return U.finite(angle) and U.finite(goal) and math.abs(Logic.angleError(angle,goal))<=margin
+end
+function Logic.inWindow(ratio,lower,upper)
+    if not U.finite(ratio) or not U.finite(lower) or not U.finite(upper) or lower>=upper then return false end
+    return ratio>=lower+(upper-lower)*0.12 and ratio<upper-(upper-lower)*0.04
+end
+function Logic.ringDuration(samples,started)
+    if #samples<2 then return nil end
+    local first,last=samples[1],samples[#samples]
+    local dt=last.t-first.t
+    if dt<0.008 or first.size<=last.size or last.size<0 then return nil end
+    local slope=(last.size-first.size)/dt
+    local duration=(last.t-started)-last.size/slope
+    if not U.finite(duration) or duration<0.15 or duration>120 then return nil end
+    local tolerance=math.max(first.size*0.012,0.00001)
+    for _,sample in ipairs(samples) do
+        if math.abs(sample.size-(first.size+slope*(sample.t-first.t)))>tolerance then return nil end
+    end
+    return duration
+end
+function Logic.roomScore(room,required,timeLeft,speed)
+    if not room or not U.finite(required) or required<1 or not room.distance then return nil end
+    if room.blocked then return nil end
+    local eta=room.distance/math.max(1,speed or 16)+0.8
+    if timeLeft and eta>=timeLeft then return nil end
+    local count=room.count or 0
+    local after=count+(room.localInside and 0 or 1)
+    if after>required then return nil end
+    local missing=required-after
+    return 100-missing*17-room.distance*0.22-(room.doorKnown and 0 or 4),eta
+end
+function Logic.nearest(points,position,used)
+    local best,distance
+    for i,point in ipairs(points) do
+        if not used or not used[i] then
+            local d=(point-position).Magnitude
+            if not distance or d<distance then best,distance=i,d end
+        end
+    end
+    return best,distance
+end
+function Logic.health(health,maximum)
+    local p=(tonumber(health) or 0)/math.max(1,tonumber(maximum) or 100)
+    if p>0.65 then return Color3.fromRGB(164,215,166) end
+    if p>0.3 then return Color3.fromRGB(237,195,111) end
+    return Color3.fromRGB(232,125,119)
+end
+function Logic.balanceKey(position,velocity)
+    if not U.finite(position) or not U.finite(velocity) then return nil end
+    local desired=math.clamp((0.5-position)*3,-0.6,0.6)
+    local error=desired-velocity
+    if error>0.18 then return "D" end
+    if error< -0.2 then return "A" end
+    return nil
+end
+return Logic
+
+end)()
+local Telemetry=(function()
+local Telemetry={}
+Telemetry.__index=Telemetry
+function Telemetry.new(env,http,version)
+    local self=setmetatable({env=env,http=http,version=version,rows={},counts={},sequence=0,dirty=false,lastFlush=-10,
+        started=os.time(),maxRows=1400,enabled=true,segment=1,snapshots={}},Telemetry)
+    local read=env.readfile or readfile
+    if type(read)=="function" then
+      for _,filename in ipairs({"VEXED_INK_DIAGNOSTICS_v2.json","VEXED_INK_DIAGNOSTICS_v2.backup.json"}) do
+        local ok,data,raw=pcall(function()
+            local bytes=read(filename)
+            if type(bytes)~="string" or #bytes>1024*1024 then return nil end
+            return http:JSONDecode(bytes),bytes
+        end)
+        if ok and type(data)=="table" and data.schema=="VEXED_INK_DIAGNOSTICS_V2" and data.universe==7008097940
+            and U.finite(data.updated) and os.time()-data.updated>=0 and os.time()-data.updated<12*3600 then
+            self.started=U.finite(data.started) and data.started or self.started
+            self.sequence=U.finite(data.sequence) and math.clamp(data.sequence,0,1e10) or 0
+            self.segment=U.finite(data.segment) and math.clamp(data.segment+1,1,10000) or 1
+            if type(data.events)=="table" then
+                for i=math.max(1,#data.events-self.maxRows+1),#data.events do
+                    local row=data.events[i]
+                    if type(row)=="table" and type(row.feature)=="string" and type(row.event)=="string" then
+                        local copy,n={},0
+                        for k,v in pairs(row) do
+                            if type(k)=="string" and #k<40 and n<24 then
+                                if type(v)=="string" then copy[k]=v:sub(1,120) n+=1
+                                elseif type(v)=="boolean" or U.finite(v) then copy[k]=v n+=1 end
+                            end
+                        end
+                        self.rows[#self.rows+1]=copy
+                    end
+                end
+            end
+            if type(data.counts)=="table" then
+                local n=0 for k,v in pairs(data.counts) do
+                    if n<300 and type(k)=="string" and #k<80 and U.finite(v) and v>=0 then self.counts[k]=v n+=1 end
+                end
+            end
+            if type(data.snapshots)=="table" then
+                for i=math.max(1,#data.snapshots-7),#data.snapshots do
+                    local snap=data.snapshots[i]
+                    if type(snap)=="table" and type(snap.kind)=="string" and type(snap.nodes)=="table" then
+                        local nodes={}
+                        for n=1,math.min(80,#snap.nodes) do
+                            if type(snap.nodes[n])=="table" then
+                                local node,fields={},0
+                                for key,value in pairs(snap.nodes[n]) do
+                                    if type(key)=="string" and #key<=30 and fields<18 then
+                                        if type(value)=="string" then node[key]=value:sub(1,100) fields+=1
+                                        elseif U.finite(value) or type(value)=="boolean" then node[key]=value fields+=1 end
+                                    end
+                                end
+                                nodes[#nodes+1]=node
+                            end
+                        end
+                        self.snapshots[#self.snapshots+1]={kind=snap.kind:sub(1,60),at=U.finite(snap.at) and snap.at or 0,nodes=nodes}
+                    end
+                end
+            end
+            self.lastEncoded=raw
+            break
+        end
+      end
+    end
+    return self
+end
+function Telemetry:snapshot(kind,nodes)
+    if not self.enabled then return end
+    self.snapshots[#self.snapshots+1]={kind=kind,at=os.time(),segment=self.segment,nodes=nodes}
+    while #self.snapshots>8 do table.remove(self.snapshots,1) end
+    self:record("discovery","layout_saved",{kind=kind,nodes=#nodes})
+end
+function Telemetry:record(feature,event,detail)
+    if not self.enabled then return end
+    self.sequence+=1 self.dirty=true
+    local key=feature..":"..event
+    self.counts[key]=(self.counts[key] or 0)+1
+    local row={n=self.sequence,t=math.floor(os.clock()*1000)/1000,at=os.time(),segment=self.segment,feature=feature,event=event}
+    if type(detail)=="table" then
+        for k,v in pairs(detail) do
+            if (type(v)=="number" and U.finite(v)) or type(v)=="boolean" then row[k]=v
+            elseif type(v)=="string" then row[k]=v:sub(1,120) end
+        end
+    end
+    self.rows[#self.rows+1]=row
+    if #self.rows>self.maxRows then table.remove(self.rows,1) end
+end
+function Telemetry:flush(force)
+    if not self.enabled or not self.dirty or not force and os.clock()-self.lastFlush<5 then return end
+    self.lastFlush=os.clock()
+    local write=self.env.writefile or writefile
+    if type(write)~="function" then self.storage="unavailable" return end
+    local ok=pcall(function()
+        local bytes=self.http:JSONEncode({schema="VEXED_INK_DIAGNOSTICS_V2",version=self.version,universe=7008097940,
+            started=self.started,updated=os.time(),segment=self.segment,sequence=self.sequence,counts=self.counts,events=self.rows,snapshots=self.snapshots,in_game_decompilation=false})
+        if self.lastEncoded then write("VEXED_INK_DIAGNOSTICS_v2.backup.json",self.lastEncoded) end
+        write("VEXED_INK_DIAGNOSTICS_v2.json",bytes)
+        self.lastEncoded=bytes
+    end)
+    self.storage=ok and "saved" or "failed"
+    if ok then self.dirty=false end
+end
+return Telemetry
+
+end)()
+local Sender=(function()
+local Sender={}
+Sender.__index=Sender
+local VK={Q=81,E=69,R=82,F=70,G=71,A=65,D=68,W=87,S=83,Space=32,One=49,Two=50,Three=51,Four=52}
+local PADS={ButtonX=true,ButtonY=true,ButtonA=true,ButtonB=true,ButtonR2=true}
+local function dispatch(self,fn,...)
+    self.injecting=true
+    local ok=pcall(fn,...)
+    self.injecting=false
+    return ok
+end
+function Sender.new(env,input,gameObject,telemetry)
+    local ok,manager=pcall(function() return gameObject:GetService("VirtualInputManager") end)
+    local self=setmetatable({env=env,input=input,game=gameObject,manager=ok and manager or nil,telemetry=telemetry,
+        held={},reservations={},blockedUntil={},lastFailure={},running=true,serial=0,mouseOwner=nil,mouseUntil=0,focused=true,focusVerified=false,
+        focusProbe=env.isrbxactive or isrbxactive},Sender)
+    if type(self.focusProbe)=="function" then
+        local success,focused=pcall(self.focusProbe)
+        if success and type(focused)=="boolean" then self.focused=focused self.focusVerified=true end
+    end
+    return self
+end
+function Sender:reserve(owner,keys,priority,untilTime)
+    for _,key in ipairs(keys) do
+        local old=self.reservations[key]
+        if not old or old.untilTime<os.clock() or old.owner==owner or old.priority<=priority then
+            self.reservations[key]={owner=owner,priority=priority,untilTime=untilTime}
+        end
+    end
+end
+function Sender:allowed(owner,key)
+    if type(self.focusProbe)=="function" then
+        local ok,value=pcall(self.focusProbe)
+        if ok and type(value)=="boolean" then self.focused=value self.focusVerified=true end
+    end
+    if not self.running or not self.focused or self.input:GetFocusedTextBox() then return false end
+    if self.blockedUntil[key] and self.blockedUntil[key]>os.clock() then return false end
+    local lock=self.reservations[key]
+    return not lock or lock.untilTime<os.clock() or lock.owner==owner
+end
+function Sender:_event(key,down,backend)
+    if down and backend=="native" and not self.focusVerified then return false end
+    if key=="Mouse1" then
+        if backend=="virtual" then
+            local p=self.input:GetMouseLocation()
+            return dispatch(self,function() self.manager:SendMouseButtonEvent(p.X,p.Y,0,down,self.game,0) end)
+        end
+        local fn=down and (self.env.mouse1press or mouse1press) or (self.env.mouse1release or mouse1release)
+        return type(fn)=="function" and dispatch(self,fn)
+    end
+    if backend=="virtual" then return dispatch(self,function() self.manager:SendKeyEvent(down,Enum.KeyCode[key],false,self.game) end) end
+    local fn=down and (self.env.keypress or keypress) or (self.env.keyrelease or keyrelease)
+    return type(fn)=="function" and VK[key] and dispatch(self,fn,VK[key])
+end
+function Sender:release(key)
+    local row=self.held[key]
+    if not row then return true end
+    local ok=self:_event(key,false,row.backend)
+    if ok then
+        self.held[key]=nil
+        if self.lastError=="Input release pending" then
+            local pending=false for _,other in pairs(self.held) do if other.releasePending then pending=true end end
+            if not pending then self.lastError=nil end
+        end
+    else
+        row.releasePending=true row.retries=(row.retries or 0)+1 row.expires=os.clock()+0.05
+        self.lastError="Input release pending"
+        if self.telemetry and row.retries==1 then self.telemetry:record(row.owner,"release_failed",{key=key}) end
+    end
+    return ok==true
+end
+function Sender:releaseOwner(owner)
+    local keys={}
+    for key,row in pairs(self.held) do if row.owner==owner then keys[#keys+1]=key end end
+    for _,key in ipairs(keys) do self:release(key) end
+    if self.mouseOwner==owner then self.mouseOwner=nil end
+end
+function Sender:down(owner,key,lease)
+    if not self:allowed(owner,key) or not (VK[key] or PADS[key] or key=="Mouse1") then return false end
+    local old=self.held[key]
+    if old then
+        if old.owner~=owner or old.releasePending then return false end
+        old.expires=os.clock()+(lease or 0.12) return true
+    end
+    if key=="Mouse1" then
+        if self.input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then return false end
+    elseif self.input:IsKeyDown(Enum.KeyCode[key]) then return false end
+    local backend=self.manager and "virtual" or "native"
+    local ok=self:_event(key,true,backend)
+    if not ok and backend=="virtual" and (VK[key] or key=="Mouse1") then backend="native" ok=self:_event(key,true,backend) end
+    if not ok then
+        self.lastError="Input backend unavailable" self.blockedUntil[key]=os.clock()+0.15
+        if self.telemetry and os.clock()-(self.lastFailure[owner] or -10)>2 then
+            self.lastFailure[owner]=os.clock() self.telemetry:record(owner,"input_unavailable",{key=key})
+        end
+        return false
+    end
+    self.serial+=1
+    self.held[key]={owner=owner,backend=backend,expires=os.clock()+(lease or 0.12),serial=self.serial}
+    self.lastError=nil
+    return true
+end
+function Sender:pulse(owner,key)
+    if self.held[key] then return false end
+    if not self:down(owner,key,0.035) then return false end
+    local serial=self.held[key].serial
+    task.delay(0.035,function()
+        local row=self.held[key]
+        if row and row.serial==serial then self:release(key) end
+    end)
+    return true
+end
+function Sender:move(owner,x,y)
+    if not self:allowed(owner,"Mouse1") or not U.finite(x) or not U.finite(y) then return false end
+    if self.mouseOwner and self.mouseOwner~=owner and self.mouseUntil>os.clock() then return false end
+    local ok=false
+    if self.manager then ok=dispatch(self,function() self.manager:SendMouseMoveEvent(math.floor(x),math.floor(y),self.game) end) end
+    if not ok then
+        local fn=self.env.mousemoveabs or mousemoveabs
+        if type(fn)=="function" and self.focusVerified then ok=dispatch(self,fn,math.floor(x),math.floor(y)) end
+    end
+    if ok then self.mouseOwner,self.mouseUntil=owner,os.clock()+0.15 else self.lastError="Pointer movement unavailable" end
+    return ok
+end
+function Sender:tick()
+    local now=os.clock()
+    local release={}
+    for key,row in pairs(self.held) do if row.expires<=now then release[#release+1]=key end end
+    for _,key in ipairs(release) do self:release(key) end
+    for key,row in pairs(self.reservations) do if row.untilTime<=now then self.reservations[key]=nil end end
+    if self.mouseUntil<=now then self.mouseOwner=nil end
+end
+function Sender:setFocused(value)
+    self.focused=value self.focusVerified=true
+    if not value then for key in pairs(self.held) do self:release(key) end end
+end
+function Sender:Destroy()
+    self.running=false self.reservations={}
+    for key in pairs(self.held) do self:release(key) end
+    if next(self.held) then
+        task.spawn(function()
+            local untilTime=os.clock()+1.5
+            repeat task.wait(0.05) self:tick() until not next(self.held) or os.clock()>=untilTime
+            if next(self.held) then warn("[INK] Input release still pending; release the affected key manually.") end
+        end)
+    end
+end
+return Sender
+
+end)()
+local Context=(function()
+local Context={}
+Context.__index=Context
+local ALIAS={SkySquidGames="SkySquidGame",RedLightGreenLightHalloween="RedLightGreenLight",RedLightGreenLightChristmas="RedLightGreenLight"}
+function Context.new(world,rep,players,player,http)
+    return setmetatable({world=world,rep=rep,players=players,player=player,http=http,roster={},rosterRaw=nil},Context)
+end
+function Context:poll()
+    local values=U.find(self.world,"Values")
+    local current=U.find(values,"CurrentGame")
+    self.rawRound=tostring(current and current.Value or "")
+    self.round=ALIAS[self.rawRound] or self.rawRound
+    self.started=U.get(U.find(values,"GameStarted"),"Value")==true
+    self.hardcore=U.get(U.find(values,"HardcoreMode"),"Value")==true
+    self.pg=self.player:FindFirstChildOfClass("PlayerGui")
+    self.character=self.player.Character
+    self.humanoid=self.character and self.character:FindFirstChildOfClass("Humanoid")
+    self.root=U.find(self.character,"HumanoidRootPart")
+    self.alive=self.humanoid~=nil and self.humanoid.Health>0 and not U.find(self.character,"Dead") and self.player:GetAttribute("IsDead")~=true
+    self.guard=self.player:GetAttribute("IsGuard")==true
+    self.hider=self.player:GetAttribute("IsHider")==true
+    self.hunter=self.player:GetAttribute("IsHunter")==true
+    self.timeLeft=self.world:GetAttribute("CurrentGameTime")
+    local raw=U.get(U.find(values,"CurrentPlayersAliveTBL"),"Value")
+    if raw~=self.rosterRaw then
+        self.rosterRaw=raw self.roster={} self.rosterKnown=false
+        if type(raw)=="string" then
+            local ok,list=pcall(function() return self.http:JSONDecode(raw) end)
+            if ok and type(list)=="table" then
+                self.rosterKnown=true
+                for _,name in pairs(list) do if type(name)=="string" then self.roster[name]=true end end
+            end
+        end
+    end
+    self.participant=not self.guard and (not self.rosterKnown or self.roster[self.player.Name]==true)
+    local ok,now=pcall(function() return self.world:GetServerTimeNow() end)
+    self.serverNow=ok and now or nil
+    return self
+end
+function Context:living(person)
+    local character=person.Character
+    local hum=character and character:FindFirstChildOfClass("Humanoid")
+    return hum and hum.Health>0 and not U.find(character,"Dead") and person:GetAttribute("IsDead")~=true
+end
+function Context:contestant(person)
+    return self:living(person) and person:GetAttribute("IsGuard")~=true and (not self.rosterKnown or self.roster[person.Name]==true)
+end
+function Context:count()
+    local n=0 for _,person in ipairs(self.players:GetPlayers()) do if self:contestant(person) then n+=1 end end return n
+end
+return Context
+
+end)()
+local QTE=(function()
+-- Passive GUI adapter. Never requires or modifies the native QTE module.
+local QTE={}
+QTE.__index=QTE
+local PC={E=true,F=true,R=true,Q=true,G=true}
+local PAD={X="ButtonX",Y="ButtonY",B="ButtonB",A="ButtonA"}
+function QTE.new(sender,telemetry)
+    return setmetatable({sender=sender,telemetry=telemetry,history=U.weak(),attempts=U.weak(),inputs=0,passes=0,failures=0},QTE)
+end
+function QTE:poll(context,enabled)
+    local impact=U.find(context.pg,"ImpactFrames")
+    self.busy=U.find(context.character,"ActiveQTE")~=nil self.status="Waiting for prompt"
+    local now=tick()
+    local seen={}
+    if impact then for _,holder in ipairs(impact:GetChildren()) do
+        if holder.Name~="QTEHolder" then continue end
+        local outers={}
+        for _,o in ipairs(holder:GetChildren()) do if o:IsA("GuiObject") and o.Name=="OuterRingTemplate" then outers[o.ZIndex]=o end end
+        for _,inner in ipairs(holder:GetChildren()) do
+            if not inner:IsA("GuiObject") then continue end
+            local outer=outers[inner.ZIndex-1]
+            local label=U.path(inner,"QTEMain","Button","Inner","Info")
+            local text=U.get(label,"Text")
+            local key=PC[text] and text or PAD[text]
+            local started=inner:GetAttribute("StartedAt")
+            if not outer or not key or not U.finite(started) then continue end
+            seen[inner]=true
+            local state=self.attempts[inner]
+            if not state or state.started~=started then
+                state={started=started,key=key,samples={},first=now}
+                self.attempts[inner]=state
+                self.telemetry:record("qte","detected",{key=key})
+            end
+            local failed=inner:GetAttribute("Failed")==true
+            local pressed=outer:GetAttribute("PressedOnce")==true
+            if failed or pressed then
+                if not state.result then
+                    state.result=state.sent and (failed and "local_fail" or "local_pass") or (failed and "unanswered_failure" or "other_input_observed")
+                    if state.sent then if failed then self.failures+=1 else self.passes+=1 end end
+                    self.telemetry:record("qte",state.result,{key=key})
+                end
+                continue
+            end
+            if inner:GetAttribute("Tweening") or not U.visible(inner,context.pg) or not U.visible(outer,context.pg) then continue end
+            self.busy=true
+            self.sender:reserve("qte",{key},100,os.clock()+0.12)
+            local size=outer.Size.X.Scale
+            local samples=state.samples
+            if #samples==0 or now>samples[#samples].t then
+                samples[#samples+1]={t=now,size=size}
+                if #samples>7 then table.remove(samples,1) end
+            end
+            local duration=Logic.ringDuration(samples,started)
+            if not duration then self.status="Reading prompt timing" continue end
+            local ratio=(now-started)/duration
+            self.status=enabled and "Timing matching keys" or "Manual prompt · helpers paused"
+            if enabled and context.alive and not (context.started and context.participant==false) and not state.sent and Logic.inWindow(ratio,1/2.15,1/1.75) then
+                if self.sender:pulse("qte",key) then
+                    state.sent=true self.inputs+=1
+                    self.telemetry:record("qte","input_sent",{key=key,ratio=ratio,duration=duration})
+                end
+            end
+        end
+    end end
+    for inner,state in pairs(self.attempts) do
+        if not seen[inner] and not state.closed then
+            state.closed=true
+            if state.sent and not state.result then self.telemetry:record("qte","outcome_unknown",{key=state.key}) end
+            if not state.sent and not state.result then self.telemetry:record("qte","unanswered_or_cancelled",{key=state.key}) end
+        end
+    end
+    return self.busy
+end
+function QTE:Destroy() self.sender:releaseOwner("qte") self.attempts={} end
+return QTE
+
+end)()
+local Cookie=(function()
+-- Trace native remaining outline geometry through mouse input. No fake completion.
+local Cookie={}
+Cookie.__index=Cookie
+function Cookie.new(world,rep,guiService,sender,telemetry)
+    return setmetatable({world=world,rep=rep,guiService=guiService,sender=sender,telemetry=telemetry,
+        lastScan=-10,outline=nil,target=nil,lastDone=0,status="Waiting for cookie",completed=0},Cookie)
+end
+function Cookie:stop(reason)
+    self.sender:releaseOwner("cookie")
+    self.target=nil self.settle=nil self.holding=false
+    if reason then self.status=reason end
+end
+function Cookie:fear(context)
+    local bar=U.path(context.pg,"DalgonaUI","Breathing","CrackProgressBar")
+    local text=U.get(U.find(bar,"ChanceShadow"),"Text")
+    return U.number(text) or (U.get(U.path(bar,"Holder","Fill"),"Size") and bar.Holder.Fill.Size.X.Scale*100) or 0
+end
+function Cookie:discover(context)
+    if os.clock()-self.lastScan<0.7 then return end
+    self.lastScan=os.clock()
+    local effects=U.find(self.world,"Effects")
+    local best,score
+    for _,model in ipairs(U.children(effects)) do
+        if not model:IsA("Model") and not model:IsA("Folder") then continue end
+        if model.Name:sub(-7)~="Outline" then continue end
+        local n=0 for _,p in ipairs(model:GetChildren()) do if p:IsA("BasePart") and not p:GetAttribute("Done") then n+=1 end end
+        if n>0 then
+            local p=model:FindFirstChildWhichIsA("BasePart")
+            local distance=p and context.root and (p.Position-context.root.Position).Magnitude or math.huge
+            if distance<12 and (not score or distance<score) then best,score=model,distance end
+        end
+    end
+    if best and best~=self.outline then
+        self:stop() self.outline=best self.initial=#best:GetChildren() self.seenComplete=false self.lastDone=os.clock() self.stalls=0 self.blockedCount=nil
+        self.telemetry:record("cookie","outline_found",{shape=best.Name,parts=self.initial})
+    end
+end
+function Cookie:step(context,enabled,menuOpen,qteBusy)
+    if not enabled then self:stop("Off") self.stalls=0 self.blockedCount=nil return end
+    if context.round~="Dalgona" or not context.alive or context.guard then self:stop("Waiting for Dalgona") self.outline=nil return end
+    if menuOpen then self:stop("Close menu to trace · Right Shift") return end
+    if qteBusy then self:stop("Paused for duel") return end
+    local playing=U.find(context.player,"PlayingDalgonaCurrently") or context.character and context.character:GetAttribute("HasDalgonaFolders")
+    local camera=self.world.CurrentCamera
+    if not playing or not camera or camera.CameraType~=Enum.CameraType.Scriptable then self:stop("Waiting for active cookie") return end
+    self:discover(context)
+    local outline=self.outline
+    if not outline or not outline.Parent then self:stop("Reading cookie geometry") return end
+    local remaining={}
+    for _,p in ipairs(outline:GetChildren()) do if p:IsA("BasePart") and not p:GetAttribute("Done") then remaining[#remaining+1]=p end end
+    if self.blockedCount then
+        if #remaining<self.blockedCount then self.blockedCount=nil self.stalls=0
+        else self:stop("Trace paused · native progress needs checking") return end
+    end
+    if #remaining==0 then
+        self:stop("Trace complete · awaiting game result")
+        if not self.seenComplete then self.seenComplete=true self.completed+=1 self.telemetry:record("cookie","native_outline_completed",{shape=outline.Name}) end
+        return
+    end
+    if self:fear(context)>=18 then self:stop("Breathing before continuing") return end
+    if not self.target or self.target.Parent~=outline or self.target:GetAttribute("Done") then
+        if self.target then self.lastDone=os.clock() self.stalls=0 end
+        self:stop()
+        local mouse=self.sender.input:GetMouseLocation()
+        local best,distance
+        for _,p in ipairs(remaining) do
+            local v,onScreen=camera:WorldToScreenPoint(p.Position)
+            if onScreen and v.Z>0 then
+                local d=(Vector2.new(v.X,v.Y)-mouse).Magnitude
+                if not distance or d<distance then best,distance=p,d end
+            end
+        end
+        self.target=best self.targetSince=os.clock()
+        if not best then self.status="Cookie outside camera view" return end
+    end
+    local target=self.target
+    local worldPoint=target.CFrame:PointToWorldSpace(Vector3.new(0,target.Size.Y/2,0))
+    local pixel,onScreen=camera:WorldToScreenPoint(worldPoint)
+    if not onScreen or pixel.Z<=0 then self:stop("Waiting for cookie camera") return end
+    -- Native obj.Mouse subtracts GuiInset before ScreenPointToRay. Undo that offset.
+    local inset=self.guiService:GetGuiInset()
+    local x,y=pixel.X+inset.X,pixel.Y+inset.Y
+    local viewport=camera.ViewportSize
+    if x<2 or x>viewport.X-2 or y<2 or y>viewport.Y-2 then self:stop("Cookie point outside viewport") return end
+    self.sender:reserve("cookie",{"Mouse1"},80,os.clock()+0.12)
+    if not self.sender:move("cookie",x,y) then self:stop("Pointer input unavailable") return end
+    if not self.settle then self.settle=os.clock() return end
+    if os.clock()-self.settle<0.035 then return end
+    if os.clock()-self.targetSince>0.65 then
+        self.stalls=(self.stalls or 0)+1
+        if self.stalls>=3 then self.blockedCount=#remaining end
+        self:stop("Trace stalled · waiting for native progress")
+        self.retryAt=os.clock()+0.5
+        self.telemetry:record("cookie","point_stalled",{remaining=#remaining})
+        return
+    end
+    if self.retryAt and os.clock()<self.retryAt then return end
+    if self.sender:down("cookie","Mouse1",0.12) then
+        self.holding=true self.status=("Tracing %s · %d left"):format(outline.Name:gsub("Outline$",""),#remaining)
+    end
+end
+function Cookie:Destroy() self:stop() self.outline=nil end
+return Cookie
+
+end)()
+local Checks=(function()
+local Checks={}
+Checks.__index=Checks
+local function ancestorNamed(node,name,root)
+    while node and node~=root do if node.Name==name then return node end node=node.Parent end
+    return nil
+end
+function Checks.new(sender,telemetry)
+    return setmetatable({sender=sender,telemetry=telemetry,states=U.weak(),nodes={},lastScan=-10,status={},recoveryResults=0},Checks)
+end
+function Checks:feedback(name,packet)
+    if name=="LunchboxRecovery" and type(packet)=="table" and packet.Action=="Result" then
+        self.recoveryResults+=1
+        self.telemetry:record("recovery",packet.Success and "confirmed_success" or "confirmed_failure",{})
+    elseif name=="JumpRopeRating" and type(packet)=="table" then
+        if packet.Action=="BalanceResult" or packet.Action=="CancelBalance" then
+            self.balanceEnd=os.clock() self.balanceActive=false
+            self.telemetry:record("balance",packet.Action=="CancelBalance" and "cancelled" or packet.Success and "confirmed_success" or "confirmed_failure",{})
+        elseif packet.Action=="StartBalance" then self.balanceEnd=nil self.balanceActive=true end
+    end
+end
+function Checks:scan(context)
+    if context.pg==self.pg and os.clock()-self.lastScan<0.5 then return end
+    self.pg=context.pg self.lastScan=os.clock() self.nodes={}
+    local roots={}
+    for _,o in ipairs(U.children(context.pg)) do
+        if o.Name=="ImpactFrames" or o.Name=="OtherUIHolder" or o.Name=="LunchboxRecoveryCheck" or o.Name:lower():find("tug",1,true) then roots[#roots+1]=o end
+    end
+    for _,root in ipairs(roots) do for _,o in ipairs(U.descendants(root,4500)) do
+        if o.Name=="CircleBase" or o.Name=="MainBar" or o.Name=="DdakjiPowerBar" or o.Name=="QTEScreen" then self.nodes[#self.nodes+1]=o end
+    end end
+end
+function Checks:recovery(context,enabled,busy)
+    self.status.recovery=enabled and "Waiting for recovery check" or "Off"
+    local gui=U.find(context.pg,"LunchboxRecoveryCheck")
+    if not gui or not U.visible(gui,context.pg) then return end
+    self.sender:reserve("recovery",{"Space"},90,os.clock()+0.12)
+    if not enabled or busy or not context.alive then return end
+    local started,goal,id=gui:GetAttribute("StartsAt"),gui:GetAttribute("GoalAngle"),gui:GetAttribute("CheckId")
+    if not U.finite(started) or not U.finite(goal) or not context.serverNow then self.status.recovery="Unsupported check timing" return end
+    local state=self.states[gui]
+    if not state or state.id~=id then state={id=id} self.states[gui]=state self.telemetry:record("recovery","detected",{}) end
+    self.status.recovery="Timing recovery check"
+    local age=context.serverNow-started
+    if not state.sent and age>=0 and age<=2 and Logic.angleHit(age*180%360,goal,12) then
+        if self.sender:pulse("recovery","Space") then state.sent=true self.telemetry:record("recovery","input_sent",{age=age}) end
+    end
+end
+function Checks:circle(node,owner,context)
+    local arrow=U.find(node,"Arrow")
+    local goal
+    for _,name in ipairs({"Small","Medium","Large"}) do
+        local candidate=U.find(node,name)
+        if candidate and U.visible(candidate,context.pg) then goal=candidate break end
+    end
+    local button=U.find(node,"TextButton")
+    local label=button and button:FindFirstChildWhichIsA("TextLabel",true)
+    local key=U.key(U.get(label,"Text"))
+    if key=="X" then key="ButtonX" end
+    if not arrow or not goal or not key or not U.visible(arrow,context.pg) then return false end
+    local a,g=U.get(arrow,"Rotation"),U.get(goal,"Rotation")
+    if not U.finite(a) or not U.finite(g) then return false end
+    local state=self.states[node]
+    if not state then state={last=-10,armed=true} self.states[node]=state end
+    local errorAngle=math.abs(Logic.angleError(a,g))
+    if state.goal~=g then state.goal=g state.armed=true end
+    if errorAngle>45 then state.armed=true end
+    if state.armed and errorAngle<=4 and os.clock()-state.last>=0.25 then
+        if self.sender:pulse(owner,key) then
+            state.last=os.clock() state.armed=false
+            self.telemetry:record(owner,"input_sent",{layout="circle",angle_error=errorAngle})
+        end
+    end
+    return true
+end
+function Checks:linear(node,owner,context,key,lower,upper)
+    local mover=U.find(node,"PlayerMover") or U.find(node,"Needle") or U.find(node,"Indicator") or U.find(node,"Pointer")
+    if not mover or not U.visible(mover,context.pg) then return false end
+    local state=self.states[mover]
+    if not state then state={last=-10,armed=true} self.states[mover]=state end
+    local x=mover.Position.X.Scale
+    if not lower then
+        local zone=U.find(node,"SuccessZone") or U.find(node,"Perfect") or U.find(node,"HitArea") or U.find(node,"Target")
+        local mx=U.guiX(mover)
+        if not zone or not mx or not U.visible(zone,context.pg) then return false end
+        local left,size=zone.AbsolutePosition.X,zone.AbsoluteSize.X
+        if size<=0 then return false end
+        x=(mx-left)/size lower,upper=0.25,0.75
+    end
+    local inside=x>=lower and x<=upper
+    if not inside then state.armed=true end
+    if inside and state.armed and os.clock()-state.last>=0.14 then
+        if self.sender:pulse(owner,key) then state.last=os.clock() state.armed=false self.telemetry:record(owner,"input_sent",{layout="bar",ratio=x}) end
+    end
+    return true
+end
+function Checks:step(context,config,busy,menuOpen)
+    if context.round~="JumpRope" then self.balanceActive=nil self.balanceEnd=nil end
+    self:scan(context)
+    self:recovery(context,config.recovery,busy)
+    self.status.tug=config.tug and "Waiting for Tug of War" or "Off"
+    self.status.pentathlon=config.pentathlon and "Waiting for Pentathlon" or "Off"
+    if not context.alive or busy or context.started and context.participant==false then return end
+    if context.round=="TugOfWar" and config.tug then
+        local compatible=false
+        for _,node in ipairs(self.nodes) do
+            if not U.visible(node,context.pg) or ancestorNamed(node,"LunchboxRecoveryCheck",context.pg) then continue end
+            if node.Name=="CircleBase" then compatible=self:circle(node,"tug",context) or compatible
+            elseif node.Name=="MainBar" then
+                local root=node
+                local isTug=false
+                while root and root~=context.pg do if root.Name:lower():find("tug",1,true) then isTug=true break end root=root.Parent end
+                if isTug then
+                    local label=node.Parent:FindFirstChild("Keybind",true) or node.Parent:FindFirstChild("InputKey",true)
+                    local key=U.key(U.get(label,"Text"))
+                    if key then compatible=self:linear(node,"tug",context,key) or compatible end
+                end
+            end
+        end
+        self.status.tug=compatible and "Timing native check · live verification pending" or "Waiting for compatible skill-check UI"
+    end
+    if not config.pentathlon or context.round~="Pentathlon" then return end
+    self.status.pentathlon="Waiting for active event"
+    for _,node in ipairs(self.nodes) do
+        if not U.visible(node,context.pg) then continue end
+        local gonggi=ancestorNamed(node,"Gonggi",context.pg)
+        if node.Name=="QTEScreen" and gonggi then
+            local inner=U.path(node,"MainBar","ButtonContents","Inner")
+            local best
+            for _,o in ipairs(U.children(inner)) do
+                if o:IsA("ImageLabel") and o.Visible and o.ImageTransparency<0.2 and o:GetAttribute("InputType") then
+                    if not best or o.LayoutOrder<best.LayoutOrder then best=o end
+                end
+            end
+            if best then
+                local n=best:GetAttribute("InputType")
+                local key=({"One","Two","Three","Four"})[n]
+                local state=self.states[best]
+                if key and not state then
+                    if self.sender:pulse("pentathlon",key) then self.states[best]={sent=true} self.telemetry:record("pentathlon","gonggi_key_sent",{number=n}) end
+                end
+                self.status.pentathlon="Gonggi · matching the sequence"
+            end
+        elseif node.Name=="MainBar" and ancestorNamed(node,"FlyingStone",context.pg) and not menuOpen then
+            self:linear(node,"pentathlon",context,"Mouse1",0.486,0.514)
+            self.status.pentathlon="Flying Stone · timing centre"
+        elseif node.Name=="MainBar" and ancestorNamed(node,"SpinningTop",context.pg) then
+            local mover=U.find(node,"PlayerMover")
+            if mover then
+                local row=self.states[mover] or {last=-10} self.states[mover]=row
+                local x,now=mover.Position.X.Scale,os.clock()
+                local velocity=row.sampleAt and now>row.sampleAt and (x-row.x)/(now-row.sampleAt) or 0
+                row.x=x row.sampleAt=now
+                local key=Logic.balanceKey(x,velocity)
+                if key and now-row.last>=0.085 then
+                    if self.sender:pulse("pentathlon",key) then row.last=now end
+                end
+                self.status.pentathlon="Spinning Top · stabilizing"
+            end
+        end
+    end
+    if not menuOpen then self:worldPentathlon(context) end
+end
+function Checks:worldPentathlon(context)
+    local holder=U.find(context.pg,"OtherUIHolder")
+    local gonggi=U.find(holder,"Gonggi")
+    local jegi=U.find(holder,"Jegi")
+    local gonggiActive=gonggi and U.visible(gonggi,context.pg)
+    local jegiActive=jegi and U.visible(jegi,context.pg)
+    if not gonggiActive and not jegiActive then return end
+    if not self.lastWorldScan or os.clock()-self.lastWorldScan>=0.6 then
+        self.lastWorldScan=os.clock() self.pieces={} self.jegiBall=nil self.jegiRoot=nil
+        local effects=U.find(context.world,"Effects")
+        for _,o in ipairs(U.descendants(effects,2800)) do
+            if o.Name=="GrabHighlight" and o:IsA("Highlight") and o.Parent and o.Parent:IsA("BasePart") then self.pieces[#self.pieces+1]=o.Parent end
+            if o.Name=="Ball" and o:IsA("BasePart") and U.find(o,"Trail") then self.jegiBall=o end
+        end
+        for _,model in ipairs(U.children(effects)) do
+            if model.Name==context.character.Name and model:IsA("Model") then self.jegiRoot=U.find(model,"Right Leg") end
+        end
+    end
+    if gonggiActive then
+        local qte=U.find(gonggi,"QTEScreen")
+        if qte and U.visible(qte,context.pg) then return end
+        local camera=context.world.CurrentCamera
+        if not camera then return end
+        for _,p in ipairs(self.pieces or {}) do
+            if not p.Parent or not U.find(p,"GrabHighlight") then continue end
+            local row=self.states[p] or {last=-10} self.states[p]=row
+            if os.clock()-row.last<0.8 then continue end
+            local screen,visible=camera:WorldToScreenPoint(p.Position)
+            if visible and screen.Z>0 and self.sender:move("pentathlon",screen.X,screen.Y) and self.sender:pulse("pentathlon","Mouse1") then
+                row.last=os.clock() self.telemetry:record("pentathlon","gonggi_piece_input",{})
+                self.status.pentathlon="Gonggi · selecting highlighted piece"
+                return
+            end
+        end
+    elseif jegiActive and self.jegiBall and self.jegiRoot and self.jegiBall.Parent and self.jegiRoot.Parent then
+        local ball,now=self.jegiBall,os.clock()
+        local foot=self.jegiRoot.CFrame:PointToWorldSpace(Vector3.new(0,-1,-0.5))
+        local distance=(ball.Position-foot).Magnitude
+        local falling=self.jegiPosition and ball.Position.Y<self.jegiPosition.Y
+        self.jegiPosition=ball.Position
+        local trail=U.find(ball,"Trail")
+        local waiting=trail and trail.Enabled==false or U.get(ball,"Transparency")==1
+        if distance<0.82 and (falling or waiting) and now-(self.lastJegi or -10)>0.72 then
+            if self.sender:pulse("pentathlon","Space") then
+                self.lastJegi=now self.telemetry:record("pentathlon","jegi_kick_input",{distance=distance})
+            end
+        end
+        self.status.pentathlon="Jegi · watching the kick window"
+    end
+end
+function Checks:Destroy() for _,owner in ipairs({"tug","recovery","pentathlon"}) do self.sender:releaseOwner(owner) end self.states={} end
+return Checks
+
+end)()
+local Assists=(function()
+local Assists={}
+Assists.__index=Assists
+function Assists.new(world,rep,sender,telemetry,actions)
+    return setmetatable({world=world,rep=rep,sender=sender,telemetry=telemetry,actions=actions,
+        balance=U.weak(),lastBreath=-10,red=nil,redAt=-10,braking=false,status={},lastJump=-10},Assists)
+end
+function Assists:effect(packet)
+    if type(packet)~="table" then return end
+    if packet.EffectName=="TrafficLight" then
+        if packet.RedLight then self.red=true self.redAt=os.clock() end
+        if packet.GreenLight or packet.Over or packet.Setup then self.red=false self.redAt=os.clock() end
+    end
+    if typeof(packet.Rope)=="Instance" and U.find(packet.Rope,"Yowut") then self.rope=packet.Rope self.previousRope=nil end
+end
+function Assists:brake(value)
+    if self.braking==value then return end self.braking=value
+    if value then
+        self.actions:BindActionAtPriority("VexedInkBrakeV2",function() return Enum.ContextActionResult.Sink end,false,5000,
+            Enum.PlayerActions.CharacterForward,Enum.PlayerActions.CharacterBackward,Enum.PlayerActions.CharacterLeft,
+            Enum.PlayerActions.CharacterRight,Enum.PlayerActions.CharacterJump,Enum.KeyCode.Q,Enum.KeyCode.LeftShift)
+    else self.actions:UnbindAction("VexedInkBrakeV2") end
+end
+function Assists:manual(key)
+    if key==Enum.KeyCode.Q then self.manualBreath=os.clock() end
+end
+function Assists:step(context,config,qteBusy,cookie,checks)
+    self.status.breathing=config.breathing and "Waiting for Dalgona" or "Off"
+    self.status.balance=config.balance and "Waiting for Jump Rope" or "Off"
+    self.status.jump=config.jump and "Waiting for rope trajectory" or "Off"
+    self.status.redlight=config.redlight and "Waiting for traffic signal" or "Off"
+    local impact=U.find(context.pg,"ImpactFrames")
+    if context.round~=self.previousRound then
+        if context.round~="RedLightGreenLight" then self.red=nil self.redAt=-10 end
+        self.previousRound=context.round
+    end
+    if context.round=="RedLightGreenLight" then
+        local indicator=U.find(impact,"TrafficLightEmpty")
+        local images=U.path(self.rep,"Effects","Images","TrafficLights")
+        if indicator and images and U.visible(indicator,context.pg) then
+            local red,green=U.find(images,"RedLight"),U.find(images,"GreenLight")
+            if red and indicator.Image==red.Image then self.red=true self.redAt=os.clock()
+            elseif green and indicator.Image==green.Image then self.red=false self.redAt=os.clock() end
+        end
+    end
+    local stop=config.redlight and context.round=="RedLightGreenLight" and context.alive and context.started and self.red==true and os.clock()-self.redAt<12
+    self:brake(stop)
+    if stop then
+        context.humanoid:Move(Vector3.zero,false)
+        local velocity=context.root and context.root.AssemblyLinearVelocity
+        self.status.redlight=velocity and Vector3.new(velocity.X,0,velocity.Z).Magnitude>0.5 and "Input held · motion still detected" or "Red · movement input held"
+    end
+    if not context.alive or qteBusy then return end
+    if context.round=="Dalgona" and config.breathing then
+        local breathing=U.path(context.pg,"DalgonaUI","Breathing")
+        if breathing and U.visible(breathing,context.pg) then
+            local fear=cookie:fear(context)
+            if self.lastFear and fear<self.lastFear-2 then self.lastBreath=os.clock() self.breathPending=nil end
+            self.lastFear=fear
+            local since=math.max(self.lastBreath,self.manualBreath or -10,self.breathPending or -10)
+            if fear>=config.fearTarget and os.clock()-since>=2.08 then
+                if self.sender:pulse("breathing","Q") then self.breathPending=os.clock() self.telemetry:record("breathing","input_sent",{fear=fear}) end
+            end
+            self.status.breathing=("Fear %.0f%% · breath backup"):format(fear)
+        end
+    end
+    local activeBalance=false
+    if context.round=="JumpRope" and config.balance and impact and U.find(context.character,"PlayingJumpRope") then
+        for _,panel in ipairs(impact:GetChildren()) do
+            local indicator=U.find(panel,"Indicator")
+            if not indicator or not U.find(panel,"ArrowLeft") or not U.find(panel,"ArrowRight") or not U.visible(panel,context.pg) then continue end
+            if checks.balanceActive==false then continue end
+            local row=self.balance[panel]
+            if not row then row={sign=indicator.Rotation>0 and 1 or -1,last=-10,started=os.clock()} self.balance[panel]=row end
+            if checks.balanceEnd and checks.balanceEnd>=row.started then continue end
+            activeBalance=true
+            self.status.balance="Correcting native balance prompt"
+            if indicator.Rotation*row.sign<=0 then continue end
+            if os.clock()-row.last>=0.15 then
+                if self.sender:pulse("balance",row.sign>0 and "A" or "D") then row.last=os.clock() self.telemetry:record("balance","input_sent",{}) end
+            end
+        end
+    end
+    if config.jump and context.round=="JumpRope" and not activeBalance then self:jump(context) end
+end
+function Assists:jump(context)
+    local rope=self.rope
+    local part=rope and U.find(rope,"Yowut")
+    if not part or not part.Parent or not part:IsA("BasePart") or not context.root then return end
+    local now=os.clock() local current=part.CFrame
+    local old=self.previousRope
+    self.previousRope={cf=current,t=now}
+    if not old or now-old.t<0.005 or now-old.t>0.15 then return end
+    if not context.character:GetAttribute("JumpRopeZone") or not U.find(context.character,"PlayingJumpRope") or U.find(context.character,"Stun") then return end
+    if context.humanoid.FloorMaterial==Enum.Material.Air or now-self.lastJump<0.65 then return end
+    local dt=now-old.t
+    local axis,angle=old.cf:ToObjectSpace(current):ToAxisAngle()
+    if math.abs(angle)/dt>35 then self.status.jump="Rope movement discontinuity" return end
+    local velocity=(current.Position-old.cf.Position)/dt
+    if velocity.Magnitude<0.3 and math.abs(angle)<0.0001 then return end
+    local feet=context.root.Position-Vector3.new(0,context.humanoid.HipHeight+context.root.Size.Y/2,0)
+    for _,ahead in ipairs({0.18,0.24,0.3}) do
+        local orientation=(current-current.Position)*CFrame.fromAxisAngle(axis,angle*ahead/dt)
+        local predicted=orientation+(current.Position+velocity*ahead)
+        local point=predicted:PointToObjectSpace(feet+context.root.AssemblyLinearVelocity*ahead)
+        local size=part.Size/2
+        if math.abs(point.X)<size.X+0.8 and math.abs(point.Z)<size.Z+0.8 and math.abs(point.Y)<size.Y+1 then
+            if self.sender:pulse("jump","Space") then
+                self.lastJump=now self.status.jump="Jump sent · prediction unverified"
+                self.telemetry:record("jump","input_sent",{lead=ahead})
+            end
+            return
+        end
+    end
+    self.status.jump="Watching native rope trajectory"
+end
+function Assists:Destroy()
+    self:brake(false)
+    for _,owner in ipairs({"breathing","balance","jump"}) do self.sender:releaseOwner(owner) end
+end
+return Assists
+
+end)()
+local Navigation=(function()
+local Navigation={}
+Navigation.__index=Navigation
+function Navigation.new(world,telemetry)
+    local self=setmetatable({world=world,telemetry=telemetry,roofs=U.weak(),doors=U.weak(),running=true,
+        mingle={},hns={},status={},connections={},last=-10},Navigation)
+    local function inspect(o)
+        if o.Name=="InsideRoomRayCheck" and o:IsA("BasePart") then self.roofs[o]=true end
+        if o.Name=="FullDoorAnimated" and o:IsA("Model") then self.doors[o]=true end
+    end
+    self.connections[1]=world.DescendantAdded:Connect(inspect)
+    task.spawn(function()
+        local queue,cursor={world},1
+        while self.running and queue[cursor] and cursor<70000 do
+            local o=queue[cursor] cursor+=1 inspect(o)
+            for _,c in ipairs(o:GetChildren()) do queue[#queue+1]=c end
+            if cursor%120==0 then task.wait() end
+        end
+    end)
+    return self
+end
+function Navigation:effect(packet)
+    if type(packet)=="table" and packet.EffectName=="MingleGUI" and U.finite(packet.RoomAmountRequired) then
+        self.required=packet.RoomAmountRequired
+        self.mingleUntil=os.clock()+(tonumber(packet.CountdownTime) or 0)
+    end
+end
+local function belowRoof(roof,position)
+    local p=roof.CFrame:PointToObjectSpace(position)
+    return math.abs(p.X)<=roof.Size.X/2 and math.abs(p.Z)<=roof.Size.Z/2 and p.Y<=4 and p.Y>=-24
+end
+function Navigation:update(context,config)
+    if os.clock()-self.last<0.35 then return end self.last=os.clock()
+    self.mingle={} self.hns={}
+    self.status.mingle=config.mingle and "Waiting for Mingle" or "Off"
+    self.status.hns=config.hns and "Waiting for Hide and Seek" or "Off"
+    self.threat=nil self.cooldowns={}
+    if not context.root then return end
+    if config.mingle and context.round=="Mingle" then
+        local required=self.required
+        local gui=U.path(context.pg,"OtherUIHolder","Mingle")
+        if not required and gui then
+            local text=U.get(U.find(gui,"PlayersInRoom"),"Text")
+            required=type(text)=="string" and tonumber(text:match("/%s*(%d+)")) or nil
+        end
+        local left=self.mingleUntil and self.mingleUntil-os.clock() or nil
+        if left and left<=0 then self.status.mingle="Waiting for next room count" return end
+        local rooms={}
+        for roof in pairs(self.roofs) do
+            if not roof.Parent then self.roofs[roof]=nil continue end
+            local row={object=roof.Parent,part=roof,count=0,distance=(roof.Position-context.root.Position).Magnitude,localInside=false}
+            local carried=U.find(context.character,"BeingPowerHeld")
+            local owner=carried and U.get(carried,"Value")
+            local root=owner and U.find(owner,"HumanoidRootPart") or context.root
+            row.localInside=belowRoof(roof,root.Position)
+            for _,person in ipairs(context.players:GetPlayers()) do
+                if not context:contestant(person) then continue end
+                local c=person.Character
+                local h=U.find(c,"BeingPowerHeld") local holder=h and U.get(h,"Value")
+                local p=holder and U.find(holder,"HumanoidRootPart") or U.find(c,"HumanoidRootPart")
+                if p and belowRoof(roof,p.Position) then row.count+=1 end
+            end
+            local opened=row.object:GetAttribute("STATEOPENED")
+            local closed=row.object:GetAttribute("STATECLOSED")
+            row.doorKnown=opened~=nil or closed~=nil
+            row.blocked=closed==true and opened~=true and not row.localInside
+            if required then row.score,row.eta=Logic.roomScore(row,required,left,context.humanoid.WalkSpeed) end
+            rooms[#rooms+1]=row
+        end
+        table.sort(rooms,function(a,b) return (a.score or -math.huge)>(b.score or -math.huge) end)
+        local selected=0
+        for _,row in ipairs(rooms) do
+            if row.localInside or row.score and selected<2 then
+                if not row.localInside then selected+=1 end
+                row.recommended=not row.localInside and selected==1
+                row.text=("%s %d/%s"):format(row.localInside and "HERE" or row.recommended and "ROOM" or "BACKUP",row.count,tostring(required or "?"))
+                row.good=required and row.count==required and row.localInside or row.recommended
+                self.mingle[#self.mingle+1]=row
+                if row.localInside and required then
+                    local delta=required-row.count
+                    self.status.mingle=delta==0 and "Room count matches · keep checking" or delta>0 and ("Need %d more"):format(delta) or ("Room overcrowded by %d"):format(-delta)
+                end
+            end
+        end
+        if self.status.mingle=="Waiting for Mingle" then
+            self.status.mingle=required and (#self.mingle>0 and "Room suggestions are estimates" or "No reachable room classified") or "Waiting for required room count"
+        end
+    elseif context.round~="Mingle" then self.required=nil self.mingleUntil=nil end
+    if config.hns and context.round=="HideAndSeek" then
+        local keys=U.find(context.player,"CurrentKeys")
+        for door in pairs(self.doors) do
+            if not door.Parent then self.doors[door]=nil continue end
+            local part=U.part(door)
+            if not part then continue end
+            local needed=door:GetAttribute("KeyNeeded")
+            local unlocked=door:GetAttribute("UNLOCKED")==true
+            local canEscape=door:GetAttribute("CANESCAPE")==true
+            local working=door:GetAttribute("ActuallyWorks")==true
+            local hasKey=needed and U.find(keys,tostring(needed))~=nil
+            local usable=unlocked or hasKey or canEscape
+            local d=(part.Position-context.root.Position).Magnitude
+            if d<=config.distance then self.hns[#self.hns+1]={object=door,part=part,distance=d,good=usable,exit=canEscape or working,
+                text=canEscape and "EXIT" or working and "EXIT · CHECK KEYS" or unlocked and "OPENABLE" or hasKey and "KEY MATCH" or needed and ("NEEDS "..tostring(needed)) or "DOOR"} end
+        end
+        table.sort(self.hns,function(a,b)
+            if a.exit~=b.exit then return a.exit end
+            if a.good~=b.good then return a.good end
+            return a.distance<b.distance
+        end)
+        while #self.hns>12 do table.remove(self.hns) end
+        self.status.hns=context.hider and "Hider · matching keys and doors" or context.hunter and "Hunter · exits and role outlines" or "Reading current role"
+    end
+    if config.threats and context.alive and ({LightsOut=true,Dinner=true,HideAndSeek=true,SkySquidGame=true,SquidGame=true,Rebel=true})[context.round] then
+        local nearest
+        for _,person in ipairs(context.players:GetPlayers()) do
+            local guard=person:GetAttribute("IsGuard")==true
+            if person==context.player or not (context:contestant(person) or context.round=="Rebel" and guard and not context.guard and context:living(person)) then continue end
+            local hostile=context.round~="HideAndSeek" or context.hider and person:GetAttribute("IsHunter")==true or context.hunter and person:GetAttribute("IsHider")==true
+            local p=U.find(person.Character,"HumanoidRootPart")
+            if hostile and p then
+                local d=(p.Position-context.root.Position).Magnitude
+                if d<22 and (not nearest or d<nearest.distance) then nearest={object=person.Character,part=p,distance=d,name=person.Name} end
+            end
+        end
+        self.threat=nearest
+    end
+    if config.threats and context.serverNow then
+        for _,tool in ipairs(context.character:GetChildren()) do
+            local duration,start=tool:GetAttribute("CDTimer"),tool:GetAttribute("CDTimeTick")
+            if U.finite(duration) and U.finite(start) then
+                local remaining=start+duration-context.serverNow
+                if remaining>0 and remaining<600 then self.cooldowns[#self.cooldowns+1]={name=tool.Name,remaining=remaining} end
+            end
+        end
+    end
+end
+function Navigation:Destroy()
+    self.running=false
+    for _,c in ipairs(self.connections) do c:Disconnect() end
+    self.roofs={} self.doors={} self.mingle={} self.hns={}
+end
+return Navigation
+
+end)()
+local Visuals=(function()
+local Visuals={}
+Visuals.__index=Visuals
+function Visuals.new(world)
+    local folder=Instance.new("Folder") folder.Name="VexedInkVisualsV2" folder.Parent=world
+    return setmetatable({world=world,folder=folder,records={}},Visuals)
+end
+function Visuals:mark(object,part,text,colour,labels,seen)
+    if not object or not object.Parent then return end
+    seen[object]=true
+    local row=self.records[object]
+    if not row then
+        local h=Instance.new("Highlight") h.Adornee=object h.FillTransparency=1 h.OutlineTransparency=0.08
+        h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop h.Parent=self.folder
+        row={highlight=h} self.records[object]=row
+    end
+    row.highlight.OutlineColor=colour
+    if labels and part then
+        if not row.tag then
+            local tag=Instance.new("BillboardGui") tag.AlwaysOnTop=true tag.Size=UDim2.fromOffset(180,20) tag.StudsOffsetWorldSpace=Vector3.new(0,2.5,0) tag.LightInfluence=0 tag.MaxDistance=500
+            tag.Parent=self.folder
+            local label=Instance.new("TextLabel") label.Size=UDim2.fromScale(1,1) label.BackgroundTransparency=1 label.Font=Enum.Font.GothamMedium label.TextSize=12
+            label.TextStrokeTransparency=0.35 label.TextStrokeColor3=Color3.new(0,0,0) label.Parent=tag row.tag=tag row.label=label
+        end
+        row.tag.Adornee=part row.tag.Enabled=true row.label.Text=text row.label.TextColor3=colour
+    elseif row.tag then row.tag.Enabled=false end
+end
+function Visuals:update(context,config,navigation)
+    local seen={}
+    local green,red,yellow=Color3.fromRGB(174,218,154),Color3.fromRGB(232,125,119),Color3.fromRGB(237,195,111)
+    if config.players>0 then
+        for _,person in ipairs(context.players:GetPlayers()) do
+            local c=person.Character local part=U.find(c,"HumanoidRootPart")
+            local guard=person:GetAttribute("IsGuard")==true
+            local relevant=context:contestant(person) or config.guards and guard and context:living(person)
+            local hunter=person:GetAttribute("IsHunter")==true
+            local hider=person:GetAttribute("IsHider")==true
+            if context.round=="HideAndSeek" and config.hnsFocus==1 then relevant=relevant and (context.hider and hunter or context.hunter and hider) end
+            if person~=context.player and relevant and part and (not context.root or (part.Position-context.root.Position).Magnitude<=config.distance) then
+                local hum=c:FindFirstChildOfClass("Humanoid")
+                local colour=Logic.health(hum.Health,hum.MaxHealth)
+                if config.roleColours and context.round=="HideAndSeek" then
+                    if hunter then colour=red elseif hider then colour=Color3.fromRGB(133,194,230) elseif guard then colour=yellow end
+                end
+                local names=config.players==2 or context.round=="HideAndSeek" and config.hnsNames
+                self:mark(c,U.find(c,"Head") or part,person.Name,colour,names,seen)
+            end
+        end
+    end
+    local holder=context.round=="GlassBridge" and U.path(self.world,"GlassBridge","GlassHolder")
+    if config.glass>0 and holder then
+        for _,row in ipairs(holder:GetChildren()) do
+            local tiles={}
+            for _,tile in ipairs(row:GetChildren()) do if tile:IsA("Model") and tile.PrimaryPart and tile.PrimaryPart.CanCollide then tiles[#tiles+1]=tile end end
+            if #tiles~=2 then continue end
+            local a=tiles[1].PrimaryPart:GetAttribute("exploitingisevil")==true
+            local b=tiles[2].PrimaryPart:GetAttribute("exploitingisevil")==true
+            if a==b then continue end
+            for i,tile in ipairs(tiles) do
+                local hazardous=(i==1 and a) or (i==2 and b)
+                local modifier=tile.PrimaryPart:GetAttribute("DelayedBreaking") or self.world:GetAttribute("GlassBridgePityEnabled")
+                local text=hazardous and (modifier and "BREAK FLAG · MODIFIED" or "BREAK FLAG") or "CLEAR FLAG"
+                self:mark(tile,tile.PrimaryPart,text,hazardous and red or green,config.glass==2,seen)
+            end
+        end
+    end
+    for _,row in ipairs(navigation.mingle) do self:mark(row.object,row.part,row.text,row.good and green or yellow,true,seen) end
+    for _,row in ipairs(navigation.hns) do self:mark(row.object,row.part,row.text,row.good and green or row.exit and yellow or red,config.objectNames,seen) end
+    for object,row in pairs(self.records) do
+        if not seen[object] or not object.Parent then row.highlight:Destroy() if row.tag then row.tag:Destroy() end self.records[object]=nil end
+    end
+end
+function Visuals:Destroy() self.folder:Destroy() self.records={} end
+return Visuals
+
+end)()
+local Discovery=(function()
+-- Small active-minigame snapshots for later analysis. No text boxes or chat.
+local Discovery={}
+Discovery.__index=Discovery
+function Discovery.new(telemetry) return setmetatable({telemetry=telemetry,last=-10,fingerprints={}},Discovery) end
+function Discovery:step(context,checks,cookie)
+    if os.clock()-self.last<3 or not self.telemetry.enabled then return end self.last=os.clock()
+    if not ({TugOfWar=true,Pentathlon=true,Dalgona=true,JumpRope=true})[context.round] then return end
+    local nodes,names={},{}
+    for _,rootName in ipairs({"ImpactFrames","OtherUIHolder","LunchboxRecoveryCheck"}) do
+        local root=U.find(context.pg,rootName)
+        if not root then continue end
+        for _,node in ipairs(U.descendants(root,2200)) do
+            if #nodes>=80 then break end
+            if not node:IsA("GuiObject") or node:IsA("TextBox") or not U.visible(node,context.pg) then continue end
+            local name=node.Name:lower()
+            local relevant=name:find("circle",1,true) or name:find("arrow",1,true) or name:find("needle",1,true)
+                or name:find("target",1,true) or name:find("mover",1,true) or name:find("keybind",1,true)
+                or name:find("check",1,true) or name:find("minigame",1,true) or name:find("mainbar",1,true)
+                or name:find("success",1,true) or name:find("perfect",1,true) or name:find("hitarea",1,true) or name:find("inputkey",1,true)
+                or name=="medium" or name=="small" or name=="large" or name=="indicator" or name=="textbutton"
+            if not relevant then continue end
+            local pos,size=node.AbsolutePosition,node.AbsoluteSize
+            local row={name=node.Name,class=node.ClassName,parent=node.Parent and node.Parent.Name or "",x=pos.X,y=pos.Y,w=size.X,h=size.Y}
+            local rotation=U.get(node,"Rotation") if U.finite(rotation) then row.rotation=rotation end
+            local text=U.get(node,"Text") if type(text)=="string" then row.text=text:sub(1,60) end
+            for _,key in ipairs({"StartsAt","StartedAt","GoalAngle"}) do local v=node:GetAttribute(key) if U.finite(v) then row[key]=v end end
+            nodes[#nodes+1]=row names[#names+1]=row.parent.."/"..row.name..":"..row.class
+        end
+    end
+    if context.round=="Dalgona" and cookie.outline and cookie.target then
+        if #nodes>=80 then table.remove(nodes) end
+        local p=cookie.target
+        local pos=p.Position
+        nodes[#nodes+1]={name="TraceTarget",shape=cookie.outline.Name,x=pos.X,y=pos.Y,z=pos.Z,mouseHeld=cookie.holding==true,
+            sizeX=p.Size.X,sizeY=p.Size.Y,sizeZ=p.Size.Z,status=cookie.status:sub(1,100)}
+        names[#names+1]=cookie.outline.Name
+    end
+    if #nodes==0 then return end
+    local fingerprint=table.concat(names,"|")
+    local old=self.fingerprints[context.round]
+    if not old or old.fingerprint~=fingerprint or os.clock()-old.time>=30 then
+        self.fingerprints[context.round]={fingerprint=fingerprint,time=os.clock()}
+        self.telemetry:snapshot(context.round,nodes)
+    end
+end
+return Discovery
+
+end)()
+local UI=(function()
+local UI={}
+local C={bg=Color3.fromRGB(19,23,23),panel=Color3.fromRGB(28,34,34),line=Color3.fromRGB(49,61,59),
+ text=Color3.fromRGB(235,240,230),muted=Color3.fromRGB(149,169,160),accent=Color3.fromRGB(172,220,181),ink=Color3.fromRGB(22,42,30),danger=Color3.fromRGB(232,145,132)}
+local function make(class,parent,props)
+    local o=Instance.new(class) for k,v in pairs(props or {}) do o[k]=v end o.Parent=parent return o
+end
+local function round(o,r) make("UICorner",o,{CornerRadius=UDim.new(0,r or 7)}) end
+local function text(parent,value,pos,size,fontSize,colour)
+    return make("TextLabel",parent,{Text=value,Position=UDim2.fromOffset(pos[1],pos[2]),Size=UDim2.fromOffset(size[1],size[2]),
+        BackgroundTransparency=1,TextColor3=colour or C.text,TextSize=fontSize or 12,Font=Enum.Font.Gotham,
+        TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd})
+end
+function UI.new(parent,input,world,config,callbacks,version)
+    local self={open=true,connections={},rows={},labels={},destroyed=false,tab="Assist"}
+    local function on(signal,fn) local c=signal:Connect(fn) self.connections[#self.connections+1]=c return c end
+    local gui=make("ScreenGui",parent,{Name="VexedInkHubV2",ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=120,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+    self.gui=gui
+    local compact=make("Frame",gui,{Name="Compact",BackgroundColor3=C.bg,BackgroundTransparency=0.16,BorderSizePixel=0,
+        Position=UDim2.fromOffset(16,94),Size=UDim2.fromOffset(278,46),Visible=false}) round(compact,8)
+    local compactRound=text(compact,"INK",{12,5},{252,15},9,C.accent)
+    local compactHint=text(compact,"",{12,21},{252,18},11,C.text)
+    local frame=make("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(500,554),Position=UDim2.fromOffset(config.uiX,config.uiY)}) round(frame,13)
+    make("UIStroke",frame,{Color=C.line,Thickness=1})
+    local scale=make("UIScale",frame,{Scale=config.uiScale})
+    local header=make("Frame",frame,{Size=UDim2.fromOffset(500,81),BackgroundTransparency=1,Active=true})
+    text(header,"VEXED / INK",{20,12},{260,17},11,C.accent).Font=Enum.Font.GothamBold
+    text(header,"Play with a clearer view.",{20,35},{355,26},20).Font=Enum.Font.GothamMedium
+    text(header,"v"..version,{387,12},{77,17},10,C.muted).TextXAlignment=Enum.TextXAlignment.Right
+    local hide=make("TextButton",header,{Text="×",Position=UDim2.fromOffset(470,8),Size=UDim2.fromOffset(22,25),BackgroundTransparency=1,
+        TextColor3=C.muted,TextSize=22,Font=Enum.Font.Gotham,Modal=true,AutoButtonColor=false})
+    on(hide.MouseButton1Click,function() self:SetOpen(false) end)
+    make("Frame",frame,{Position=UDim2.fromOffset(20,81),Size=UDim2.fromOffset(460,1),BackgroundColor3=C.line,BorderSizePixel=0})
+    local panels,buttons={},{}
+    for i,name in ipairs({"Assist","World","Session","Settings"}) do
+        local b=make("TextButton",frame,{Text=name,Position=UDim2.fromOffset(14,96+(i-1)*43),Size=UDim2.fromOffset(83,34),
+            BackgroundColor3=C.panel,TextColor3=C.muted,TextSize=11,Font=Enum.Font.GothamMedium,BorderSizePixel=0,AutoButtonColor=false}) round(b,7)
+        buttons[name]=b
+        local panel=make("ScrollingFrame",frame,{Name=name,Position=UDim2.fromOffset(112,96),Size=UDim2.fromOffset(366,399),BackgroundTransparency=1,
+            BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=C.line,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,Visible=name=="Assist"})
+        panels[name]=panel
+        make("UIListLayout",panel,{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder})
+        make("UIPadding",panel,{PaddingBottom=UDim.new(0,8),PaddingRight=UDim.new(0,6)})
+        on(b.MouseButton1Click,function() self:SetTab(name) end)
+    end
+    function self:SetTab(name)
+        self.tab=name
+        for n,p in pairs(panels) do p.Visible=n==name buttons[n].BackgroundColor3=n==name and C.accent or C.panel buttons[n].TextColor3=n==name and C.ink or C.muted end
+    end
+    local function row(panel,key,title,description,modes)
+        local f=make("Frame",panel,{Name=key,Size=UDim2.new(1,0,0,77),BackgroundColor3=C.panel,BorderSizePixel=0}) round(f,8)
+        text(f,title,{12,8},{242,20},12).Font=Enum.Font.GothamMedium
+        text(f,description,{12,30},{332,17},10,C.muted)
+        local status=text(f,"Waiting for round",{12,51},{332,17},10,C.accent)
+        local b=make("TextButton",f,{Position=UDim2.fromOffset(258,8),Size=UDim2.fromOffset(83,24),BackgroundColor3=C.panel,TextColor3=C.muted,
+            Font=Enum.Font.GothamMedium,TextSize=10,BorderSizePixel=0,AutoButtonColor=false}) round(b,5)
+        self.rows[key]={button=b,status=status,modes=modes}
+        on(b.MouseButton1Click,function()
+            local value=modes and (config[key]+1)%#modes or not config[key]
+            callbacks.change(key,value) self:Refresh()
+        end)
+    end
+    row(panels.Assist,"qte","Fight / matching keys","Native duel timing, with local result tracking.")
+    row(panels.Assist,"cookie","Auto cookie","Traces the current cookie's remaining outline.")
+    row(panels.Assist,"breathing","Breathing backup","Reduces fear while the cookie is active.")
+    row(panels.Assist,"tug","Tug of War checks","Native circle and recognized bar checks.")
+    row(panels.Assist,"recovery","Recovery checks","Lunchbox recovery timing and result feedback.")
+    row(panels.Assist,"balance","Rope balance","Corrects the current fall direction.")
+    row(panels.Assist,"pentathlon","Pentathlon assists","Gonggi, Flying Stone, Top balance and Jegi.")
+    row(panels.Assist,"jump","Predict rope jump","Experimental · needs live collision validation.")
+    row(panels.Assist,"redlight","Red light brake","Reactive movement input hold. Default off.")
+    row(panels.World,"players","Player outlines","Outline-only, health or role colours.",{"OFF","OUTLINES","+ NAMES"})
+    row(panels.World,"roleColours","Role colours","Highlight hunters and hiders in Hide and Seek.")
+    row(panels.World,"hnsNames","Hide and Seek names","Simple names during that round only.")
+    row(panels.World,"hnsFocus","Hide and Seek focus","Show everyone or the opposing role.",{"ALL","THREATS"})
+    row(panels.World,"guards","Guard player outlines","Optional outlines for living guard players.")
+    row(panels.World,"glass","Glass outlines","Replicated break flags; unknown pairs stay clear.",{"OFF","OUTLINES","+ LABELS"})
+    row(panels.World,"mingle","Mingle room guide","Current count, suggested room and backup.")
+    row(panels.World,"hns","Hide and Seek guide","Keys, compatible doors and exit flags.")
+    row(panels.World,"objectNames","Object labels","Compact labels for doors and exits.")
+    row(panels.World,"threats","Combat awareness","Nearby threat and native item cooldown data.")
+    local function card(panel,title,key)
+        local f=make("Frame",panel,{Size=UDim2.new(1,0,0,65),BackgroundColor3=C.panel,BorderSizePixel=0}) round(f,8)
+        text(f,title,{12,8},{330,16},9,C.muted).Font=Enum.Font.GothamBold
+        self.labels[key]=text(f,"—",{12,28},{330,25},15)
+    end
+    card(panels.Session,"CURRENT ROUND","round")
+    card(panels.Session,"HEALTH / CONTESTANTS ALIVE","health")
+    card(panels.Session,"QTE INPUTS / LOCAL PASSES / LOCAL FAILS","qte")
+    card(panels.Session,"CURRENT GUIDANCE","guidance")
+    card(panels.Session,"RECORDING / COMPATIBILITY","diagnostics")
+    local function utility(panel,title,fn,colour)
+        local b=make("TextButton",panel,{Text=title,Size=UDim2.new(1,0,0,34),BackgroundColor3=C.panel,TextColor3=colour or C.text,
+            Font=Enum.Font.GothamMedium,TextSize=11,BorderSizePixel=0,AutoButtonColor=false}) round(b,7) on(b.MouseButton1Click,fn)
+    end
+    utility(panels.Session,"Save diagnostics now",callbacks.export)
+    row(panels.Settings,"zoom","Extended zoom","Keeps the wider view through camera changes.")
+    row(panels.Settings,"fovEnabled","Custom field of view","Yields to scripted cameras and cookie scenes.")
+    utility(panels.Settings,"Field of view −5°",function() callbacks.change("fov",math.max(60,config.fov-5)) end)
+    utility(panels.Settings,"Field of view +5°",function() callbacks.change("fov",math.min(110,config.fov+5)) end)
+    utility(panels.Settings,"Smaller menu",function() callbacks.change("uiScale",math.max(0.65,config.uiScale-0.05)) self:Resize() end)
+    utility(panels.Settings,"Larger menu",function() callbacks.change("uiScale",math.min(1.1,config.uiScale+0.05)) self:Resize() end)
+    utility(panels.Settings,"Outline distance −100",function() callbacks.change("distance",math.max(100,config.distance-100)) end)
+    utility(panels.Settings,"Outline distance +100",function() callbacks.change("distance",math.min(2000,config.distance+100)) end)
+    row(panels.Settings,"antiidle","Anti-idle","Pauses during focused input and interactions.")
+    row(panels.Settings,"compact","Compact round display","A small status line while the menu is closed.")
+    row(panels.Settings,"diagnostics","Local diagnostics","Bounded record of decisions and observed results.")
+    utility(panels.Settings,"Reset preferences",function() callbacks.reset() self:Refresh() self:Resize() end)
+    utility(panels.Settings,"Unload hub · End",callbacks.unload,C.danger)
+    make("Frame",frame,{Position=UDim2.fromOffset(20,508),Size=UDim2.fromOffset(460,1),BackgroundColor3=C.line,BorderSizePixel=0})
+    local footer=text(frame,"Ready",{20,517},{350,24},10,C.muted)
+    text(frame,"RIGHT SHIFT",{390,517},{90,24},9,C.muted).TextXAlignment=Enum.TextXAlignment.Right
+    function self:SetOpen(open)
+        if self.destroyed then return end self.open=open frame.Visible=open compact.Visible=not open and config.compact and self.inMatch==true callbacks.open(open)
+    end
+    function self:Refresh()
+        for key,row in pairs(self.rows) do
+            local value=config[key]
+            row.button.Text=row.modes and row.modes[value+1] or value and "ON" or "OFF"
+            local active=value==true or type(value)=="number" and value>0
+            row.button.BackgroundColor3=active and C.accent or C.bg row.button.TextColor3=active and C.ink or C.muted
+        end
+    end
+    function self:Update(statuses,metrics,status)
+        if self.destroyed then return end
+        for key,row in pairs(self.rows) do
+            row.status.Text=statuses[key] or (config[key]==false or config[key]==0) and "Off" or "Preference enabled"
+        end
+        for key,value in pairs(metrics) do if self.labels[key] then self.labels[key].Text=tostring(value) end end
+        self.inMatch=metrics.round~=nil and metrics.round~="Lobby"
+        compact.Visible=not self.open and config.compact and self.inMatch
+        compactRound.Text="INK / "..tostring(metrics.round or "Lobby"):upper()
+        compactHint.Text=tostring(metrics.guidance or status)
+        footer.Text=status
+    end
+    function self:Resize()
+        local camera=world.CurrentCamera if not camera then return end
+        local viewport=camera.ViewportSize
+        scale.Scale=math.max(0.2,math.min(config.uiScale,(viewport.X-24)/500,(viewport.Y-24)/554))
+        local x=math.clamp(frame.Position.X.Offset,12,math.max(12,viewport.X-500*scale.Scale-12))
+        local y=math.clamp(frame.Position.Y.Offset,12,math.max(12,viewport.Y-554*scale.Scale-12))
+        frame.Position=UDim2.fromOffset(x,y)
+    end
+    local dragging,origin,position
+    on(header.InputBegan,function(event)
+        if event.UserInputType==Enum.UserInputType.MouseButton1 then dragging=true origin=event.Position position=frame.Position end
+    end)
+    on(input.InputChanged,function(event)
+        if dragging and event.UserInputType==Enum.UserInputType.MouseMovement then
+            local d=event.Position-origin frame.Position=UDim2.fromOffset(position.X.Offset+d.X,position.Y.Offset+d.Y) self:Resize()
+        end
+    end)
+    on(input.InputEnded,function(event)
+        if dragging and event.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false callbacks.location(frame.Position.X.Offset,frame.Position.Y.Offset) end
+    end)
+    local function watchCamera()
+        if self.viewportConnection then self.viewportConnection:Disconnect() end
+        local camera=world.CurrentCamera
+        if camera then self.viewportConnection=on(camera:GetPropertyChangedSignal("ViewportSize"),function() self:Resize() end) end
+        self:Resize()
+    end
+    on(world:GetPropertyChangedSignal("CurrentCamera"),watchCamera)
+    function self:Destroy()
+        if self.destroyed then return end self.destroyed=true
+        for _,c in ipairs(self.connections) do c:Disconnect() end callbacks.open(false) gui:Destroy()
+    end
+    self:Refresh() watchCamera() self:SetTab("Assist") callbacks.open(true)
+    return self
+end
+return UI
+
+end)()
+if not game:IsLoaded() then game.Loaded:Wait() end
+if game.GameId~=7008097940 then return end
+local VERSION="2.0.0"
+local env=type(getgenv)=="function" and getgenv() or _G
+local old=env.VEXED_INK_HUB
+if type(old)=="table" and old.running then
+    if old.version==VERSION then if old.ui then old.ui:SetOpen(true) end return old end
+    if type(old.unload)=="function" then pcall(old.unload) end
+end
+local Players=game:GetService("Players")
+local World=game:GetService("Workspace")
+local Rep=game:GetService("ReplicatedStorage")
+local Input=game:GetService("UserInputService")
+local Run=game:GetService("RunService")
+local Http=game:GetService("HttpService")
+local Actions=game:GetService("ContextActionService")
+local player=Players.LocalPlayer
+local untilTime=os.clock()+30
+while not player and os.clock()<untilTime do task.wait(0.1) player=Players.LocalPlayer end
+if not player then warn("[INK] Local player is unavailable") return end
+local defaults={qte=true,cookie=true,breathing=true,tug=true,recovery=true,balance=true,pentathlon=true,jump=false,redlight=false,
+    players=1,glass=1,mingle=true,hns=true,roleColours=true,hnsNames=true,hnsFocus=0,guards=false,objectNames=true,threats=true,distance=700,
+    zoom=true,fovEnabled=false,fov=85,antiidle=true,diagnostics=true,compact=true,uiX=44,uiY=108,uiScale=0.95,fearTarget=5}
+local config=table.clone(defaults)
+local read,write=env.readfile or readfile,env.writefile or writefile
+if type(read)=="function" then
+    for _,name in ipairs({"VEXED_INK_SETTINGS_v2.json","VEXED_INK_SETTINGS_v1.json"}) do
+        local ok,data=pcall(function() return Http:JSONDecode(read(name)) end)
+        if ok and type(data)=="table" then
+            for key,value in pairs(defaults) do
+                if type(data[key])==type(value) and (type(value)~="number" or U.finite(data[key])) then config[key]=data[key] end
+            end
+            break
+        end
+    end
+end
+config.players=math.clamp(math.floor(config.players),0,2) config.glass=math.clamp(math.floor(config.glass),0,2)
+config.hnsFocus=math.clamp(math.floor(config.hnsFocus),0,1)
+config.distance=math.clamp(config.distance,100,2000) config.fov=math.clamp(config.fov,60,110) config.uiScale=math.clamp(config.uiScale,0.65,1.1)
+config.fearTarget=math.clamp(config.fearTarget,1,15)
+local state={version=VERSION,running=false,starting=true,settings=config,connections={},errors={},statuses={},validation="live verification pending"}
+env.VEXED_INK_HUB=state
+local telemetry=Telemetry.new(env,Http,VERSION)
+telemetry.enabled=config.diagnostics
+local sender=Sender.new(env,Input,game,telemetry)
+local context=Context.new(World,Rep,Players,player,Http)
+local qte=QTE.new(sender,telemetry)
+local cookie=Cookie.new(World,Rep,game:GetService("GuiService"),sender,telemetry)
+local checks=Checks.new(sender,telemetry)
+local assists=Assists.new(World,Rep,sender,telemetry,Actions)
+local discovery=Discovery.new(telemetry)
+local navigation,visuals,ui
+local oldMouseIcon
+local zoomBefore,zoomApplied
+local fovs=U.weak()
+local function restoreCamera()
+    if zoomApplied and player.CameraMaxZoomDistance==zoomApplied then player.CameraMaxZoomDistance=zoomBefore end
+    zoomApplied,zoomBefore=nil,nil
+    for camera,row in pairs(fovs) do
+        if camera.Parent and math.abs(camera.FieldOfView-row.applied)<0.05 then camera.FieldOfView=row.original end
+    end
+    fovs=U.weak()
+end
+local function menu(open)
+    if open then
+        cookie:stop("Close menu to trace · Right Shift")
+        if oldMouseIcon==nil then oldMouseIcon=Input.MouseIconEnabled end Input.MouseIconEnabled=true
+    elseif oldMouseIcon~=nil then
+        if Input.MouseIconEnabled==true then Input.MouseIconEnabled=oldMouseIcon end oldMouseIcon=nil
+    end
+end
+local function save()
+    if type(write)=="function" then state.preferencesSaved=pcall(function() write("VEXED_INK_SETTINGS_v2.json",Http:JSONEncode(config)) end) end
+end
+local function on(signal,fn)
+    local c=signal:Connect(fn) state.connections[#state.connections+1]=c return c
+end
+local failureUntil={}
+local function feature(name,fn,...)
+    if failureUntil[name] and os.clock()<failureUntil[name] then return false end
+    local ok,value=pcall(fn,...)
+    if not ok then
+        local n=(state.errors[name] or 0)+1 state.errors[name]=n
+        if n<=2 then warn("[INK] "..name..": "..tostring(value)) end
+        telemetry:record(name,"adapter_error",{message=tostring(value):sub(1,100)})
+        failureUntil[name]=os.clock()+math.min(3,0.15*n)
+        state.statuses[name]="Paused · native state unavailable"
+        sender:releaseOwner(name)
+    else failureUntil[name]=nil end
+    return ok,value
+end
+function state.unload()
+    if state.unloaded then return end state.unloaded=true state.running=false state.starting=false
+    if type(write)=="function" then pcall(write,"VEXED_INK_HUB_STATE_v2.0.0.txt","stopped") end
+    for _,c in ipairs(state.connections) do pcall(function() c:Disconnect() end) end state.connections={}
+    for _,object in ipairs({qte,cookie,checks,assists,navigation,visuals}) do if object then pcall(function() object:Destroy() end) end end
+    sender:Destroy() restoreCamera()
+    if ui then pcall(function() ui:Destroy() end) end menu(false)
+    if not ui then
+        local pg=player:FindFirstChildOfClass("PlayerGui")
+        local orphan=U.find(pg,"VexedInkHubV2")
+        if orphan then pcall(function() orphan:Destroy() end) end
+    end
+    telemetry:record("hub","unloaded",{}) telemetry:flush(true)
+end
+local function startup()
+    context:poll()
+    if not context.pg then context.pg=player:WaitForChild("PlayerGui",30) end
+    if not context.pg then error("Player interface unavailable") end
+    navigation=Navigation.new(World,telemetry)
+    visuals=Visuals.new(World)
+    local parent=context.pg
+    local hui=env.gethui or gethui
+    if type(hui)=="function" then local ok,value=pcall(hui) if ok and typeof(value)=="Instance" then parent=value end end
+    ui=UI.new(parent,Input,World,config,{
+        change=function(key,value)
+            config[key]=value
+            if key=="diagnostics" then telemetry.enabled=value end
+            if key=="zoom" or key=="fovEnabled" then restoreCamera() end
+            if value==false or value==0 then sender:releaseOwner(key) end
+            telemetry:record(key,"setting_changed",{enabled=value}) save()
+        end,
+        location=function(x,y) config.uiX=x config.uiY=y save() end,
+        reset=function() for k,v in pairs(defaults) do config[k]=v end restoreCamera() save() end,
+        open=menu,unload=state.unload,export=function() telemetry:flush(true) end,
+    },VERSION)
+    state.ui=ui state.sender=sender state.telemetry=telemetry state.context=context
+    state.running=true state.starting=false
+    assists.previousRound=context.round
+    on(Input.InputBegan,function(event)
+        if not state.running then return end
+        if not sender.injecting then sender:setFocused(true) end
+        if not Input:GetFocusedTextBox() then
+            if event.KeyCode==Enum.KeyCode.RightShift then ui:SetOpen(not ui.open)
+            elseif event.KeyCode==Enum.KeyCode.End then state.unload() return end
+        end
+        if not sender.injecting and not sender.held.Q then assists:manual(event.KeyCode) end
+    end)
+    on(Input.WindowFocusReleased,function() sender:setFocused(false) cookie:stop("Paused while window is unfocused") end)
+    on(Input.WindowFocused,function() sender:setFocused(true) end)
+    local subscribed=U.weak()
+    local function subscribe()
+        for _,root in ipairs({U.find(Rep,"Remotes"),U.find(player.Character,"Remotes")}) do
+            for _,name in ipairs({"Effects","EffectsUnreliable","LunchboxRecovery","JumpRopeRating"}) do
+                local remote=U.find(root,name)
+                if not remote or subscribed[remote] then continue end
+                local signal=U.get(remote,"OnClientEvent")
+                if not signal then continue end subscribed[remote]=true
+                on(signal,function(packet)
+                    if not state.running then return end
+                    feature("feedback",function()
+                        assists:effect(packet) navigation:effect(packet) checks:feedback(name,packet)
+                    end)
+                end)
+            end
+        end
+    end
+    subscribe()
+    on(player.CharacterAdded,function() task.defer(subscribe) end)
+    on(player.OnTeleport,function()
+        if state.running then telemetry:record("hub","teleport_checkpoint",{}) telemetry:flush(true) end
+    end)
+    local lastAssist,lastWorld,lastCamera,lastRemote,lastUi,lastRound=0,0,0,-10,0,nil
+    local lastHealth,lastAlive
+    on(Run.RenderStepped,function()
+        if not state.running then return end
+        local ok=feature("context",context.poll,context)
+        if not ok then return end
+        feature("input",sender.tick,sender)
+        if Input:GetFocusedTextBox() then
+            for _,owner in ipairs({"cookie","qte","tug","recovery","pentathlon","balance","breathing","jump"}) do sender:releaseOwner(owner) end
+        end
+        feature("qte",qte.poll,qte,context,config.qte)
+        feature("cookie",cookie.step,cookie,context,config.cookie,ui.open,qte.busy)
+        feature("checks",checks.step,checks,context,config,qte.busy,ui.open)
+        if os.clock()-lastAssist>=1/45 then
+            lastAssist=os.clock() feature("assists",assists.step,assists,context,config,qte.busy,cookie,checks)
+        end
+        if ui.open and not Input.MouseIconEnabled then Input.MouseIconEnabled=true end
+    end)
+    on(Run.Heartbeat,function()
+        if not state.running then return end
+        local now=os.clock()
+        if context.round~=lastRound then telemetry:record("round","changed",{round=context.round}) lastRound=context.round end
+        local health=context.humanoid and context.humanoid.Health
+        if U.finite(health) and health~=lastHealth then
+            telemetry:record("life","health_changed",{health=health,round=context.round,delta=lastHealth and health-lastHealth or 0})
+            lastHealth=health
+        end
+        if context.alive~=lastAlive then telemetry:record("life",context.alive and "alive" or "eliminated",{round=context.round}) lastAlive=context.alive end
+        if now-lastWorld>=0.35 then
+            lastWorld=now
+            feature("navigation",navigation.update,navigation,context,config)
+            feature("visuals",visuals.update,visuals,context,config,navigation)
+            feature("discovery",discovery.step,discovery,context,checks,cookie)
+        end
+        if now-lastCamera>=0.5 then
+            lastCamera=now
+            feature("camera",function()
+                local camera=World.CurrentCamera
+                if not camera or camera.CameraType~=Enum.CameraType.Custom then return end
+                local gameShared=type(env.shared)=="table" and env.shared or shared
+                if type(gameShared)=="table" and gameShared.IsInCutscene then return end
+                if config.zoom then
+                    if not zoomApplied then zoomBefore=player.CameraMaxZoomDistance end
+                    zoomApplied=math.max(zoomBefore,512) player.CameraMaxZoomDistance=zoomApplied
+                end
+                if config.fovEnabled then
+                    local row=fovs[camera]
+                    if not row or math.abs(camera.FieldOfView-row.applied)>0.05 then row={original=camera.FieldOfView} fovs[camera]=row end
+                    camera.FieldOfView=config.fov row.applied=config.fov
+                end
+            end)
+        end
+        if now-lastRemote>=3 then lastRemote=now feature("subscriptions",subscribe) end
+        telemetry.enabled=config.diagnostics
+        feature("diagnostics",telemetry.flush,telemetry,false)
+        if now-lastUi>=0.25 then
+            lastUi=now
+            feature("interface",function()
+                local statuses=table.clone(state.statuses)
+                statuses.qte=qte.status statuses.cookie=cookie.status
+                for k,v in pairs(assists.status) do statuses[k]=v end
+                for k,v in pairs(checks.status) do statuses[k]=v end
+                for k,v in pairs(navigation.status) do statuses[k]=v end
+                statuses.players=("%d studs · outlines only"):format(config.distance)
+                statuses.zoom="Restores owned changes on unload" statuses.fovEnabled=tostring(config.fov).."° · yields to scripted cameras"
+                statuses.diagnostics=config.diagnostics and (telemetry.storage or "Waiting for first write") or "Off"
+                local guidance
+                if context.round=="Mingle" then guidance=navigation.status.mingle
+                elseif context.round=="HideAndSeek" then guidance=navigation.status.hns
+                elseif context.round=="Dalgona" then guidance=cookie.status
+                elseif U.find(context.character,"BeingPowerHeld") then guidance="Grabbed · watching matching-key prompts"
+                elseif navigation.threat then guidance=("%s · %.0f studs"):format(navigation.threat.name,navigation.threat.distance)
+                elseif #navigation.cooldowns>0 then local cd=navigation.cooldowns[1] guidance=("%s · %.1fs"):format(cd.name,cd.remaining) end
+                if not guidance and U.finite(context.timeLeft) then guidance=("Round time · %.0fs"):format(context.timeLeft) end
+                local status=sender.lastError or qte.busy and qte.status or context.round=="Dalgona" and cookie.status or assists.braking and assists.status.redlight or "Assistance follows the current round"
+                ui:Update(statuses,{round=context.round~="" and context.round or "Lobby",
+                    health=("%s HP / %d alive"):format(context.humanoid and math.floor(context.humanoid.Health) or "—",context:count()),
+                    qte=("%d / %d / %d"):format(qte.inputs,qte.passes,qte.failures),guidance=qte.busy and qte.status or guidance or "No immediate guidance",
+                    diagnostics=(telemetry.storage or "Local capture pending").." · live verification pending"},status)
+                state.status=status state.inputs=qte.inputs
+            end)
+        end
+    end)
+    on(player.Idled,function()
+        if not config.antiidle or Input:GetFocusedTextBox() or qte.busy or cookie.holding or ui.open or not sender.focused then return end
+        feature("antiidle",function()
+            local camera=World.CurrentCamera if not camera or camera.CameraType~=Enum.CameraType.Custom then return end
+            local virtual=game:GetService("VirtualUser") virtual:CaptureController() virtual:Button2Down(Vector2.zero,camera.CFrame)
+            task.delay(0.08,function() pcall(function() virtual:Button2Up(Vector2.zero,camera.CFrame) end) end)
+        end)
+    end)
+    local queue=env.queue_on_teleport or queue_on_teleport or env.queueonteleport or queueonteleport
+    if type(queue)=="function" and type(read)=="function" and type(write)=="function" then
+        local source='if not game:IsLoaded() then game.Loaded:Wait() end; if game.GameId==7008097940 then local e=type(getgenv)=="function" and getgenv() or _G; local r=e.readfile or readfile; local ok,s=pcall(r,"VEXED_INK_HUB_STATE_v2.0.0.txt"); if ok and s=="running" then local a,c=pcall(r,"VEXED_INK_HUB_CODE_v2.0.0.lua"); if a then local f=loadstring(c); if f then f() end end end end'
+        state.teleportContinuation=pcall(queue,source)
+    end
+    telemetry:record("hub","started",{version=VERSION,teleport=state.teleportContinuation==true})
+end
+local ok,reason=pcall(startup)
+if not ok then state.unload() if env.VEXED_INK_HUB==state then env.VEXED_INK_HUB=nil end warn("[INK] Startup stopped cleanly: "..tostring(reason)) return nil end
+return state
+
+]========]
+local write=env.writefile or writefile
+if type(write)=="function" then
+    local ok=pcall(write,"VEXED_INK_HUB_CODE_v2.0.0.lua",core)
+    if ok then pcall(write,"VEXED_INK_HUB_STATE_v2.0.0.txt","running") end
+end
+return loadstring(core)()

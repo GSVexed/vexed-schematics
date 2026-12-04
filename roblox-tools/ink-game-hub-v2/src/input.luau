@@ -1,0 +1,147 @@
+local Sender={}
+Sender.__index=Sender
+local VK={Q=81,E=69,R=82,F=70,G=71,A=65,D=68,W=87,S=83,Space=32,One=49,Two=50,Three=51,Four=52}
+local PADS={ButtonX=true,ButtonY=true,ButtonA=true,ButtonB=true,ButtonR2=true}
+local function dispatch(self,fn,...)
+    self.injecting=true
+    local ok=pcall(fn,...)
+    self.injecting=false
+    return ok
+end
+function Sender.new(env,input,gameObject,telemetry)
+    local ok,manager=pcall(function() return gameObject:GetService("VirtualInputManager") end)
+    local self=setmetatable({env=env,input=input,game=gameObject,manager=ok and manager or nil,telemetry=telemetry,
+        held={},reservations={},blockedUntil={},lastFailure={},running=true,serial=0,mouseOwner=nil,mouseUntil=0,focused=true,focusVerified=false,
+        focusProbe=env.isrbxactive or isrbxactive},Sender)
+    if type(self.focusProbe)=="function" then
+        local success,focused=pcall(self.focusProbe)
+        if success and type(focused)=="boolean" then self.focused=focused self.focusVerified=true end
+    end
+    return self
+end
+function Sender:reserve(owner,keys,priority,untilTime)
+    for _,key in ipairs(keys) do
+        local old=self.reservations[key]
+        if not old or old.untilTime<os.clock() or old.owner==owner or old.priority<=priority then
+            self.reservations[key]={owner=owner,priority=priority,untilTime=untilTime}
+        end
+    end
+end
+function Sender:allowed(owner,key)
+    if type(self.focusProbe)=="function" then
+        local ok,value=pcall(self.focusProbe)
+        if ok and type(value)=="boolean" then self.focused=value self.focusVerified=true end
+    end
+    if not self.running or not self.focused or self.input:GetFocusedTextBox() then return false end
+    if self.blockedUntil[key] and self.blockedUntil[key]>os.clock() then return false end
+    local lock=self.reservations[key]
+    return not lock or lock.untilTime<os.clock() or lock.owner==owner
+end
+function Sender:_event(key,down,backend)
+    if down and backend=="native" and not self.focusVerified then return false end
+    if key=="Mouse1" then
+        if backend=="virtual" then
+            local p=self.input:GetMouseLocation()
+            return dispatch(self,function() self.manager:SendMouseButtonEvent(p.X,p.Y,0,down,self.game,0) end)
+        end
+        local fn=down and (self.env.mouse1press or mouse1press) or (self.env.mouse1release or mouse1release)
+        return type(fn)=="function" and dispatch(self,fn)
+    end
+    if backend=="virtual" then return dispatch(self,function() self.manager:SendKeyEvent(down,Enum.KeyCode[key],false,self.game) end) end
+    local fn=down and (self.env.keypress or keypress) or (self.env.keyrelease or keyrelease)
+    return type(fn)=="function" and VK[key] and dispatch(self,fn,VK[key])
+end
+function Sender:release(key)
+    local row=self.held[key]
+    if not row then return true end
+    local ok=self:_event(key,false,row.backend)
+    if ok then
+        self.held[key]=nil
+        if self.lastError=="Input release pending" then
+            local pending=false for _,other in pairs(self.held) do if other.releasePending then pending=true end end
+            if not pending then self.lastError=nil end
+        end
+    else
+        row.releasePending=true row.retries=(row.retries or 0)+1 row.expires=os.clock()+0.05
+        self.lastError="Input release pending"
+        if self.telemetry and row.retries==1 then self.telemetry:record(row.owner,"release_failed",{key=key}) end
+    end
+    return ok==true
+end
+function Sender:releaseOwner(owner)
+    local keys={}
+    for key,row in pairs(self.held) do if row.owner==owner then keys[#keys+1]=key end end
+    for _,key in ipairs(keys) do self:release(key) end
+    if self.mouseOwner==owner then self.mouseOwner=nil end
+end
+function Sender:down(owner,key,lease)
+    if not self:allowed(owner,key) or not (VK[key] or PADS[key] or key=="Mouse1") then return false end
+    local old=self.held[key]
+    if old then
+        if old.owner~=owner or old.releasePending then return false end
+        old.expires=os.clock()+(lease or 0.12) return true
+    end
+    if key=="Mouse1" then
+        if self.input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then return false end
+    elseif self.input:IsKeyDown(Enum.KeyCode[key]) then return false end
+    local backend=self.manager and "virtual" or "native"
+    local ok=self:_event(key,true,backend)
+    if not ok and backend=="virtual" and (VK[key] or key=="Mouse1") then backend="native" ok=self:_event(key,true,backend) end
+    if not ok then
+        self.lastError="Input backend unavailable" self.blockedUntil[key]=os.clock()+0.15
+        if self.telemetry and os.clock()-(self.lastFailure[owner] or -10)>2 then
+            self.lastFailure[owner]=os.clock() self.telemetry:record(owner,"input_unavailable",{key=key})
+        end
+        return false
+    end
+    self.serial+=1
+    self.held[key]={owner=owner,backend=backend,expires=os.clock()+(lease or 0.12),serial=self.serial}
+    self.lastError=nil
+    return true
+end
+function Sender:pulse(owner,key)
+    if self.held[key] then return false end
+    if not self:down(owner,key,0.035) then return false end
+    local serial=self.held[key].serial
+    task.delay(0.035,function()
+        local row=self.held[key]
+        if row and row.serial==serial then self:release(key) end
+    end)
+    return true
+end
+function Sender:move(owner,x,y)
+    if not self:allowed(owner,"Mouse1") or not U.finite(x) or not U.finite(y) then return false end
+    if self.mouseOwner and self.mouseOwner~=owner and self.mouseUntil>os.clock() then return false end
+    local ok=false
+    if self.manager then ok=dispatch(self,function() self.manager:SendMouseMoveEvent(math.floor(x),math.floor(y),self.game) end) end
+    if not ok then
+        local fn=self.env.mousemoveabs or mousemoveabs
+        if type(fn)=="function" and self.focusVerified then ok=dispatch(self,fn,math.floor(x),math.floor(y)) end
+    end
+    if ok then self.mouseOwner,self.mouseUntil=owner,os.clock()+0.15 else self.lastError="Pointer movement unavailable" end
+    return ok
+end
+function Sender:tick()
+    local now=os.clock()
+    local release={}
+    for key,row in pairs(self.held) do if row.expires<=now then release[#release+1]=key end end
+    for _,key in ipairs(release) do self:release(key) end
+    for key,row in pairs(self.reservations) do if row.untilTime<=now then self.reservations[key]=nil end end
+    if self.mouseUntil<=now then self.mouseOwner=nil end
+end
+function Sender:setFocused(value)
+    self.focused=value self.focusVerified=true
+    if not value then for key in pairs(self.held) do self:release(key) end end
+end
+function Sender:Destroy()
+    self.running=false self.reservations={}
+    for key in pairs(self.held) do self:release(key) end
+    if next(self.held) then
+        task.spawn(function()
+            local untilTime=os.clock()+1.5
+            repeat task.wait(0.05) self:tick() until not next(self.held) or os.clock()>=untilTime
+            if next(self.held) then warn("[INK] Input release still pending; release the affected key manually.") end
+        end)
+    end
+end
+return Sender
