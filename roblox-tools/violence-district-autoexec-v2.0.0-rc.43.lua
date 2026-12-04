@@ -1,0 +1,88 @@
+-- Vexed Violence District bootstrap v2 (owned autoexec file).
+-- rc.43: immutable source, SHA-256 checked before execution, VD universe only.
+if not game:IsLoaded() then game.Loaded:Wait() end
+if game.GameId ~= 6739698191 then return end
+local env=type(getgenv)=="function" and getgenv() or _G
+local old=env.VEXED_VD_BOOT
+if type(old)=="table" and old.job==game.JobId
+    and (old.loading or old.unloaded or (old.hub and old.hub.active)) then return end
+local state={job=game.JobId,loading=true,unloaded=false}
+env.VEXED_VD_BOOT=state
+local release={ref="b7bdbea22b98833fc2020492f25a99d8b2529c79",sha256="34d6c8e4c3a585d72ecd35dc6d45e01dd45f492e1059e8263c6aac79bc738d51",version="2.0.0-rc.43"}
+local sha256=(function()
+-- SHA-256, FIPS 180-4. Used once before executing a pinned download.
+local function sha256(message)
+    local b=bit32
+    local band,bxor,bnot,rrotate,rshift=b.band,b.bxor,b.bnot,b.rrotate,b.rshift
+    local K={
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2}
+    local h={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19}
+    local function word(n)
+        return string.char(band(rshift(n,24),255),band(rshift(n,16),255),band(rshift(n,8),255),band(n,255))
+    end
+    local length=#message
+    local padded=message..string.char(128)..string.rep(string.char(0),(55-length)%64)
+        ..word(math.floor(length/536870912))..word((length*8)%4294967296)
+    local w=table.create(64,0)
+    for offset=1,#padded,64 do
+        for i=1,16 do
+            local p=offset+(i-1)*4
+            local a,c,d,e=string.byte(padded,p,p+3)
+            w[i]=a*16777216+c*65536+d*256+e
+        end
+        for i=17,64 do
+            local x,y=w[i-15],w[i-2]
+            local s0=bxor(rrotate(x,7),rrotate(x,18),rshift(x,3))
+            local s1=bxor(rrotate(y,17),rrotate(y,19),rshift(y,10))
+            w[i]=(w[i-16]+s0+w[i-7]+s1)%4294967296
+        end
+        local a,c,d,e,f,g,j,k=h[1],h[2],h[3],h[4],h[5],h[6],h[7],h[8]
+        for i=1,64 do
+            local s1=bxor(rrotate(f,6),rrotate(f,11),rrotate(f,25))
+            local choice=bxor(band(f,g),band(bnot(f),j))
+            local t1=(k+s1+choice+K[i]+w[i])%4294967296
+            local s0=bxor(rrotate(a,2),rrotate(a,13),rrotate(a,22))
+            local majority=bxor(band(a,c),band(a,d),band(c,d))
+            local t2=(s0+majority)%4294967296
+            k,j,g,f,e,d,c,a=j,g,f,(e+t1)%4294967296,d,c,a,(t1+t2)%4294967296
+        end
+        local v={a,c,d,e,f,g,j,k}
+        for i=1,8 do h[i]=(h[i]+v[i])%4294967296 end
+    end
+    local out=table.create(8)
+    for i=1,8 do out[i]=string.format("%08x",h[i]) end
+    return table.concat(out)
+end
+return sha256
+
+end)()
+for attempt=1,3 do
+    if state.unloaded then break end
+    local ok,body=pcall(function()
+        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..release.ref.."/roblox-tools/violence-district-hub-v2.0.0-rc.43.lua")
+    end)
+    if ok and type(body)=="string" and #body<=1048576 then
+        if sha256(body)~=release.sha256 then
+            warn("[VD HUB] Integrity check failed; downloaded code was not executed.") break
+        end
+        if not body:sub(1,64):find("Violence District Hub 2.0.0-rc.43",1,true) then
+            warn("[VD HUB] Unexpected release identity; code was not executed.") break
+        end
+        local chunk,err=loadstring(body,"VexedVD-rc43")
+        if not chunk then warn("[VD HUB] Release did not compile: "..tostring(err)) break end
+        env.VEXED_VD_RELEASE=release
+        local ran,result=pcall(chunk)
+        if ran and type(result)=="table" and result.active then state.hub=result
+        else warn("[VD HUB] Startup failed. rc42 rollback remains available; no automatic re-execution.") end
+        break
+    end
+    if attempt<3 then task.wait(attempt) end
+end
+state.loading=false
