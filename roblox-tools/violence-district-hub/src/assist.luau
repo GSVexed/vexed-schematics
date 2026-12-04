@@ -16,6 +16,19 @@ end
 local function finite(value)
     return type(value) == "number" and value == value and math.abs(value) < math.huge
 end
+-- Keep automatic beams on the visible front/side of a real facing vector.
+-- A small frontal margin avoids accepting a jittering exact 90-degree edge.
+function Assist.flashAngle(origin,position,facing)
+    if not origin or not position or not facing then return false end
+    for _,v in ipairs({origin,position,facing}) do
+        if not v or not finite(v.X) or not finite(v.Y) or not finite(v.Z) then return false end
+    end
+    local toward=Vector3.new(origin.X-position.X,0,origin.Z-position.Z)
+    local forward=Vector3.new(facing.X,0,facing.Z)
+    if toward.Magnitude<.05 or forward.Magnitude<.05 then return false end
+    local dot=forward.Unit:Dot(toward.Unit)
+    return dot>=.05,dot
+end
 -- No shot IDs are echoed by these native receipts. Only a single outstanding
 -- shot for the same physical item/character may receive a temporal correlation.
 function Assist.matchShot(shots, item, character, now, window, flag)
@@ -65,6 +78,17 @@ function Assist.mount(hub)
         return character
     end
     self.validCharacter = validCharacter
+    function self:activeFlashlight()
+        local character=validCharacter()
+        local part=self.flashPart
+        if not enabled("flashlight") or not character or hub.cfg.menuVisible or hub.inputBlocked
+            or not hub:isFocused() or S.Input:GetFocusedTextBox()
+            or typeof(part)~="Instance" or not part:IsA("BasePart")
+            or not part:IsDescendantOf(character) then return nil end
+        local remaining=part:GetAttribute("remaining")
+        if not finite(remaining) or remaining<=0 then return nil end
+        return part,character
+    end
     self.gunShots = {}
     function self:watchGun(item)
         if item == self.trackedGun then return end
@@ -174,39 +198,46 @@ function Assist.mount(hub)
         local camera, own = S.Workspace.CurrentCamera, validCharacter()
         local ownRoot = own and own:FindFirstChild("HumanoidRootPart")
         self.targetAudit = {reason = "no-eligible-killer",seen = 0,screen = 0,radius = 0,range = 0,
-            blocked = 0,clear = 0,examined = 0,blocker = nil}
+            blocked = 0,clear = 0,examined = 0,blocker = nil,rear = 0}
         if not camera or not ownRoot then
             self.targetAudit.reason = "missing-camera-or-character"
             return nil
         end
         local cached = self.targetCache[kind]
-        if not fresh and kind == "flashlight" and cached and os.clock() - cached.at < .025 and cached.own == own
-            and cached.radius == hub.cfg.assist.radius and cached.part.Parent and cached.player.Character == cached.character
-            and Rules.role(cached.player) == "killer" and not cached.player:GetAttribute("IsDead")
-            and cached.humanoid.Health > 0 then
-            local origin = self.flashPart and self.flashPart.Parent and self.flashPart.Position
-            if origin then
-                local delta = cached.part.Position - origin
-                if delta.Magnitude > .01 then return {part = cached.part,character = cached.character,direction = delta.Unit} end
+        local flashPart
+        if kind=="flashlight" then
+            flashPart=self:activeFlashlight()
+            if not flashPart then
+                self.targetCache[kind]=nil
+                self.targetAudit.reason="flashlight-inactive-or-input-unavailable"
+                return nil
             end
         end
         local audit, best, bestScore = self.targetAudit, nil, nil
         local players = S.Players:GetPlayers()
         local origin = kind == "gun" and self:gunOrigin(own,ownRoot)
-            or (self.flashPart and self.flashPart.Parent and self.flashPart.Position)
+            or (flashPart and flashPart.Position)
         if not origin then audit.reason="missing-item-origin" return nil end
         self.flashParams = self.flashParams or RaycastParams.new()
-        for _, player in ipairs(players) do
-            if player ~= hub.player and Rules.role(player) == "killer" and not player:GetAttribute("IsDead") then
+        for index, player in ipairs(players) do
+            if index>64 then break end
+            if player ~= hub.player and Rules.role(player) == "killer" and not player:GetAttribute("IsDead")
+                and not player:GetAttribute("HasEscaped") then
                 local character = player.Character
                 local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-                if character and humanoid and humanoid.Health > 0 and character:IsDescendantOf(S.Workspace) then
+                if character and humanoid and finite(humanoid.Health) and humanoid.Health > 0
+                    and not character:GetAttribute("IsDead") and character:IsDescendantOf(S.Workspace) then
                     audit.seen += 1
                     -- Prefer the large central hurtbox. If it is covered by map
                     -- geometry, try other real body parts instead of silently
                     -- giving up or shooting through the obstacle.
+                    -- A visible torso is not a clear route to a killer's face.
+                    -- Prefer the actual Head whenever the rig has one. A rig
+                    -- without Head retains an explicitly unverified fallback.
+                    local head=character:FindFirstChild("Head")
                     local candidates = kind == "gun" and {"UpperTorso","Torso","HumanoidRootPart","Head"}
-                        or {"Head","UpperTorso","Torso","HumanoidRootPart"}
+                        or head and head:IsA("BasePart") and {"Head"}
+                        or {"UpperTorso","Torso","HumanoidRootPart"}
                     for priority, partName in ipairs(candidates) do
                         local aim = character:FindFirstChild(partName)
                         if aim and aim:IsA("BasePart") then
@@ -216,8 +247,26 @@ function Assist.mount(hub)
                             local score = (Vector2.new(point.X, point.Y) - centre).Magnitude
                             local delta = aim.Position - origin
                             local range = kind == "flashlight" and 80 or 1000
-                            if not onScreen or point.Z <= 0 then audit.screen += 1
-                            elseif score > hub.cfg.assist.radius then audit.radius += 1
+                            local front,bodyDot,headDot=true,nil,nil
+                            if kind=="flashlight" then
+                                local body=character:FindFirstChild("HumanoidRootPart")
+                                front,bodyDot=Assist.flashAngle(origin,body and body.Position,
+                                    body and body.CFrame and body.CFrame.LookVector)
+                                if front and head and head:IsA("BasePart") then
+                                    front,headDot=Assist.flashAngle(origin,head.Position,head.CFrame and head.CFrame.LookVector)
+                                end
+                            end
+                            -- Magic flashlight acquires around the player,
+                            -- independently of the gun's crosshair radius.
+                            -- The physical beam still aims at the real target;
+                            -- this does not change a server blind-angle rule.
+                            local wide=kind=="flashlight"
+                            if wide and delta.Magnitude>.01 then
+                                score=math.deg(math.acos(math.clamp(camera.CFrame.LookVector:Dot(delta.Unit),-1,1)))*3
+                            end
+                            if not front then audit.rear+=1
+                            elseif not wide and (not onScreen or point.Z <= 0) then audit.screen += 1
+                            elseif not wide and score > hub.cfg.assist.radius then audit.radius += 1
                             elseif delta.Magnitude <= .01 or delta.Magnitude > range then audit.range += 1
                             else
                                 local hit
@@ -225,9 +274,8 @@ function Assist.mount(hub)
                                 else
                                     local params, ignore = self.flashParams, {own}
                                     params.FilterType,params.IgnoreWater = Enum.RaycastFilterType.Exclude,true
-                                    for _, other in ipairs(players) do
-                                        if other ~= player and other.Character then ignore[#ignore+1]=other.Character end
-                                    end
+                                    -- Other characters can obstruct the beam;
+                                    -- never erase them from the visibility test.
                                     params.FilterDescendantsInstances=ignore
                                     hit = S.Workspace:Raycast(origin,delta,params)
                                 end
@@ -242,12 +290,16 @@ function Assist.mount(hub)
                                     end
                                 else
                                     audit.clear += 1
-                                    local weightedScore = score + (kind == "gun" and (priority-1)*12 or 0)
+                                    local sticky=kind=="flashlight" and cached and cached.own==own
+                                        and cached.player==player and os.clock()-cached.at<.18 and 18 or 0
+                                    local weightedScore = score + (kind == "gun" and (priority-1)*12 or (priority-1)*24)-sticky
                                     if not bestScore or weightedScore < bestScore then
                                         best, bestScore = {part = aim,character = character,player = player,
                                             humanoid = humanoid,direction = delta.Unit,origin = origin,
                                             distance = delta.Magnitude,chosenPart = partName,
-                                            selectedScore = score,usedFallback = kind == "gun" and priority > 2},weightedScore
+                                            selectedScore = score,usedFallback = kind == "gun" and priority > 2
+                                                or kind=="flashlight" and partName~="Head",
+                                            bodyFacingDot=bodyDot,headFacingDot=headDot},weightedScore
                                     end
                                 end
                             end
@@ -264,6 +316,7 @@ function Assist.mount(hub)
             self.targetCache[kind] = nil
             if audit.seen == 0 then audit.reason = "no-eligible-killer"
             elseif audit.blocked > 0 then audit.reason = "blocked-line-of-sight"
+            elseif audit.rear > 0 then audit.reason = "rear-angle-excluded"
             elseif audit.radius > 0 then audit.reason = "outside-aim-radius"
             elseif audit.screen > 0 then audit.reason = "offscreen"
             elseif audit.range > 0 then audit.reason = "outside-weapon-range"
@@ -315,8 +368,10 @@ function Assist.mount(hub)
         end
         if remote == self.remotes.flashActivate then
             local character = hub.player.Character
-            if typeof(args[1]) == "Instance" and character and args[1]:IsDescendantOf(character) then
+            if typeof(args[1]) == "Instance" and args[1]:IsA("BasePart")
+                and character and args[1]:IsDescendantOf(character) then
                 self.flashPart = args[2] == true and args[1] or nil
+                self.targetCache.flashlight=nil
             end
         elseif remote == self.remotes.gunFire and enabled("gun") and not hub.cfg.menuVisible and not hub.inputBlocked then
             local character = validCharacter()
@@ -376,8 +431,8 @@ function Assist.mount(hub)
             else
                 hub:record("aim.shot-unassisted",{reason = "invalid-weapon-or-character"},true)
             end
-        elseif remote == self.remotes.look and enabled("flashlight") and not hub.inputBlocked and not hub.cfg.menuVisible and self.flashPart and self.flashPart.Parent then
-            if (self.flashPart:GetAttribute("remaining") or 0) > 0 and typeof(args[6]) == "Vector3" then
+        elseif remote == self.remotes.look and self:activeFlashlight() then
+            if typeof(args[6]) == "Vector3" then
                 local target = self:target("flashlight", true)
                 if target then
                     args[6] = target.direction
@@ -387,14 +442,29 @@ function Assist.mount(hub)
                     local _, pose = self:flashlightPose(target.direction)
                     if pose and typeof(args[5]) == "CFrame" then args[5] = pose end
                     self.stats.flashlight = self.stats.flashlight + 1
+                    local beam=self.flashBeam
+                    if not beam or beam.target~=target.character or beam.item~=self.flashPart then
+                        if beam then beam.endedAt=os.clock() self:finishFlashBeam(beam,"target-changed") end
+                        beam={target=target.character,item=self.flashPart,character=hub.player.Character,
+                            at=os.clock(),submissions=0,blindBefore=target.character:GetAttribute("Blindness")}
+                        self.flashBeam=beam
+                    end
+                    beam.lastAt=os.clock() beam.submissions+=1
                     if os.clock() >= (self.nextFlashLog or 0) then
                         self.nextFlashLog = os.clock()+.5
                         hub:record("aim.beam-submission",{target = target.character,direction = target.direction,
                             origin=target.origin,distance=target.distance,part=target.part.Name,
                             carrying=target.character:GetAttribute("IsCarrying"),lineOfSight="client-clear",
+                            headFallback=target.usedFallback,acquisition="wide-front-and-side-auto-aim",
+                            bodyFacingDot=target.bodyFacingDot,headFacingDot=target.headFacingDot,
+                            rearAnglesExcluded=true,
                             serverOutcome="unverified"},false)
                     end
                     return false, true
+                elseif os.clock()>=(self.nextFlashRejectLog or 0) then
+                    self.nextFlashRejectLog=os.clock()+.75
+                    hub:record("aim.beam-unassisted",{reason=self.targetAudit.reason,
+                        blocker=self.targetAudit.blocker,serverOutcome="unverified"},false)
                 end
             end
         end
@@ -644,7 +714,7 @@ function Assist.mount(hub)
         self.capabilities.fastVault = validator and action
         self.capabilities.flashFacing = patch(facing, "request", function(original)
             return function(root, direction, ...)
-                if enabled("flashlight") and not hub.cfg.menuVisible and not hub.inputBlocked and self.flashPart and self.flashPart.Parent then
+                if self:activeFlashlight() then
                     local character = validCharacter()
                     if character and root == character:FindFirstChild("HumanoidRootPart") then
                         local target = self:target("flashlight")
@@ -660,6 +730,17 @@ function Assist.mount(hub)
     function self:observeOutcome(now)
         if now < (self.nextOutcome or 0) then return end
         self.nextOutcome=now+.1
+        local beam=self.flashBeam
+        if beam then
+            if beam.target.Parent then
+                local current=beam.target:GetAttribute("Blindness")
+                if current~=beam.blindBefore then beam.blindStateChanged=true end
+            end
+            if not self:activeFlashlight() or hub.player.Character~=beam.character
+                or now-beam.lastAt>.35 or not beam.target.Parent then
+                self:finishFlashBeam(beam,"beam-ended-or-unavailable") self.flashBeam=nil
+            end
+        end
         for i=#self.gunShots,1,-1 do
             local shot=self.gunShots[i]
             if not shot.outcomeLogged and now - shot.at >= 5 then
@@ -686,9 +767,15 @@ function Assist.mount(hub)
                 attribution="observed-target-state-only",saveConfirmed=false},true)
         end
     end
+    function self:finishFlashBeam(beam,reason)
+        hub:record("aim.beam-outcome",{target=beam.target,submissions=beam.submissions,
+            beamSeconds=math.max(0,(beam.lastAt or beam.at)-beam.at),reason=reason,
+            blindStateChanged=beam.blindStateChanged==true,
+            classification=beam.blindStateChanged and "target-blind-state-changed" or "blind-unconfirmed",
+            attribution="observed-target-state-only",saveConfirmed=false},true)
+    end
     function self:flashlightStep()
-        local target = enabled("flashlight") and not hub.inputBlocked and not hub.cfg.menuVisible and hub:isFocused() and self.flashPart and self.flashPart.Parent
-            and (self.flashPart:GetAttribute("remaining") or 0) > 0 and self:target("flashlight")
+        local target = self:activeFlashlight() and self:target("flashlight")
         if target then
             local arm, pose = self:flashlightPose(target.direction)
             if arm and pose then
@@ -709,7 +796,11 @@ function Assist.mount(hub)
             if not owner or press.owner == owner then self.pressed[key] = nil end
         end
     end
-    scope:add(function() self:release() self.challenge, self.flashPart = nil, nil end)
+    scope:add(function()
+        self:release()
+        if self.flashBeam then self:finishFlashBeam(self.flashBeam,"unloaded") self.flashBeam=nil end
+        self.challenge, self.flashPart = nil, nil
+    end)
     function self:pulse(key, owner)
         owner = owner or "skillCheck"
         if not hub.inputs or not scope.alive or not hub:isFocused() or hub.inputBlocked

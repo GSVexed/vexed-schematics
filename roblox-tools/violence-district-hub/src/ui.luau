@@ -716,7 +716,7 @@ function Ui.mount(hub,Config)
         section(390,"Aim & equipment")
         addCard(427,"Twist of Fate","Aim correction and hit receipt monitoring.",
             {"assist","gun"},1,2,103)
-        addCard(427,"Flashlight","Item-specific aim and interaction checks.",
+        addCard(427,"Magic flashlight","Front/side auto-aim. Rear angles excluded.",
             {"assist","flashlight"},2,2,103)
         setCanvas(547)
     end
@@ -731,7 +731,7 @@ function Ui.mount(hub,Config)
         addCard(161,"Shield steering +","Modest manual turn and speed assist, with stall guard.",
             {"assist","shieldSteer"},2,2,105)
         note(280,"LEFT ALT PURSUIT IN SHIELD TAB","Hold Left Alt during a real shield rush to track the killer.",C.mint)
-        slider(359,"Aim selection radius",{"assist","radius"},30,2000,1," px")
+        slider(359,"Gun selection radius",{"assist","radius"},30,2000,1," px")
         note(449,"SHIELD STATUS","See the Riot Shield tab for wall cleanup and genuine server feedback.",C.accent)
         setCanvas(514)
     end

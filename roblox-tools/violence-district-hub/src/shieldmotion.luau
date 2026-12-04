@@ -185,6 +185,7 @@ function M.mount(hub)
         scanRequested=true,scanHeap=nil,scanIndex=0,nextSlice=0,nextContact=0,
         scanPriority=nil,scanPriorityIndex=0,
         knownNative=setmetatable({},{__mode="k"}),
+        knownFactories=setmetatable({},{__mode="k"}),
         constraintRetests=0,urgentSlices=0,cachedNativeChecks=0,
         acceptedRushes=0,stoppedRushes=0,staleSignals=0,nativeCleanupCalls=0,
         eligibleEarlyStunReceipts=0,extendedBurstCandidates=0,underThreeStunReceipts=0,
@@ -1114,6 +1115,26 @@ function M.mount(hub)
         if not self.scanHeap then
             self.scanRequested=true
             self.nextGc=now
+        else
+            -- A factory visited before ACK was not eligible to bind this
+            -- attempt's tracks/gate. Recheck cached native functions first,
+            -- without taking another heap snapshot or finishing 60k entries.
+            local priority={}
+            local added={}
+            for fn,owner in pairs(self.knownFactories) do
+                if owner==character then priority[#priority+1]=fn added[fn]=true end
+                if #priority>=64 then break end
+            end
+            for fn in pairs(self.knownNative) do
+                if not added[fn] then priority[#priority+1]=fn end
+                if #priority>=128 then break end
+            end
+            -- The queue is popped from its end: exact factories first.
+            local ordered={}
+            for index=#priority,1,-1 do ordered[#ordered+1]=priority[index] end
+            priority=ordered
+            self.scanPriority,self.scanPriorityIndex=priority,#priority
+            a.cachedFunctionsPrioritized=#priority
         end
         self.nextSlice=now
         self.last="Server accepted rush; stun readiness unverified"
@@ -1607,7 +1628,9 @@ function M.mount(hub)
             enabled and selected<3 and not a.readyPatched
             or eligible and motion and not a.burstPatched
             or eligible and fastRamp and rampTarget<4 and not a.rampPatched
-            or eligible and not a.nativeController)
+            or eligible and not a.nativeController
+            or eligible and fastRamp and not a.nativeStartupTracks
+                and now-a.ackAt<rampTarget+.25)
         self.nextSlice=now+(urgent and .014 or .032)
         if urgent then self.urgentSlices+=1 end
         local refs={character=character,root=root,constraint=a and a.constraint,
@@ -1687,6 +1710,7 @@ function M.mount(hub)
                             end
                             self:applyNativeRules(fn,ups,slots,character,now,enabled,selected,motion,a,fastRamp,rampTarget)
                             if slots[1].kind=="factory-ramp" then
+                                self.knownFactories[fn]=character
                                 -- Follow only the exact native factory's own children;
                                 -- a same-character stale animation closure is not enough.
                                 local startFn,resumeFn=ups[16],ups[29]
@@ -1694,10 +1718,7 @@ function M.mount(hub)
                                 local rr,resumeUps=pcall(d.getupvalues,resumeFn)
                                 if sr and rr and type(startUps)=="table" and type(resumeUps)=="table"
                                     and type(startUps[7])=="function" and startUps[7]==resumeUps[14] then
-                                    if eligible and a and a.fastRamp and type(ups[36])=="table"
-                                        and startUps[2]==ups[36] then
-                                        a.nativeStartupTracks=ups[36]
-                                    end
+                                    local verifiedStart,verifiedResume=false,false
                                     for _,linked in ipairs({{startFn,"start-anims",startUps},{resumeFn,"resume-anims",resumeUps},
                                         {ups[9],"indicator"}}) do
                                         local li,infoChild=pcall(d.getinfo,linked[1])
@@ -1714,6 +1735,8 @@ function M.mount(hub)
                                                 and M.selectNativeSlots(constantsChild,childSource,childUps,childRefs)
                                                 or M.selectNativeCaptures(constantsChild,childSource,childUps,childRefs)
                                             if childSlots then
+                                                if linked[2]=="start-anims" then verifiedStart=true end
+                                                if linked[2]=="resume-anims" then verifiedResume=true end
                                                 self:applyNativeRules(linked[1],childUps,childSlots,character,now,enabled,selected,motion,a,fastRamp,rampTarget)
                                                 if linked[2]=="indicator" and childSlots[1].kind=="cue" then
                                                     if eligible and a and a.character==character
@@ -1730,6 +1753,15 @@ function M.mount(hub)
                                                 end
                                             end
                                         end
+                                    end
+                                    if eligible and a and a.fastRamp and verifiedStart and verifiedResume
+                                        and startUps[2]==ups[36] and resumeUps[2]==ups[36]
+                                        and a.nativeStartupTracks~=ups[36] then
+                                        a.nativeStartupTracks=ups[36]
+                                        hub:record("shield.native-startup-tracks-bound",{
+                                            attempt=a.id,sinceAck=now-a.ackAt,
+                                            exactFactoryAndBothChildren=true,
+                                            cachedFunctionsPrioritized=a.cachedFunctionsPrioritized or 0},false)
                                     end
                                 end
                             end

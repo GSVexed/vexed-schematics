@@ -32,11 +32,13 @@ function ShieldSteer.mount(hub)
             barObservations=0,barFound=0,lastAge=0,lastBarScale=0,
             lastErrorDegrees=0,lastBaseSpeed=0,lastRequestedSpeed=0,
             stalledMovementObservations=0,preCollisionSpeedSuppression=0,
-            emergencyTurnCorrections=0,nativeHeadingUnavailable=0}}
+            emergencyTurnCorrections=0,nativeHeadingUnavailable=0,
+            physicsCorrections=0,nativeOverwritesObserved=0,physicsLeaseRejected=0}}
 
     -- Restore the original speed magnitude only when our last write is still
     -- the current vector. Never overwrite newer native velocity updates.
     local function clearCorrection(restore)
+        self.physicsLease=nil
         local constraint=self.velocity
         local a=self.ownerAttempt
         if restore and a and hub.shieldCharge then
@@ -104,6 +106,54 @@ function ShieldSteer.mount(hub)
             self.intent,self.intentRoot,self.intentAt=nil,nil,nil return
         end
         self.intent,self.intentRoot,self.intentAt=flat(input),root,now
+    end
+    -- Native render can replace a Heartbeat magnitude before the next physics
+    -- step. Reconcile only that exact, freshly validated rush constraint just
+    -- before simulation; preserve its rendered direction and vertical speed.
+    function self:physicsStep(now)
+        local lease=self.physicsLease
+        if not lease then return end
+        local a,root,constraint=lease.attempt,lease.root,lease.constraint
+        local character=hub.player.Character
+        local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+        if not hub.active or not hub.cfg.assist.shieldSteer or not hub:roundActive()
+            or hub.cfg.menuVisible or hub.inputBlocked or not hub:isFocused()
+            or S.Input:GetFocusedTextBox() or (hub.actionOwner and hub.actionOwner.untilAt>now)
+            or not humanoid or humanoid.Health<=0 or root.Anchored
+            or now<lease.at or now-lease.at>.12 or a~=self.ownerAttempt
+            or not self.active or self.serverStopped or a.ended or a.serverStopped
+            or not a.ackAt or now<a.ackAt or now-a.ackAt>37 or a.character~=character
+            or hub.shieldCharge.rush~=a or not hub.shieldCharge.profileVerified
+            or root.Parent~=character or a.constraint~=constraint or self.velocity~=constraint
+            or constraint.Parent~=root or root:FindFirstChild("RushVelocity")~=constraint then
+            self.physicsLease=nil self.stats.physicsLeaseRejected+=1 return
+        end
+        local _,state=hub.shieldCharge:readNativeHeading(a,root,now)
+        if state=="native-impact-pause" or state=="native-controller-ended"
+            or state=="native-ownership-ended" then self.physicsLease=nil return end
+        local native=constraint.VectorVelocity
+        local horizontal=flat(native)
+        local speed=horizontal.Magnitude
+        if not number(speed) or not number(native.Y) or speed<9 or speed>25 then
+            self.physicsLease=nil return
+        end
+        local previous=self.lastApplied and flat(self.lastApplied).Magnitude
+        if not previous or math.abs(speed-previous)>=.09 then
+            if previous then self.stats.nativeOverwritesObserved+=1 end
+            self.nativeSpeed,self.charge=speed,speed>=19
+        end
+        local age=number(a.nativeRushStartedAt) and now-a.nativeRushStartedAt or now-a.ackAt
+        local requested=ShieldSteer.requestedSpeed(self.nativeSpeed or speed,self.charge,true,
+            a.fastRamp,age,a.rampTarget)
+        if not requested or math.abs(requested-speed)<.025 then return end
+        local proposal=horizontal.Unit*requested+Vector3.new(0,native.Y,0)
+        local ok=pcall(function() constraint.VectorVelocity=proposal end)
+        if ok then
+            self.lastApplied=proposal self.stats.physicsCorrections+=1
+            self.stats.lastRequestedSpeed=requested
+        else
+            self.physicsLease=nil self.stats.failedWrites+=1
+        end
     end
     -- Observe the game's *real* shield GUI. Don't make this progress bar
     -- faster unless a shortened stun-ready time is actually server-accepted.
@@ -265,7 +315,9 @@ function ShieldSteer.mount(hub)
             and now-self.intentAt<=.12 and self.intent or flat(humanoid.MoveDirection)
         local manualInput=desired.Magnitude>=.15
         if desired.Magnitude<.05 then desired=horizontal end
-        local guided=nativeHeading and hub.shieldHoming and hub.shieldHoming:direction(root,now,requestedSpeed or baseSpeed)
+        local predictionSpeed=number(physicalSpeed) and physicalSpeed>=3
+            and math.min(requestedSpeed or baseSpeed,physicalSpeed) or baseSpeed
+        local guided=nativeHeading and hub.shieldHoming and hub.shieldHoming:direction(root,now,predictionSpeed)
         if not nativeHeading and pursuitHeld and hub.shieldHoming then
             self.stats.nativeHeadingUnavailable+=1
             hub.shieldHoming:suspend("WAITING FOR NATIVE CONTROLLER")
@@ -324,6 +376,8 @@ function ShieldSteer.mount(hub)
         -- target. Left Alt pursuit cannot predict stock speed while the
         -- native constraint is requesting +7% normal / +5% charged.
         local boosted=requestedSpeed or baseSpeed
+        self.physicsLease=hub.cfg.assist.shieldSteer and
+            {attempt=a,root=root,constraint=constraint,at=now} or nil
         -- Preserve bounded normal and charged requests only while the exact
         -- native rush is active; stop processing immediately on a server stop.
         -- onServerStop irrevocably revokes both corrections; a separate,
@@ -371,7 +425,11 @@ function ShieldSteer.mount(hub)
                 normalMultiplier=not charged and 1.07 or nil,
                 chargedMultiplier=charged and 1.05 or nil,
                 qPredictionSpeed=guided and boosted or nil,
-                pursuitInputKey="LeftAlt",pursuitPredictionSpeed=guided and boosted or nil,
+                pursuitInputKey="LeftAlt",pursuitPredictionSpeed=guided and predictionSpeed or nil,
+                pursuitPredictionSource=physicalSpeed>=3 and "observed-physical-speed" or "native-speed-fallback",
+                preSimulationAvailable=self.preSimulationAvailable==true,
+                physicsCorrections=self.stats.physicsCorrections,
+                nativeOverwritesObserved=self.stats.nativeOverwritesObserved,
                 qManualHandoffDegreesPerSecond=not guided and manualRate or nil,
                 leftAltManualHandoffDegreesPerSecond=not guided and manualRate or nil,
                 charged=charged,qHoming=guided~=nil,leftAltPursuit=guided~=nil,
@@ -388,6 +446,12 @@ function ShieldSteer.mount(hub)
             self:captureIntent(os.clock())
         end)
         scope:add(function() S.Run:UnbindFromRenderStep(intentName) end)
+    end
+    if S.Run and S.Run.PreSimulation then
+        self.preSimulationAvailable=true
+        scope:connect(S.Run.PreSimulation,function()
+            hub:guard("shield-physics",self.physicsStep,self,os.clock())
+        end)
     end
     scope:add(function() finish("unload",true) self.ownerAttempt=nil end)
     return self

@@ -44,7 +44,12 @@ function ShieldGuide.pickup(character)
     for index,track in ipairs(animator:GetPlayingAnimationTracks()) do
         if index>16 then break end
         if track.IsPlaying and number(track.Speed) and track.Speed>0 and track.Animation
-            and tostring(track.Animation.AnimationId):match("(%d+)$")==id then return true end
+            and tostring(track.Animation.AnimationId):match("(%d+)$")==id then
+            local remaining=number(track.Length) and track.Length>0 and number(track.TimePosition)
+                and track.TimePosition>=0 and track.TimePosition<=track.Length
+                and (track.Length-track.TimePosition)/track.Speed or nil
+            return true,remaining
+        end
     end
     return false
 end
@@ -70,6 +75,30 @@ function ShieldGuide.estimate(origin,target,relativeVelocity,blocked)
     local eta=number(closing) and closing>1 and closing<=65 and distance/closing<=10 and distance/closing or nil
     return "STRAIGHT-LINE ESTIMATE",eta,distance,delta.Y
 end
+-- Integrate the remaining normal ramp, calibrated to measured movement.
+-- No assumed percentage buff, unrequested boost or four-second burst.
+-- The target's radial movement and bounded turn time remain estimates.
+function ShieldGuide.arrival(distance,awaySpeed,age,ramp,physical,headingDot,turnRate)
+    if not number(distance) or distance<0 or distance>120 or not number(awaySpeed)
+        or not number(age) or age<0 or not number(ramp) then return nil end
+    ramp=math.clamp(ramp,1.5,4)
+    local initial=10+7*math.clamp(age/ramp,0,1)
+    local ratio=number(physical) and physical>=3 and math.clamp(physical/initial,.35,1.07) or 1
+    local charged=number(physical) and physical>=20 and physical<=24
+    local turn=number(headingDot) and math.acos(math.clamp(headingDot,-1,1))
+        /math.rad(number(turnRate) and math.clamp(turnRate,80,240) or 160) or 0
+    local left=math.max(0,distance-3)
+    if left==0 then return 0 end
+    for step=1,120 do
+        local t=step*.05
+        local speed=charged and physical or (10+7*math.clamp((age+t)/ramp,0,1))*ratio
+        local alignment=turn>0 and math.clamp(t/turn,0,1) or 1
+        local closing=speed*alignment-math.clamp(awaySpeed,-24,24)
+        left-=closing*.05
+        if left<=0 then return t end
+    end
+    return nil
+end
 function ShieldGuide.mount(hub)
     local scope,S=hub.scope:child(),hub.S
     local self={next=0,nextLog=0,stage="waiting-shield",target=nil,scope=scope,config=nil,serverConfirmed=false,
@@ -81,12 +110,14 @@ function ShieldGuide.mount(hub)
         if self.gui then self.gui:Destroy() self.gui,self.label=nil,nil end
         self.stage,self.target,self.targetKind,self.route,self.eta,self.readiness=stage,nil,nil,nil,nil,nil
         self.nativeRushAge,self.stockReferenceRemaining,self.localCueReady=nil,nil,nil
+        self.pickupRemaining,self.arrivalBasis=nil,nil
     end
     function self:status()
         return {stage=self.stage,targetKind=self.targetKind,route=self.route,eta=self.eta,
             readiness=self.readiness,runupReference=self.runupReference,serverConfirmed=false,
             nativeRushAge=self.nativeRushAge,stockReferenceRemaining=self.stockReferenceRemaining,
             localCueReady=self.localCueReady,
+            pickupRemaining=self.pickupRemaining,arrivalBasis=self.arrivalBasis,
             advice="Pre-charge at least three seconds before impact; early server stun unverified"}
     end
     function self:step(now)
@@ -135,7 +166,10 @@ function ShieldGuide.mount(hub)
         self.target=selected.character
         local carrier=selected.kind=="CARRIED" and ShieldGuide.carrier(selected.character,killers) or nil
         local anchor=carrier and carrier.root or selected.root
-        self.targetKind=carrier and ShieldGuide.pickup(carrier.character) and "PICKUP OBSERVED" or selected.kind
+        local pickupSeen,pickupRemaining=false,nil
+        if carrier then pickupSeen,pickupRemaining=ShieldGuide.pickup(carrier.character) end
+        self.targetKind=pickupSeen and "PICKUP OBSERVED" or selected.kind
+        self.pickupRemaining=pickupRemaining
         self.stage=self.targetKind=="BODY" and "body" or self.targetKind=="CARRIED" and "carried" or "pickup-observed"
         params.FilterDescendantsInstances={character,selected.character,carrier and carrier.character or selected.character}
         local delta=flat(anchor.Position-root.Position)
@@ -161,6 +195,17 @@ function ShieldGuide.mount(hub)
             end
             local age=locked and (native and native.rushAge
                 or math.max(0,now-rush.ackAt)) or nil
+            if self.route=="STRAIGHT-LINE ESTIMATE" and delta.Magnitude>.1
+                and root.CFrame and root.CFrame.LookVector then
+                local physical=flat(root.AssemblyLinearVelocity).Magnitude
+                local away=flat(anchor.AssemblyLinearVelocity):Dot(delta.Unit)
+                local look=flat(root.CFrame.LookVector)
+                local facing=look.Magnitude>.1 and look.Unit:Dot(delta.Unit) or nil
+                self.eta=ShieldGuide.arrival(delta.Magnitude,away,age or 0,selectedRamp,
+                    locked and physical or nil,facing,hub.cfg.assist.shieldHomingTurnRate)
+                self.arrivalBasis=locked and physical>=3 and "observed-speed-and-native-ramp"
+                    or "planned-native-ramp"
+            else self.arrivalBasis=nil end
             local localTarget=locked and number(rush.target)
                 and math.clamp(rush.target,1,3) or 3
             local remaining=age and math.max(0,3-age) or 3
@@ -200,9 +245,13 @@ function ShieldGuide.mount(hub)
         end
         self.gui.Adornee=anchor
         local eta=self.eta and string.format(" | ~%.1fs approach",self.eta) or ""
+        local pickupNote=self.pickupRemaining and string.format(" | pickup ~%.1fs",self.pickupRemaining) or ""
+        if self.pickupRemaining and self.eta and self.eta>self.pickupRemaining then
+            pickupNote..="; may finish first"
+        end
         local carry=self.targetKind=="CARRIED" and not carrier and " (carrier unknown)" or ""
         self.label.Text=self.targetKind..carry..string.format(" | %.0f studs",self.distance or 0)
-            .."\n"..self.route..eta.."\n"..self.readiness
+            .."\n"..self.route..eta..pickupNote.."\n"..self.readiness
         local key=self.stage..":"..self.route
         if key~=self.lastLog and now>=self.nextLog then
             self.lastLog,self.nextLog=key,now+1
@@ -210,6 +259,7 @@ function ShieldGuide.mount(hub)
                 approachEstimate=self.eta,carrierLinked=carrier~=nil,serverConfirmed=false,
                 nativeRushAge=self.nativeRushAge,stockReferenceRemaining=self.stockReferenceRemaining,
                 localCueReady=self.localCueReady,
+                pickupRemaining=self.pickupRemaining,arrivalBasis=self.arrivalBasis,
                 note="3s original stun reference is not a proven server timer"},false)
         end
         hub:cover("shieldGuide",self.stage)
