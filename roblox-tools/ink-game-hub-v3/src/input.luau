@@ -3,9 +3,10 @@ Sender.__index=Sender
 local VK={Q=81,E=69,R=82,F=70,G=71,A=65,D=68,W=87,S=83,Space=32,One=49,Two=50,Three=51,Four=52}
 local PADS={ButtonX=true,ButtonY=true,ButtonA=true,ButtonB=true,ButtonR2=true}
 local function dispatch(self,fn,...)
-    self.injecting=true
+    if self.dispatchBusy then return false end
+    self.dispatchBusy=true self.injecting=true
     local ok=pcall(fn,...)
-    self.injecting=false
+    self.injecting=false self.dispatchBusy=false
     return ok
 end
 function Sender.new(env,input,gameObject,telemetry)
@@ -28,7 +29,7 @@ function Sender:reserve(owner,keys,priority,untilTime)
     end
 end
 function Sender:allowed(owner,key)
-    if not self.running or not self.focused or self.input:GetFocusedTextBox() then return false end
+    if self.dispatchBusy or not self.running or not self.focused or self.input:GetFocusedTextBox() then return false end
     if self.blockedUntil[key] and self.blockedUntil[key]>os.clock() then return false end
     local lock=self.reservations[key]
     return not lock or lock.untilTime<os.clock() or lock.owner==owner
@@ -141,11 +142,6 @@ function Sender:move(owner,x,y)
 end
 function Sender:tick()
     local now=os.clock()
-    if type(self.focusProbe)=="function" and (not self.lastFocusProbe or now-self.lastFocusProbe>=0.1) then
-        self.lastFocusProbe=now
-        local ok,value=pcall(self.focusProbe)
-        if ok and type(value)=="boolean" then self.focused=value self.focusVerified=true end
-    end
     local release={}
     for key,row in pairs(self.held) do if row.expires<=now then release[#release+1]=key end end
     for _,key in ipairs(release) do self:release(key) end

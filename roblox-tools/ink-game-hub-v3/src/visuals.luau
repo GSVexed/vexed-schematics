@@ -6,16 +6,19 @@ function Visuals.new(world)
     local folder=Instance.new("Folder") folder.Name="VexedInkVisualsV3" folder.Parent=world
     return setmetatable({world=world,folder=folder,records={}},Visuals)
 end
-function Visuals:mark(object,part,text,colour,labels,seen)
+function Visuals:mark(object,part,text,colour,labels,seen,labelsOnly)
     if not object or not object.Parent then return end
     seen[object]=true
     local row=self.records[object]
     if not row then
-        local h=Instance.new("Highlight") h.Adornee=object h.FillTransparency=1 h.OutlineTransparency=0.08
+        local h=not labelsOnly and Instance.new("Highlight")
+        if h then h.Adornee=object h.FillTransparency=1 h.OutlineTransparency=0.08
         h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop h.Parent=self.folder
+        end
         row={highlight=h} self.records[object]=row
     end
-    U.set(row.highlight,"OutlineColor",colour)
+    if row.highlight then U.set(row.highlight,"OutlineColor",colour) U.set(row.highlight,"Enabled",true) end
+    row.showTag=labels==true
     if labels and part then
         if not row.tag then
             local tag=Instance.new("BillboardGui") tag.AlwaysOnTop=true tag.Size=UDim2.fromOffset(180,20) tag.StudsOffsetWorldSpace=Vector3.new(0,2.5,0) tag.LightInfluence=0 tag.MaxDistance=500
@@ -27,8 +30,10 @@ function Visuals:mark(object,part,text,colour,labels,seen)
     elseif row.tag then U.set(row.tag,"Enabled",false) end
 end
 function Visuals:update(context,config,navigation,glass)
+    if self.suspended then return end
     local seen={}
-    if config.players>0 then
+    local inGame=context.round~="" and context.round~="Lobby" and context.alive~=false
+    if config.players>0 and inGame then
         local nearby={}
         for _,person in ipairs(context:people()) do
             local part=U.find(person.Character,"HumanoidRootPart")
@@ -37,7 +42,7 @@ function Visuals:update(context,config,navigation,glass)
         table.sort(nearby,function(a,b) return a.distance<b.distance end)
         local shown=0
         for _,candidate in ipairs(nearby) do
-            if shown>=(self.limit or 64) then break end
+            if shown>=(self.limit or config.visualLimit or 12) then break end
             local person=candidate.person
             local c=person.Character local part=U.find(c,"HumanoidRootPart")
             local guard=person:GetAttribute("IsGuard")==true
@@ -51,25 +56,44 @@ function Visuals:update(context,config,navigation,glass)
                 if config.roleColours and context.round=="HideAndSeek" then
                     if hunter then colour=red elseif hider then colour=blue elseif guard then colour=yellow end
                 end
-                local names=(config.players==2 or context.round=="HideAndSeek" and config.hnsNames) and candidate.distance<=250 and shown<24
+                local names=(config.players==2 or context.round=="HideAndSeek" and config.hnsNames) and candidate.distance<=180 and shown<6
                 shown+=1
                 self:mark(c,U.find(c,"Head") or part,person.Name,colour,names,seen)
             end
         end
     end
     if glass and config.glass>0 then
+        local nearest={}
         for _,tile in ipairs(glass.rows) do
-            if tile.kind=="broken" then continue end
+            if tile.kind~="broken" and tile.part.Parent then
+                tile.visualDistance=context.root and (tile.part.Position-context.root.Position).Magnitude or 0
+                nearest[#nearest+1]=tile
+            end
+        end
+        table.sort(nearest,function(a,b)
+            if (a.next==true)~=(b.next==true) then return a.next==true end
+            return a.visualDistance<b.visualDistance
+        end)
+        for i,tile in ipairs(nearest) do
+            if i>(self.objectLimit or 18) then break end
             local colour=tile.kind=="clear" and green or tile.kind=="break" and red or yellow
             self:mark(tile.object,tile.part,tile.text,colour,config.glass==2 or tile.next==true,seen)
             local row=self.records[tile.object]
-            if row then U.set(row.highlight,"OutlineTransparency",tile.next and 0 or 0.08) end
+            if row and row.highlight then U.set(row.highlight,"OutlineTransparency",tile.next and 0 or 0.08) end
         end
     end
-    for _,row in ipairs(navigation.mingle) do self:mark(row.object,row.part,row.text,row.good and green or yellow,true,seen) end
-    for _,row in ipairs(navigation.hns) do self:mark(row.object,row.part,row.text,row.good and green or row.exit and yellow or red,config.objectNames,seen) end
+    for _,row in ipairs(navigation.mingle) do self:mark(row.object,row.part,row.text,row.good and green or yellow,true,seen,true) end
+    for i,row in ipairs(navigation.hns) do if i>8 then break end self:mark(row.object,row.part,row.text,row.good and green or row.exit and yellow or red,config.objectNames,seen) end
     for object,row in pairs(self.records) do
-        if not seen[object] or not object.Parent then row.highlight:Destroy() if row.tag then row.tag:Destroy() end self.records[object]=nil end
+        if not seen[object] or not object.Parent then if row.highlight then row.highlight:Destroy() end if row.tag then row.tag:Destroy() end self.records[object]=nil end
+    end
+end
+function Visuals:suspend(paused)
+    if self.suspended==paused then return end self.suspended=paused
+    if not paused then return end
+    for _,row in pairs(self.records) do
+        if row.highlight then U.set(row.highlight,"Enabled",not paused) end
+        if row.tag then U.set(row.tag,"Enabled",not paused and row.showTag==true) end
     end
 end
 function Visuals:Destroy() self.folder:Destroy() self.records={} end

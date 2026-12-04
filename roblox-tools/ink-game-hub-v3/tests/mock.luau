@@ -42,7 +42,7 @@ local function fixture()
     local function dim(a,b,c,d) return {X={Scale=a,Offset=b},Y={Scale=c,Offset=d}} end
     kit.dim=dim
     local events={InputBegan=true,InputEnded=true,InputChanged=true,MouseButton1Click=true,Heartbeat=true,RenderStepped=true,
-        Idled=true,OnTeleport=true,OnClientEvent=true,WindowFocusReleased=true,WindowFocused=true,CharacterAdded=true,DescendantAdded=true,DescendantRemoving=true}
+        Idled=true,OnTeleport=true,OnClientEvent=true,WindowFocusReleased=true,WindowFocused=true,CharacterAdded=true,DescendantAdded=true,DescendantRemoving=true,ChildAdded=true,ChildRemoved=true}
     local methods={}
     local object
     object=function(class,name,parent,props)
@@ -84,6 +84,8 @@ local function fixture()
                 local ancestor=old while ancestor do if ancestor.signals.DescendantRemoving then ancestor.signals.DescendantRemoving:Fire(o) end ancestor=ancestor.Parent end
                 if old then local n=table.find(old.children,o) if n then table.remove(old.children,n) end end
                 o.props.Parent=value
+                if old and old.signals.ChildRemoved then old.signals.ChildRemoved:Fire(o) end
+                if value and value.signals.ChildAdded then value.signals.ChildAdded:Fire(o) end
                 if value then value.children[#value.children+1]=o end
                 local node=value while node do if node.signals.DescendantAdded then node.signals.DescendantAdded:Fire(o) end node=node.Parent end
             elseif key=="CFrame" then o.props.CFrame=value o.props.Position=value.Position
@@ -98,7 +100,7 @@ local function fixture()
             or c=="GuiObject" and ({Frame=true,ScrollingFrame=true,TextLabel=true,TextButton=true,ImageLabel=true,ImageButton=true,CanvasGroup=true})[self.ClassName]
             or c=="LayerCollector" and self.ClassName=="ScreenGui"
     end
-    function methods:GetChildren() kit.treeReads=(kit.treeReads or 0)+1 return table.clone(self.children) end
+    function methods:GetChildren() if kit.phase=="render" then kit.renderTreeReads=(kit.renderTreeReads or 0)+1 end kit.treeReads=(kit.treeReads or 0)+1 return table.clone(self.children) end
     function methods:FindFirstChild(name,recursive)
         for _,o in ipairs(self.children) do if o.Name==name then return o end end
         if recursive then for _,o in ipairs(self.children) do local found=o:FindFirstChild(name,true) if found then return found end end end
@@ -125,7 +127,7 @@ local function fixture()
     local enum=setmetatable({}, {__index=function(t,k)
         local values=setmetatable({}, {__index=function(v,name) local e={Name=name} rawset(v,name,e) return e end}) rawset(t,k,values) return values
     end})
-    local game=object("DataModel","game",nil,{GameId=7008097940})
+    local game=object("DataModel","game",nil,{GameId=7008097940,JobId="fixture-job"})
     function game:IsLoaded() return true end
     local services={}
     for _,name in ipairs({"Players","Workspace","UserInputService","RunService","ReplicatedStorage","HttpService","ContextActionService","VirtualInputManager","VirtualUser","GuiService"}) do services[name]=object(name,name,game) end
@@ -173,7 +175,10 @@ local function fixture()
         os={clock=function() return kit.clock end,time=function() return 1796389200 end},tick=function() return kit.clock end,
         task={wait=function(t) kit.clock+=t or 1/60 return t or 1/60 end,spawn=function(fn) fn() end,defer=function(fn) fn() end,
             delay=function(t,fn) kit.delayed[#kit.delayed+1]={at=kit.clock+t,fn=fn} end},
-        readfile=function(name) return assert(kit.files[name],"No fixture file") end,writefile=function(name,value) kit.files[name]=value end,
+        readfile=function(name) return assert(kit.files[name],"No fixture file") end,writefile=function(name,value)
+            kit.writes=kit.writes or {} kit.writes[#kit.writes+1]={name=name,bytes=#value,phase=kit.phase}
+            kit.files[name]=value
+        end,
         queue_on_teleport=function(source) kit.queued[#kit.queued+1]=source end,warn=function(message) kit.warnings[#kit.warnings+1]=message end,
         typeof=function(v) if type(v)=="table" and v.props then return "Instance" end return type(v) end,
     }, {__index=getfenv()})
@@ -186,7 +191,7 @@ local function fixture()
         local pending=self.delayed self.delayed={}
         for _,row in ipairs(pending) do if row.at<=self.clock then row.fn() else self.delayed[#self.delayed+1]=row end end
     end
-    function kit:frame(dt) self:advance(dt) services.RunService.RenderStepped:Fire(dt) services.RunService.Heartbeat:Fire(dt) end
+    function kit:frame(dt) self:advance(dt) self.phase="render" services.RunService.RenderStepped:Fire(dt) self.phase="heartbeat" services.RunService.Heartbeat:Fire(dt) self.phase=nil end
     return kit
 end
 return fixture

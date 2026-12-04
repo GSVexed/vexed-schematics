@@ -65,8 +65,10 @@ function Assists:step(context,config,qteBusy,cookie,checks)
     end
     local activeBalance=false
     if context.round=="JumpRope" and config.balance and impact and U.find(context.character,"PlayingJumpRope") then
-        for _,panel in ipairs(impact:GetChildren()) do
-            local indicator=U.find(panel,"Indicator")
+        for indicator in pairs(checks.index.items) do
+            if indicator.Name~="Indicator" then continue end
+            local panel=indicator.Parent
+            if not panel then continue end
             if not indicator or not U.find(panel,"ArrowLeft") or not U.find(panel,"ArrowRight") or not U.visible(panel,context.pg) then continue end
             if checks.balanceActive==false then continue end
             local row=self.balance[panel]

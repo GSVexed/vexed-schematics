@@ -1,8 +1,15 @@
 local Telemetry={}
 Telemetry.__index=Telemetry
-function Telemetry.new(env,http,version)
+function Telemetry.new(env,http,version,previous)
     local self=setmetatable({env=env,http=http,version=version,rows={},counts={},sequence=0,dirty=false,lastFlush=-10,
-        started=os.time(),maxRows=1400,enabled=true,segment=1,snapshots={}},Telemetry)
+        started=os.time(),maxRows=600,enabled=true,segment=1,snapshots={}},Telemetry)
+    if type(previous)=="table" and type(previous.rows)=="table" then
+        self.started=previous.started or self.started self.sequence=previous.sequence or 0 self.segment=(previous.segment or 0)+1
+        for i=math.max(1,#previous.rows-self.maxRows+1),#previous.rows do self.rows[#self.rows+1]=table.clone(previous.rows[i]) end
+        for key,value in pairs(previous.counts or {}) do self.counts[key]=value end
+        for i=math.max(1,#(previous.snapshots or {})-1),#(previous.snapshots or {}) do self.snapshots[#self.snapshots+1]=previous.snapshots[i] end
+        return self
+    end
     local read=env.readfile or readfile
     if type(read)=="function" then
       for _,filename in ipairs({"VEXED_INK_DIAGNOSTICS_v2.json","VEXED_INK_DIAGNOSTICS_v2.backup.json"}) do
@@ -86,10 +93,12 @@ function Telemetry:record(feature,event,detail)
     if #self.rows>self.maxRows then table.remove(self.rows,1) end
 end
 function Telemetry:flush(force)
-    if not self.enabled or not self.dirty or not force and os.clock()-self.lastFlush<20 then return end
+    if self.flushing or not self.enabled or not self.dirty or not force and os.clock()-self.lastFlush<20 then return end
     self.lastFlush=os.clock()
     local write=self.env.writefile or writefile
     if type(write)~="function" then self.storage="unavailable" return end
+    self.flushing=true
+    local sequence=self.sequence
     local ok=pcall(function()
         local bytes=self.http:JSONEncode({schema="VEXED_INK_DIAGNOSTICS_V2",version=self.version,universe=7008097940,
             started=self.started,updated=os.time(),segment=self.segment,sequence=self.sequence,counts=self.counts,events=self.rows,snapshots=self.snapshots,in_game_decompilation=false})
@@ -99,7 +108,7 @@ function Telemetry:flush(force)
         write("VEXED_INK_DIAGNOSTICS_v2.json",bytes)
         self.lastEncoded=bytes
     end)
-    self.storage=ok and "saved" or "failed"
-    if ok then self.dirty=false end
+    self.flushing=false self.storage=ok and "saved" or "failed"
+    if ok and self.sequence==sequence then self.dirty=false end
 end
 return Telemetry

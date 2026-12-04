@@ -11,13 +11,13 @@ function Index:contains(object)
     return false
 end
 function Index:remove(object)
-    if self.items[object] then self.items[object]=nil self.count-=1 end
+    if self.items[object] then self.items[object]=nil self.count-=1 self.complete=false self.revision=(self.revision or 0)+1 end
     self.visited[object]=nil
 end
 function Index:inspect(object)
     if not self.items[object] and self.predicate(object) then
         if self.count>=self.capacity then self.capped=true return end
-        self.items[object]=true self.count+=1 self.order[#self.order+1]=object
+        self.items[object]=true self.count+=1 self.order[#self.order+1]=object self.revision=(self.revision or 0)+1
     end
 end
 function Index:enqueue(object)
@@ -32,7 +32,7 @@ function Index:setRoots(roots)
     for _,connection in ipairs(self.connections) do connection:Disconnect() end
     self.connections={} self.roots=table.clone(roots) self.rootSet={}
     self.items={} self.order={} self.count=0 self.visited=U.weak() self.queued=U.weak()
-    self.pending={} self.first=1 self.last=0 self.stack={} self.capped=false self.rescan=false self.generation+=1
+    self.pending={} self.first=1 self.last=0 self.stack={} self.capped=false self.rescan=false self.generation+=1 self.revision=(self.revision or 0)+1 self.compact=nil
     for _,root in ipairs(roots) do
         self.rootSet[root]=true
         self.connections[#self.connections+1]=root.DescendantAdded:Connect(function(object)
@@ -74,11 +74,19 @@ function Index:step(maxWork,budget)
             self.rescan=false self.visited=U.weak()
             for _,root in ipairs(self.roots) do self:enqueue(root) end
         else self.complete=true end
-        -- Drop references to removed prompts and parts after a batch settles.
-        if #self.order>self.count*2+128 then
-            local order={} for _,object in ipairs(self.order) do if self.items[object] then order[#order+1]=object end end
-            self.order=order self.orderRevision=(self.orderRevision or 0)+1
+        -- Compaction participates in the same work/time budget as discovery.
+        if #self.order>self.count*2+128 and not self.compact then self.compact={source=self.order,cursor=1,out={}} end
+        local compact=self.compact
+        if compact then
+            while compact.source[compact.cursor] and self.work<(maxWork or 64) and os.clock()-started<(budget or 0.0005) do
+                local object=compact.source[compact.cursor] compact.cursor+=1 self.work+=1
+                if self.items[object] then compact.out[#compact.out+1]=object end
+            end
+            if not compact.source[compact.cursor] then
+                self.order=compact.out self.orderRevision=(self.orderRevision or 0)+1 self.compact=nil
+            end
         end
+        self.complete=self.first>self.last and #self.stack==0 and not self.compact and not self.rescan
     end
     self.totalWork+=self.work self.maxWork=math.max(self.maxWork,self.work)
     return self.work

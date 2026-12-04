@@ -1,10 +1,12 @@
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="3.0.1"
+local VERSION="3.1.0"
 local env=type(getgenv)=="function" and getgenv() or _G
 local old=env.VEXED_INK_HUB
 if type(old)=="table" and old.running then
     if old.version==VERSION then if old.ui then old.ui:SetOpen(true) end return old end
+    -- Old unloads could synchronously encode and write diagnostics during upgrade.
+    if type(old.telemetry)=="table" then old.telemetry.enabled=false end
     if type(old.unload)=="function" then pcall(old.unload) end
 end
 local Players=game:GetService("Players")
@@ -20,12 +22,17 @@ while not player and os.clock()<untilTime do task.wait(0.1) player=Players.Local
 if not player then warn("[INK] Local player is unavailable") return end
 local defaults={qte=true,cookie=true,breathing=true,tug=true,recovery=true,balance=true,pentathlon=true,jump=false,redlight=false,
     players=1,glass=1,mingle=true,hns=true,roleColours=true,hnsNames=true,hnsFocus=0,guards=false,objectNames=true,threats=true,distance=700,
-    zoom=true,fovEnabled=false,fov=85,antiidle=true,diagnostics=true,compact=true,performance=true,glassGuide=true,uiX=44,uiY=108,uiScale=0.95,fearTarget=5}
+    zoom=true,fovEnabled=false,fov=85,antiidle=true,diagnostics=true,compact=true,performance=true,glassGuide=true,overlays=true,visualLimit=12,uiX=44,uiY=108,uiScale=0.95,fearTarget=5}
 local config=table.clone(defaults)
 local read,write=env.readfile or readfile,env.writefile or writefile
-if type(read)=="function" then
+if type(old)=="table" and type(old.settings)=="table" then
+    for key,value in pairs(defaults) do
+        local saved=old.settings[key]
+        if type(saved)==type(value) and (type(value)~="number" or U.finite(saved)) then config[key]=saved end
+    end
+elseif type(read)=="function" then
     for _,name in ipairs({"VEXED_INK_SETTINGS_v3.json","VEXED_INK_SETTINGS_v2.json","VEXED_INK_SETTINGS_v1.json"}) do
-        local ok,data=pcall(function() return Http:JSONDecode(read(name)) end)
+        local ok,data=pcall(function() local raw=read(name) if #raw>8192 then return nil end return Http:JSONDecode(raw) end)
         if ok and type(data)=="table" then
             for key,value in pairs(defaults) do
                 if type(data[key])==type(value) and (type(value)~="number" or U.finite(data[key])) then config[key]=data[key] end
@@ -37,19 +44,36 @@ end
 config.players=math.clamp(math.floor(config.players),0,2) config.glass=math.clamp(math.floor(config.glass),0,2)
 config.hnsFocus=math.clamp(math.floor(config.hnsFocus),0,1)
 config.distance=math.clamp(config.distance,100,2000) config.fov=math.clamp(config.fov,60,110) config.uiScale=math.clamp(config.uiScale,0.65,1.1)
+config.visualLimit=math.clamp(math.floor(config.visualLimit),4,24)
 config.fearTarget=math.clamp(config.fearTarget,1,15)
-local state={version=VERSION,running=false,starting=true,settings=config,connections={},errors={},statuses={},validation="live verification pending"}
+local state={version=VERSION,job=game.JobId,running=false,starting=true,settings=config,connections={},errors={},statuses={},validation="live verification pending"}
 env.VEXED_INK_HUB=state
-local telemetry=Telemetry.new(env,Http,VERSION)
+local telemetry=Telemetry.new(env,Http,VERSION,type(old)=="table" and old.telemetry or nil)
 telemetry.enabled=config.diagnostics
 local performance=Performance.new(telemetry)
 local glass=Glass.new(World)
-local legacy=env.VEXED_INK_CAPTURE
-if type(legacy)=="table" and legacy.running and type(legacy.stop)=="function" then
-    local stopped=pcall(legacy.stop)
-    state.legacyCollectorStopped=stopped
-    telemetry:record("collector","stop_requested_for_performance",{accepted=stopped})
+local function retireCollector()
+    local legacy=env.VEXED_INK_CAPTURE
+    if type(legacy)~="table" then return end
+    if legacy.running and type(legacy.stop)=="function" then
+        state.legacyCollectorStopped=pcall(legacy.stop)
+        telemetry:record("collector","stop_requested_for_performance",{accepted=state.legacyCollectorStopped})
+    end
+    local function releaseFinished()
+        if legacy.running~=true and env.VEXED_INK_CAPTURE==legacy then
+            env.VEXED_INK_CAPTURE=nil state.legacyCollectorReleased=true
+            telemetry:record("collector","finished_references_released",{})
+            return true
+        end
+        return false
+    end
+    if not releaseFinished() and state.legacyCollectorStopped then
+        task.spawn(function()
+            for _=1,12 do task.wait(0.5) if releaseFinished() then break end end
+        end)
+    end
 end
+retireCollector()
 local sender=Sender.new(env,Input,game,telemetry)
 local context=Context.new(World,Rep,Players,player,Http)
 local qte=QTE.new(sender,telemetry)
@@ -78,17 +102,23 @@ local function menu(open)
         if Input.MouseIconEnabled==true then Input.MouseIconEnabled=oldMouseIcon end oldMouseIcon=nil
     end
 end
-local function save()
-    if type(write)=="function" then state.preferencesSaved=pcall(function() write("VEXED_INK_SETTINGS_v3.json",Http:JSONEncode(config)) end) end
+local preferencesDirty,saveAfter=false,0
+local function save() preferencesDirty=true saveAfter=os.clock()+1.5 end
+local function flushPreferences()
+    if not preferencesDirty or type(write)~="function" then return end
+    state.preferencesSaved=pcall(function() write("VEXED_INK_SETTINGS_v3.json",Http:JSONEncode(config)) end)
+    if state.preferencesSaved then preferencesDirty=false end
 end
 local function on(signal,fn)
     local c=signal:Connect(fn) state.connections[#state.connections+1]=c return c
 end
-local failureUntil={}
+local failureUntil,busyFeatures={},{}
 local function feature(name,fn,...)
+    if busyFeatures[name] then return false end
     if failureUntil[name] and os.clock()<failureUntil[name] then return false end
-    local started=os.clock()
+    local started=os.clock() busyFeatures[name]=true
     local ok,value=pcall(fn,...)
+    busyFeatures[name]=nil
     performance:cost(name,os.clock()-started)
     if not ok then
         local n=(state.errors[name] or 0)+1 state.errors[name]=n
@@ -102,7 +132,6 @@ local function feature(name,fn,...)
 end
 function state.unload()
     if state.unloaded then return end state.unloaded=true state.running=false state.starting=false
-    if type(write)=="function" then pcall(write,"VEXED_INK_HUB_STATE_v3.0.1.txt","stopped") end
     for _,c in ipairs(state.connections) do pcall(function() c:Disconnect() end) end state.connections={}
     for _,object in ipairs({qte,cookie,checks,assists,navigation,visuals,glass}) do if object then pcall(function() object:Destroy() end) end end
     sender:Destroy() restoreCamera()
@@ -113,7 +142,9 @@ function state.unload()
         if orphan then pcall(function() orphan:Destroy() end) end
     end
     performance:report(true)
-    telemetry:record("hub","unloaded",{}) telemetry:flush(true)
+    telemetry:record("hub","unloaded",{})
+    local boot=env.VEXED_INK_BOOT
+    if type(boot)=="table" and boot.hub==state then boot.hub=nil end
 end
 local function startup()
     context:poll()
@@ -134,11 +165,14 @@ local function startup()
         end,
         location=function(x,y) config.uiX=x config.uiY=y save() end,
         reset=function() for k,v in pairs(defaults) do config[k]=v end restoreCamera() save() end,
-        open=menu,unload=state.unload,export=function() telemetry:flush(true) end,
+        open=menu,unload=state.unload,export=function() task.defer(function() telemetry:flush(true) end) end,
     },VERSION)
     if old and old.ui then ui:SetOpen(old.ui.open==true) elseif context.started and context.round~="" then ui:SetOpen(false) end
     state.ui=ui state.sender=sender state.telemetry=telemetry state.context=context state.performance=performance state.glass=glass
     state.running=true state.starting=false
+    -- Replace stale bootstrap references so unloaded older hubs can be collected.
+    local boot=env.VEXED_INK_BOOT
+    if type(boot)=="table" and boot.job==game.JobId then boot.hub=state boot.version=VERSION end
     assists.previousRound=context.round
     on(Input.InputBegan,function(event)
         if not state.running then return end
@@ -173,16 +207,23 @@ local function startup()
     end
     subscribe()
     on(player.CharacterAdded,function() task.defer(subscribe) end)
-    on(player.OnTeleport,function()
-        if state.running then telemetry:record("hub","teleport_checkpoint",{}) telemetry:flush(true) end
+    local teleportSaved=false
+    on(player.OnTeleport,function(phase)
+        if phase~=nil and phase~=Enum.TeleportState.Started then return end
+        if state.running and not teleportSaved then
+            teleportSaved=true telemetry:record("hub","teleport_checkpoint",{})
+            task.defer(function() flushPreferences() telemetry:flush(true) end)
+        end
     end)
     local lastAssist,lastWorld,lastCamera,lastRemote,lastUi,lastRound=0,0,0,-10,0,nil
     local lastHealth,lastAlive
     local lastInputs,lastPrepare,pumpCursor=-10,-10,0
     on(Run.RenderStepped,function(dt)
-        if not state.running then return end
-        performance:frame(dt,config.performance)
-        if os.clock()-lastInputs<1/120 then return end lastInputs=os.clock()
+        if state.running and env.VEXED_INK_HUB==state then performance.focused=sender.focused performance:frame(dt,config.performance) end
+    end)
+    on(Run.Heartbeat,function()
+        if not state.running or env.VEXED_INK_HUB~=state then return end
+        if os.clock()-lastInputs<1/60 then return end lastInputs=os.clock()
         local ok=feature("context",context.poll,context,true)
         if not ok then return end
         feature("input",sender.tick,sender)
@@ -197,10 +238,16 @@ local function startup()
         end
         if ui.open and not Input.MouseIconEnabled then Input.MouseIconEnabled=true end
     end)
+    local lobbyCheckpoint
     on(Run.Heartbeat,function()
-        if not state.running then return end
+        if not state.running or env.VEXED_INK_HUB~=state then return end
         local now=os.clock()
-        if context.round~=lastRound then telemetry:record("round","changed",{round=context.round}) lastRound=context.round end
+        if context.round~=lastRound then
+            telemetry:record("round","changed",{round=context.round})
+            if lastRound and lastRound~="" and context.round=="" then lobbyCheckpoint=now+3 end
+            lastRound=context.round
+        end
+        visuals:suspend(config.overlays==false or performance.level==2)
         local health=context.humanoid and context.humanoid.Health
         if U.finite(health) and health~=lastHealth then
             telemetry:record("life","health_changed",{health=health,round=context.round,delta=lastHealth and health-lastHealth or 0})
@@ -211,7 +258,7 @@ local function startup()
             lastPrepare=now
             feature("prepare",function() navigation:prepare(context,config) glass:prepare(context,config) end)
         end
-        feature("indexing",function()
+        if performance.level<2 then feature("indexing",function()
             local indexes={checks.index,checks.worldIndex,navigation.index,glass.index}
             for _=1,#indexes do
                 pumpCursor=pumpCursor%#indexes+1
@@ -219,12 +266,14 @@ local function startup()
                 if not index.complete then index:step(performance.throttled and 32 or 64,performance.throttled and 0.00035 or 0.0007) break end
             end
         end)
-        local worldInterval=performance.throttled and 0.75 or 0.4
+        end
+        local worldInterval=performance.throttled and 1 or 0.5
         if now-lastWorld>=worldInterval then
             lastWorld=now
             feature("navigation",navigation.update,navigation,context,config)
             feature("glass",glass.update,glass,context,config)
-            visuals.limit=performance.throttled and 32 or 64
+            visuals.limit=performance.throttled and math.min(4,config.visualLimit) or config.visualLimit
+            visuals.objectLimit=performance.throttled and 8 or 18
             feature("visuals",visuals.update,visuals,context,config,navigation,glass)
             if not performance.throttled and not qte.busy then feature("discovery",discovery.step,discovery,context,checks,cookie)
             else performance.skipped+=1 end
@@ -250,10 +299,13 @@ local function startup()
         if now-lastRemote>=3 then lastRemote=now feature("subscriptions",subscribe) end
         telemetry.enabled=config.diagnostics
         performance:report(false)
-        if not qte.busy and not cookie.holding and context.round~="TugOfWar" then
-            feature("diagnostics",telemetry.flush,telemetry,false)
+        if context.round=="" and performance.level==0 and not qte.busy and not cookie.holding then
+            if preferencesDirty and now>=saveAfter then feature("preferences",flushPreferences) end
+            if lobbyCheckpoint and now>=lobbyCheckpoint then
+                lobbyCheckpoint=nil task.defer(function() telemetry:flush(true) end)
+            end
         end
-        if now-lastUi>=0.25 then
+        if now-lastUi>=0.4 and (ui.open or context.round~="") then
             lastUi=now
             feature("interface",function()
                 local statuses=table.clone(state.statuses)
@@ -262,10 +314,11 @@ local function startup()
                 for k,v in pairs(checks.status) do statuses[k]=v end
                 for k,v in pairs(navigation.status) do statuses[k]=v end
                 statuses.glass=glass.status statuses.glassGuide=glass.status
-                statuses.performance=performance.throttled and "Reducing optional work during frame drops" or "Cached indexes · bounded background work"
-                statuses.players=("%d studs · outlines only"):format(config.distance)
+                statuses.performance=performance.level==2 and "Recovering · visual overlays paused" or performance.throttled and "Reduced visual budget" or "Bounded work · no live disk logging"
+                statuses.overlays=config.overlays==false and "Paused manually" or statuses.performance
+                statuses.players=("Up to %d nearest · %d studs · game rounds only"):format(visuals.limit or config.visualLimit,config.distance)
                 statuses.zoom="Restores owned changes on unload" statuses.fovEnabled=tostring(config.fov).."° · yields to scripted cameras"
-                statuses.diagnostics=config.diagnostics and (telemetry.storage or "Waiting for first write") or "Off"
+                statuses.diagnostics=config.diagnostics and "Memory record · save on lobby return or manually" or "Off"
                 local guidance
                 if context.round=="GlassBridge" then guidance=glass.status
                 elseif context.round=="Mingle" then guidance=navigation.status.mingle
@@ -274,13 +327,14 @@ local function startup()
                 elseif U.find(context.character,"BeingPowerHeld") then guidance="Grabbed · watching matching-key prompts"
                 elseif navigation.threat then guidance=("%s · %.0f studs"):format(navigation.threat.name,navigation.threat.distance)
                 elseif #navigation.cooldowns>0 then local cd=navigation.cooldowns[1] guidance=("%s · %.1fs"):format(cd.name,cd.remaining) end
+                if performance.level==2 and context.round~="Dalgona" then guidance="FPS recovery · overlays paused briefly" end
                 if not guidance and U.finite(context.timeLeft) then guidance=("Round time · %.0fs"):format(context.timeLeft) end
                 local status=sender.lastError or qte.busy and qte.status or context.round=="Dalgona" and cookie.status or assists.braking and assists.status.redlight or "Assistance follows the current round"
                 ui:Update(statuses,{round=context.round~="" and context.round or "Lobby",
                     health=("%s HP / %d alive"):format(context.humanoid and math.floor(context.humanoid.Health) or "—",context:count()),
                     qte=("%d / %d / %d"):format(qte.inputs,qte.passes,qte.failures),guidance=qte.busy and qte.status or guidance or "No immediate guidance",
-                    performance=performance.current.fps>0 and ("%.0f FPS · p95 ≤%.0f ms · hub %.2f ms/frame"):format(performance.current.fps,performance.current.p95ms,performance.current.hubMeanMs) or "Collecting frame timings…",
-                    diagnostics=(telemetry.storage or "Local capture pending").." · live verification pending"},status)
+                    performance=performance.current.fps>0 and ("%.0f FPS · p95 ≤%.0f ms · hub %.2f ms/frame"):format(performance.current.fps,math.ceil(performance.current.p95ms),performance.current.hubMeanMs) or "Collecting frame timings…",
+                    diagnostics=(telemetry.storage or "Recording in memory").." · live verification pending"},status)
                 state.status=status state.inputs=qte.inputs
             end)
         end
@@ -294,8 +348,8 @@ local function startup()
         end)
     end)
     local queue=env.queue_on_teleport or queue_on_teleport or env.queueonteleport or queueonteleport
-    if type(queue)=="function" and type(read)=="function" and type(write)=="function" then
-        local source='if not game:IsLoaded() then game.Loaded:Wait() end; if game.GameId==7008097940 then local e=type(getgenv)=="function" and getgenv() or _G; local r=e.readfile or readfile; local ok,s=pcall(r,"VEXED_INK_HUB_STATE_v3.0.1.txt"); if ok and s=="running" then local a,c=pcall(r,"VEXED_INK_HUB_CODE_v3.0.1.lua"); if a then local f=loadstring(c); if f then f() end end end end'
+    if type(queue)=="function" then
+        local source='if not game:IsLoaded() then game.Loaded:Wait() end; if game.GameId~=7008097940 then return end; local e=type(getgenv)=="function" and getgenv() or _G; local current=e.VEXED_INK_HUB; if type(current)=="table" and current.job==game.JobId and current.running~=true then return end; local ok,body=pcall(function() return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/ink-game-hub.lua?t="..tostring(os.time())) end); if ok and type(body)=="string" and #body<65536 then local f=loadstring(body); if f then pcall(f) end end'
         state.teleportContinuation=pcall(queue,source)
     end
     telemetry:record("hub","started",{version=VERSION,teleport=state.teleportContinuation==true})

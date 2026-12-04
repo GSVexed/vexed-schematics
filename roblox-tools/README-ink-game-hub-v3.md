@@ -1,4 +1,4 @@
-# Vexed Ink hub v3.0.1
+# Vexed Ink hub v3.1.0
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/ink-game-hub.lua"))()
@@ -8,23 +8,22 @@ Run once in the lobby. **Right Shift** toggles the menu. **End** unloads. Close 
 
 Compilation and the offline regression suite pass. The new round adapters still need their first normal-match validation. Mock tests establish implemented behavior, not successful server acceptance in every mode or update.
 
-V3.0.1 also removes an unnecessary helper redefinition when resolving object parts.
+## V3.1 stability changes (4 December 2026)
 
-## V3 changes (4 December 2026)
+- The render callback only counts frames. Context reads, helper input and optional work run on Heartbeat, with a 60 Hz upper limit for input helpers. Overlapping calls to a yielding adapter or input backend are excluded.
+- A single frame of 100ms or more immediately pauses optional outlines/labels for four seconds, then uses a smaller visual budget before returning to normal. Interleaved slow frames also trigger reduced mode. Matching-key prompts, cookie input and recognized skill checks continue during recovery.
+- Frame accounting includes wall-clock gaps that the engine delta can omit. Focus state is recorded with each interval to distinguish background throttling from an active session. Timing a helper does not measure its entire rendering cost.
+- Player outlines are suppressed in the lobby. Normal rounds default to 12 nearest players, with at most six nearby name tags. The menu adjusts the player budget from 4 to 24. Reduced mode uses up to four players. Glass visuals are bounded to 18 nearby tiles, prioritizing the next classified tile; HNS doors are bounded to eight. Mingle uses small labels instead of highlighting entire room models. Classifications and compact guidance remain available when optional overlays pause.
+- QTE holders are maintained through child events instead of enumerating the whole ImpactFrames root on every poll. Timing adapters use a small visible-control cache. Rope balance uses the existing bounded UI index. Index compaction shares the normal work/time budget.
+- Native focus probing happens once at startup; window focus/input events maintain it afterward. The native focus function is no longer polled from the frame loop.
+- Decisions stay in a bounded 600-event memory log. There are no periodic diagnostic file writes during play or idle lobby frames. Checkpoints are saved on teleport start, after returning to the lobby, or through **Save diagnostics now**. OFF stops collection. Abrupt process termination can lose the unsaved interval.
+- A yielding file write cannot overlap another diagnostic flush, and events recorded during it remain dirty for the next save. End unload skips diagnostic encoding/file output so it can release input and remove the hub promptly.
+- Finished owned collectors release their retained global reference. Bootstrap references move to the current hub; unrelated scripts are untouched. No forced garbage collection or whole-heap inspection runs.
+- The bundle compiles once and no longer writes/loads a second cached core file. Teleport continuation requests the stable Ink-only release in the new client, avoiding a permanently stale local queued copy. Startup/unload do not write a cached core or continuation marker. A queued copy checks the current job in memory before doing any work. Network access is needed for the next-client update.
 
-Performance work takes priority in this release. This changes the hub's work; it does not change Roblox graphics, drivers, Windows settings or another hub.
+These changes reduce this hub's work. They do not establish that every stall comes from the hub or eliminate stalls in Roblox, the game, a graphics driver or an executor. Normal-match observations remain necessary to verify the resulting frame times.
 
-- Replaces repeated broad UI traversals with event-maintained indexes, initialized in bounded batches. Inactive Tug/Pentathlon indexes remain empty. Navigation indexes only the active Mingle/HideAndSeek map; there is no 70,000-object world startup scan.
-- Shares a background walk budget: normally at most 64 small work units and a soft 0.7ms deadline per Heartbeat, reduced under frame pressure. One native engine call cannot be preempted. Cookie indexing has a separate 48-unit / soft 0.25ms budget only while tracing.
-- Traces cached cookie points in native discovery order. Removes per-frame point-array rebuilding and repeated full nearest-point projection searches. A physical mouse hold/movement pauses and releases automatic tracing; synthetic mouse movement is recognized separately.
-- Keeps timing-sensitive helpers responsive. Optional snapshots pause under pressure; visual updates slow to 0.75 seconds and nearby player outlines fall from a maximum of 64 to 32. Usernames are limited to nearby targets (250 studs, at most 24). Normal visual updates run every 0.4 seconds. Unchanged visual/UI properties are left alone; closed-menu rows are not rewritten.
-- Stops our older `VEXED_INK_CAPTURE` collector through its own stop method if still running. It does not start another raw bytecode recording. Local decision diagnostics remain available.
-- Writes routine diagnostics at most every 20 seconds, retaining a prior checkpoint periodically and on explicit saves/unload. Routine file writes yield to active duels, held cookie tracing and Tug. Teleport/unload saves remain explicit checkpoints.
-- Adds 10-second frame summaries and measured adapter call durations, including FPS, a histogram upper bound for p95 frame duration, worst frame, average measured adapter time per frame and maximum individual adapter call. Session displays the latest completed interval. These are wall-clock observations, not complete CPU/GPU attribution or proof of causality.
-- Newer same-key QTE prompts supersede stale prompts. Ambiguous equal-time duplicates wait. Input ownership, result distinctions and existing round adapters are retained.
-- Glass now has explicit clear / break / unknown / modified states, observes shatter feedback and refreshes changed attributes. The next-tile guide requires a recognized numbered row under the grounded player and a complete, unmodified following pair. Unknown, broken, incomplete, ambiguous and modified evidence never receives a green next-tile recommendation.
-
-**Glass legend:** green = opposite tile has the replicated break flag in a complete, unmodified pair; red = this tile has the break flag; amber = unknown or modified. This is client evidence, not a guarantee of permanent unbreakability or protection from another player, a game update or server-only rules. The hub never shatters, changes or touches a tile for you.
+**Glass legend:** green = the opposite tile has the replicated break flag in a complete, unmodified pair; red = this tile has the break flag; amber = unknown or modified. This is client evidence, not a guarantee of permanent unbreakability or protection from another player, a game update or server-only rules. The hub never shatters, changes or touches a tile for you.
 
 ## Implemented features
 
@@ -54,11 +53,11 @@ The primary control path targets Windows mouse and keyboard. Unsupported backend
 
 Helpers share key reservations and ownership. Focus loss, typing, unload and expired leases release owned input. A failed key-up remains tracked for another release attempt. Native OS input fallback requires observed/verified game focus. The hub does not change camera CFrame/CameraType, remove hazards or replace native handlers.
 
-The universe guard is `7008097940`; other games return before initialization/file writes. Supported file/teleport APIs save a self-contained core and queue local-only continuation. The hub makes no HTTP requests after the initial loader and does not modify an autoexec directory itself. The separately installed `ink-game-autoexec-v1.lua` bootstrap is Ink-only and fetches this stable release on a new client. Unload writes a stop marker respected by queued copies. Re-execution opens the existing menu; v3 unloads a running older version first and preserves its menu-open preference.
+The universe guard is `7008097940`; other games return before initialization/file writes. Supported teleport APIs queue an Ink-only stable-loader request for the next client. The current-game helper loop makes no HTTP requests and does not modify an autoexec directory itself. The separately installed `ink-game-autoexec-v1.lua` bootstrap is Ink-only and fetches this stable release on a new client. An unloaded hub suppresses queued execution in the same job; autoexec can start it in a new job. Re-execution opens the existing menu; v3 unloads a running older version first and preserves its menu-open preference.
 
 ## Normal-match diagnostics
 
-Diagnostics default ON and save `VEXED_INK_DIAGNOSTICS_v2.json` plus a previous valid `.backup.json` checkpoint. They are bounded to 1,400 decision/result events and eight small active-minigame snapshots, including round/life changes, timing, attempted input, observed outcomes and errors. Chat and text boxes are excluded. No executor connection token, in-game decompilation or automatic network upload is involved.
+Diagnostics default ON and save `VEXED_INK_DIAGNOSTICS_v2.json` plus a previous valid `.backup.json` checkpoint. They are bounded to 600 decision/result events and eight small active-minigame snapshots, including round/life changes, timing, attempted input, observed outcomes and errors. Chat and text boxes are excluded. No executor connection token, in-game decompilation or automatic network upload is involved.
 
 Recent history carries across teleport segments, so returning to the lobby does not immediately erase the match. OFF stops new recording/writes. Input counts remain distinct from wins. The separate bytecode collector remains available for a deliberate later investigation. A running copy is stopped at v3 startup to avoid concurrent broad recording during play.
 
@@ -66,9 +65,11 @@ Recent history carries across teleport segments, so returning to the lobby does 
 
 ```bash
 python roblox-tools/ink-game-hub-v3/build.py
-luau-compile roblox-tools/ink-game-hub-v3.0.1.lua >/dev/null
+luau-compile roblox-tools/ink-game-hub-v3.1.0.lua >/dev/null
 python roblox-tools/ink-game-hub-v3/tests/run_tests.py --luau /path/to/luau
 ```
+
+The suite also checks zero render-tree reads, no periodic file writes/native focus polls, single-stall recovery with QTE input still working, staged visual budgets, bounded compaction, callback-gap accounting, bootstrap/finished-collector reference cleanup, fast unload, and concurrent-checkpoint exclusion.
 
 The suite also verifies a 10,000-node index across bounded batches, no settled rewalk, fresh/removal events, no world startup walk, adaptive recovery, stale same-key prompts, pointer takeover and bridge modifiers/streaming/round transitions. In the 6,000-node synthetic lobby, the old scanner visits 18,000 entries over two seconds; the v3 scanner visits zero. This is a deterministic work comparison, not a live FPS benchmark.
 

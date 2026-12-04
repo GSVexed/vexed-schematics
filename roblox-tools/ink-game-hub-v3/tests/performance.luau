@@ -49,7 +49,7 @@ perf:report(true)
 assert(math.abs(perf.current.fps-60)<0.01 and perf.current.hubMeanMs<0.11)
 for _=1,5 do f:advance(0.06) perf:frame(0.06,true) end
 assert(perf.throttled,"Frame pressure did not reduce optional work")
-f:advance(6) perf:frame(1/60,true)
+for _=1,370 do f:advance(1/60) perf:frame(1/60,true) end
 assert(not perf.throttled,"Performance did not recover after frame pressure")
 perf:frame(0.1,false)
 assert(not perf.throttled,"Automatic load reduction OFF was ignored")

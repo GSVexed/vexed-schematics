@@ -6,12 +6,22 @@ local PAD={X="ButtonX",Y="ButtonY",B="ButtonB",A="ButtonA"}
 function QTE.new(sender,telemetry)
     return setmetatable({sender=sender,telemetry=telemetry,history=U.weak(),attempts=U.weak(),inputs=0,passes=0,failures=0},QTE)
 end
+function QTE:bind(impact)
+    if self.impact==impact then return end
+    for _,connection in ipairs(self.connections or {}) do connection:Disconnect() end
+    self.impact=impact self.connections={} self.holders=U.weak()
+    if not impact then return end
+    for _,object in ipairs(impact:GetChildren()) do if object.Name=="QTEHolder" then self.holders[object]=true end end
+    self.connections[1]=impact.ChildAdded:Connect(function(object) if object.Name=="QTEHolder" then self.holders[object]=true end end)
+    self.connections[2]=impact.ChildRemoved:Connect(function(object) self.holders[object]=nil end)
+end
 function QTE:poll(context,enabled)
     local impact=U.find(context.pg,"ImpactFrames")
     self.busy=U.find(context.character,"ActiveQTE")~=nil self.status="Waiting for prompt"
+    self:bind(impact)
     local now=tick()
     local seen={}
-    if impact then for _,holder in ipairs(impact:GetChildren()) do
+    if impact then for holder in pairs(self.holders) do
         if holder.Name~="QTEHolder" then continue end
         local outers={}
         local children=holder:GetChildren()
@@ -82,5 +92,5 @@ function QTE:poll(context,enabled)
     end
     return self.busy
 end
-function QTE:Destroy() self.sender:releaseOwner("qte") self.attempts={} end
+function QTE:Destroy() self:bind(nil) self.sender:releaseOwner("qte") self.attempts={} end
 return QTE

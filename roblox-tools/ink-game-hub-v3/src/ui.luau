@@ -53,7 +53,7 @@ function UI.new(parent,input,world,config,callbacks,version)
         local status=text(f,"Waiting for round",{12,51},{332,17},10,C.accent)
         local b=make("TextButton",f,{Position=UDim2.fromOffset(258,8),Size=UDim2.fromOffset(83,24),BackgroundColor3=C.panel,TextColor3=C.muted,
             Font=Enum.Font.GothamMedium,TextSize=10,BorderSizePixel=0,AutoButtonColor=false}) round(b,5)
-        self.rows[key]={button=b,status=status,modes=modes}
+        self.rows[key]={panel=panel,button=b,status=status,modes=modes}
         on(b.MouseButton1Click,function()
             local value=modes and (config[key]+1)%#modes or not config[key]
             callbacks.change(key,value) self:Refresh()
@@ -68,6 +68,7 @@ function UI.new(parent,input,world,config,callbacks,version)
     row(panels.Assist,"pentathlon","Pentathlon assists","Gonggi, Flying Stone, Top balance and Jegi.")
     row(panels.Assist,"jump","Predict rope jump","Experimental · needs live collision validation.")
     row(panels.Assist,"redlight","Red light brake","Reactive movement input hold. Default off.")
+    row(panels.World,"overlays","Visual overlays","Pause outlines and labels together.")
     row(panels.World,"players","Player outlines","Outline-only, health or role colours.",{"OFF","OUTLINES","+ NAMES"})
     row(panels.World,"roleColours","Role colours","Highlight hunters and hiders in Hide and Seek.")
     row(panels.World,"hnsNames","Hide and Seek names","Simple names during that round only.")
@@ -101,12 +102,14 @@ function UI.new(parent,input,world,config,callbacks,version)
     utility(panels.Settings,"Field of view +5°",function() callbacks.change("fov",math.min(110,config.fov+5)) end)
     utility(panels.Settings,"Smaller menu",function() callbacks.change("uiScale",math.max(0.65,config.uiScale-0.05)) self:Resize() end)
     utility(panels.Settings,"Larger menu",function() callbacks.change("uiScale",math.min(1.1,config.uiScale+0.05)) self:Resize() end)
+    utility(panels.Settings,"Fewer player outlines",function() callbacks.change("visualLimit",math.max(4,config.visualLimit-4)) end)
+    utility(panels.Settings,"More player outlines",function() callbacks.change("visualLimit",math.min(24,config.visualLimit+4)) end)
     utility(panels.Settings,"Outline distance −100",function() callbacks.change("distance",math.max(100,config.distance-100)) end)
     utility(panels.Settings,"Outline distance +100",function() callbacks.change("distance",math.min(2000,config.distance+100)) end)
     row(panels.Settings,"antiidle","Anti-idle","Pauses during focused input and interactions.")
     row(panels.Settings,"compact","Compact round display","A small status line while the menu is closed.")
-    row(panels.Settings,"performance","Automatic load reduction","Reduces optional visuals and recording during drops.")
-    row(panels.Settings,"diagnostics","Local diagnostics","Bounded record of decisions and observed results.")
+    row(panels.Settings,"performance","Automatic load reduction","Pauses optional visuals after a severe frame stall.")
+    row(panels.Settings,"diagnostics","Local diagnostics","Memory record; save manually or on lobby return.")
     utility(panels.Settings,"Reset preferences",function() callbacks.reset() self:Refresh() self:Resize() end)
     utility(panels.Settings,"Unload hub · End",callbacks.unload,C.danger)
     make("Frame",frame,{Position=UDim2.fromOffset(20,508),Size=UDim2.fromOffset(460,1),BackgroundColor3=C.line,BorderSizePixel=0})
@@ -126,9 +129,9 @@ function UI.new(parent,input,world,config,callbacks,version)
     function self:Update(statuses,metrics,status)
         if self.destroyed then return end
         if self.open then for key,row in pairs(self.rows) do
-            U.set(row.status,"Text",statuses[key] or (config[key]==false or config[key]==0) and "Off" or "Preference enabled")
+            if row.panel.Visible then U.set(row.status,"Text",statuses[key] or (config[key]==false or config[key]==0) and "Off" or "Preference enabled") end
         end end
-        if self.open then for key,value in pairs(metrics) do if self.labels[key] then U.set(self.labels[key],"Text",tostring(value)) end end end
+        if self.open and panels.Session.Visible then for key,value in pairs(metrics) do if self.labels[key] then U.set(self.labels[key],"Text",tostring(value)) end end end
         self.inMatch=metrics.round~=nil and metrics.round~="Lobby"
         U.set(compact,"Visible",not self.open and config.compact and self.inMatch)
         U.set(compactRound,"Text","INK / "..tostring(metrics.round or "Lobby"):upper())

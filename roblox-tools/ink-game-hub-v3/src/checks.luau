@@ -1,3 +1,4 @@
+local controlNames={CircleBase=true,MainBar=true,DdakjiPowerBar=true,QTEScreen=true,Indicator=true}
 local Checks={}
 Checks.__index=Checks
 local function ancestorNamed(node,name,root)
@@ -6,7 +7,7 @@ local function ancestorNamed(node,name,root)
 end
 function Checks.new(sender,telemetry)
     local self=setmetatable({sender=sender,telemetry=telemetry,states=U.weak(),status={},recoveryResults=0},Checks)
-    self.index=Index.new(function(object) return ({CircleBase=true,MainBar=true,DdakjiPowerBar=true,QTEScreen=true})[object.Name]==true end,256)
+    self.index=Index.new(function(object) return controlNames[object.Name]==true end,256)
     self.worldIndex=Index.new(function(object)
         return object.Name=="GrabHighlight" and object:IsA("Highlight") or object.Name=="Ball" and object:IsA("BasePart")
             or object.Name==self.characterName and object:IsA("Model")
@@ -25,7 +26,7 @@ function Checks:feedback(name,packet)
     end
 end
 function Checks:scan(context,config)
-    local active=(context.round=="TugOfWar" and config.tug) or (context.round=="Pentathlon" and config.pentathlon)
+    local active=(context.round=="TugOfWar" and config.tug) or (context.round=="Pentathlon" and config.pentathlon) or (context.round=="JumpRope" and (config.balance or config.jump))
     if self.pg~=context.pg or self.active~=active or not self.rootsAt or os.clock()-self.rootsAt>=0.5 then
         self.rootsAt=os.clock()
         self.pg=context.pg self.active=active
@@ -107,13 +108,20 @@ end
 function Checks:step(context,config,busy,menuOpen)
     if context.round~="JumpRope" then self.balanceActive=nil self.balanceEnd=nil end
     self:scan(context,config)
+    if self.activeRevision~=self.index.revision or not self.activeAt or os.clock()-self.activeAt>=0.05 then
+        self.activeAt=os.clock() self.activeRevision=self.index.revision self.activeControls={}
+        for node in pairs(self.index.items) do
+            if #self.activeControls>=24 then break end
+            if U.visible(node,context.pg) then self.activeControls[#self.activeControls+1]=node end
+        end
+    end
     self:recovery(context,config.recovery,busy)
     self.status.tug=config.tug and "Waiting for Tug of War" or "Off"
     self.status.pentathlon=config.pentathlon and "Waiting for Pentathlon" or "Off"
     if not context.alive or busy or context.started and context.participant==false then return end
     if context.round=="TugOfWar" and config.tug then
         local compatible=false
-        for node in pairs(self.index.items) do
+        for _,node in ipairs(self.activeControls) do
             if not U.visible(node,context.pg) or ancestorNamed(node,"LunchboxRecoveryCheck",context.pg) then continue end
             if node.Name=="CircleBase" then compatible=self:circle(node,"tug",context) or compatible
             elseif node.Name=="MainBar" then
@@ -131,7 +139,7 @@ function Checks:step(context,config,busy,menuOpen)
     end
     if not config.pentathlon or context.round~="Pentathlon" then return end
     self.status.pentathlon="Waiting for active event"
-    for node in pairs(self.index.items) do
+    for _,node in ipairs(self.activeControls) do
         if not U.visible(node,context.pg) then continue end
         local gonggi=ancestorNamed(node,"Gonggi",context.pg)
         if node.Name=="QTEScreen" and gonggi then

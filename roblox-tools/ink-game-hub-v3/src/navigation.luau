@@ -2,7 +2,7 @@ local Navigation={}
 Navigation.__index=Navigation
 function Navigation.new(world,telemetry)
     local self=setmetatable({world=world,telemetry=telemetry,roofs=U.weak(),doors=U.weak(),running=true,
-        mingle={},hns={},status={},connections={},last=-10},Navigation)
+        mingle={},hns={},cooldowns={},status={},connections={},last=-10},Navigation)
     self.index=Index.new(function(object)
         return object.Name=="InsideRoomRayCheck" and object:IsA("BasePart") or object.Name=="FullDoorAnimated" and object:IsA("Model")
     end,512)
