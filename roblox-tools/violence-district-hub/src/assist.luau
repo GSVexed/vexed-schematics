@@ -57,7 +57,8 @@ function Assist.vaultEligible(snapshot, shiftHeld)
         or typeof(snapshot.facing) ~= "Vector3" then return false end
     local axis, intent, facing = snapshot.axis*Vector3.new(1,0,1), snapshot.intent*Vector3.new(1,0,1), snapshot.facing*Vector3.new(1,0,1)
     return axis.Magnitude > .001 and intent.Magnitude >= .05 and facing.Magnitude > .001
-        and facing.Unit:Dot(axis.Unit) >= .7071067811865476
+        and intent.Unit:Dot(axis.Unit) >= .2
+        and facing.Unit:Dot(axis.Unit) >= .3420201433256687 -- 70-degree approach
 end
 function Assist.mount(hub)
     local S, scope = hub.S, hub.scope:child()
@@ -698,7 +699,16 @@ function Assist.mount(hub)
         end)
         local validator = patch(vault, "evaluate", function(original)
             return function(samples, snapshot, ...)
-                if enabled("fastVault") and not hub.inputBlocked and validCharacter() and Assist.vaultEligible(snapshot,down(S.Input,"LeftShift")) then
+                if enabled("fastVault") and not hub.inputBlocked and not hub.cfg.menuVisible
+                    and hub:isFocused() and not S.Input:GetFocusedTextBox()
+                    and validCharacter() and Assist.vaultEligible(snapshot,down(S.Input,"LeftShift")) then
+                    if os.clock()>=(self.nextVaultAssistLog or 0) then
+                        self.nextVaultAssistLog=os.clock()+.3
+                        hub:record("vault.fast-tier-request",{allowedSpeed=snapshot.allowedSpeed,
+                            facingDot=snapshot.facing.Unit:Dot(snapshot.axis.Unit),
+                            intentDot=snapshot.intent.Unit:Dot(snapshot.axis.Unit),
+                            tier="native-fast",serverAccepted=false},false)
+                    end
                     return true, "ready", 4
                 end
                 return original(samples, snapshot, ...)
@@ -708,7 +718,15 @@ function Assist.mount(hub)
             return function(controller, point, sprinting, ...)
                 hub:record("vault.native-action",{point=point,sprinting=sprinting},true)
                 hub:cover("fastVault","native-action-observed",{sprinting=sprinting})
-                return original(controller, point, sprinting, ...)
+                local started=os.clock()
+                local result=table.pack(original(controller, point, sprinting, ...))
+                local character=controller and controller.character
+                if character==hub.player.Character then
+                    hub:record("vault.native-tier",{tier=character:GetAttribute("VaultTier"),
+                        reason=character:GetAttribute("VaultReason"),nativeCallSeconds=os.clock()-started,
+                        serverAccepted=false},false)
+                end
+                return table.unpack(result,1,result.n)
             end
         end)
         self.capabilities.fastVault = validator and action

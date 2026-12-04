@@ -749,9 +749,9 @@ function Ui.mount(hub,Config)
                 {"assist","shieldHoming"},true)
             self.shieldHomingLabel=text(body,"LEFT ALT: ARMED - hold during a native shield rush",
                 5,Y(212),505,19,10,C.mint,true)
-            addToggle(240,"Full-speed shield steering","Slightly faster normal ram; native wall stops stay authoritative.",
+            addToggle(240,"Responsive shield steering","Stronger turns; WASD stays relative to the shield when looking back.",
                 {"assist","shieldSteer"},true)
-            addToggle(308,"Pickup save guide","Tracks the actual downed body for carried-survivor saves.",
+            addToggle(308,"Pickup alert + save guide","Warns when the pickup animation starts; follows the downed body.",
                 {"assist","shieldGuide"},false)
             slider(380,"Left Alt target range",{"assist","shieldHomingRange"},40,300,5,"",false,1,2)
             slider(380,"Left Alt turn rate",{"assist","shieldHomingTurnRate"},80,240,5,"",false,2,2)

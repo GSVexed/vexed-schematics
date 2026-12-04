@@ -11,7 +11,7 @@ pcall(function() S.Gui = game:GetService("GuiService") end)
 pcall(function() S.VirtualInput = game:GetService("VirtualInputManager") end)
 local player = S.Players.LocalPlayer
 if not player then return end
-local hub = {version = "2.0.0-rc.44", build="20261204-rc44.1", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
+local hub = {version = "2.0.0-rc.45", build="20261204-rc45.1", active = true, S = S, player = player, env = env, scope = Scope.new(),coverage={},inputBlocked=false,
     errors = {}, errorMessages = {}, modules = {}, owned = {}, nextMaintenance = 0, lastViewport = nil, focused = false, dirty = false}
 hub.metrics=Metrics.new()
 env.VEXED_VD_HUB = hub
@@ -227,6 +227,7 @@ function hub:GetReport()
         shieldHoming=self.shieldHoming and self.shieldHoming:status(),
         shieldCharge=self.shieldCharge and self.shieldCharge:status(),
         shieldGuide=self.shieldGuide and self.shieldGuide:status(),
+        shieldPickup=self.shieldPickup and self.shieldPickup:status(),
         abyssCrouch=self.abyssCrouch and self.abyssCrouch:status(),
         coverage=self.coverage,
         performance=self.metrics:snapshot(),input=self.inputs and self.inputs.stats,
@@ -277,6 +278,7 @@ local ok, failure = xpcall(function()
     -- Helpers share this compiled release and lifecycle; no runtime source downloads.
     hub.shieldCharge=ShieldMotion.mount(hub)
     hub.shieldGuide=ShieldGuide.mount(hub)
+    hub.shieldPickup=ShieldPickup.mount(hub)
     hub.abyssCrouch=AutoCrouch.mount(hub)
     for name,on in pairs(hub.cfg.assist) do if type(on)=="boolean" then hub:cover(name,on and "not-yet-observed" or "disabled") end end
     for name,on in pairs(hub.cfg.camera) do if type(on)=="boolean" then hub:cover("camera."..name,on and "configured" or "disabled") end end
@@ -359,6 +361,7 @@ local ok, failure = xpcall(function()
         hub:guard("shieldSteer",hub.shieldSteer.step,hub.shieldSteer,now)
         if hub.shieldCharge then hub:guard("shieldCharge",hub.shieldCharge.step,hub.shieldCharge,now) end
         if hub.shieldGuide then hub:guard("shieldGuide",hub.shieldGuide.step,hub.shieldGuide,now) end
+        if hub.shieldPickup then hub:guard("shieldPickup",hub.shieldPickup.step,hub.shieldPickup,now) end
         if hub.abyssCrouch then hub:guard("abyssCrouch",hub.abyssCrouch.step,hub.abyssCrouch,now) end
         hub:guard("recorder",hub.recorder.step,hub.recorder,now,delta)
         if hub.ui and hub.ui.window.Visible and now>=(hub.ui.lastLive or 0) then

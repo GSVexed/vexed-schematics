@@ -29,6 +29,7 @@ function Rules.zombie(model, isPlayer, allowGeneric)
     end
     local humanoid = model:FindFirstChildOfClass("Humanoid")
     local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+        or model:FindFirstChild("RootPart") or model:FindFirstChild("Root")
     if not humanoid and not root then return false end
     local name = string.lower(model.Name)
     local kind = string.lower(tostring(model:GetAttribute("NPCType") or model:GetAttribute("CreatureType")

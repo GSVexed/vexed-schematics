@@ -18,6 +18,22 @@ function ShieldSteer.requestedSpeed(base,charged,enabled,fastRamp,age,rampSecond
     end
     return requested,nil
 end
+function ShieldSteer.relativeIntent(heading,side,forward)
+    if not heading or not number(heading.X) or not number(heading.Y) or not number(heading.Z)
+        or not number(side) or not number(forward) then return nil end
+    heading=flat(heading)
+    if heading.Magnitude<.05 then return nil end
+    heading=heading.Unit
+    local right=Vector3.new(-heading.Z,0,heading.X)
+    local direction=right*math.clamp(side,-1,1)+heading*math.clamp(forward,-1,1)
+    return direction.Magnitude>1 and direction.Unit or direction
+end
+function ShieldSteer.manualTurnRate(charged,yaw)
+    if not number(yaw) or yaw<0 then return nil end
+    local fine=charged and 28 or 24
+    local broad=charged and 72 or 64
+    return fine+(broad-fine)*math.clamp((math.deg(yaw)-6)/44,0,1)
+end
 -- Physical collision detection is game-owned. No anticipatory wall raycast:
 -- forward speed and bounded manual turning remain available in corridors,
 -- next to walls, and until a matched native stop closes the rush.
@@ -33,7 +49,8 @@ function ShieldSteer.mount(hub)
             lastErrorDegrees=0,lastBaseSpeed=0,lastRequestedSpeed=0,
             stalledMovementObservations=0,preCollisionSpeedSuppression=0,
             emergencyTurnCorrections=0,nativeHeadingUnavailable=0,
-            physicsCorrections=0,nativeOverwritesObserved=0,physicsLeaseRejected=0}}
+            physicsCorrections=0,nativeOverwritesObserved=0,physicsLeaseRejected=0,
+            relativeInputFrames=0}}
 
     -- Restore the original speed magnitude only when our last write is still
     -- the current vector. Never overwrite newer native velocity updates.
@@ -75,6 +92,7 @@ function ShieldSteer.mount(hub)
         self.ownerAttempt=attempt
         self.serverStopped,self.serverStopAt=false,nil
         self.intent,self.intentRoot,self.intentAt=nil,nil,nil
+        self.lastKeyboardAt=nil self.controlMode=nil
         if hub.shieldHoming then hub.shieldHoming:onAccepted(attempt,now) end
         self.nextSearch,self.lastStep=0,now
     end
@@ -93,6 +111,7 @@ function ShieldSteer.mount(hub)
         finish("server-stop:"..tostring(reason),false)
     end
     function self:captureIntent(now)
+        self.controlMode=nil
         local character=hub.player.Character
         local a=hub.shieldCharge and hub.shieldCharge.rush
         local root=character and character:FindFirstChild("HumanoidRootPart")
@@ -104,6 +123,34 @@ function ShieldSteer.mount(hub)
         local input=humanoid.MoveDirection
         if not number(input.X) or not number(input.Y) or not number(input.Z) then
             self.intent,self.intentRoot,self.intentAt=nil,nil,nil return
+        end
+        if hub.cfg.assist.shieldSteer and hub:roundActive() and self.active and self.ownerAttempt==a
+            and not self.serverStopped and not a.serverStopped and a.constraint==self.velocity
+            and a.constraint and a.constraint.Parent==root and root:FindFirstChild("RushVelocity")==a.constraint
+            and hub.shieldCharge.profileVerified and not hub.cfg.menuVisible and not hub.inputBlocked
+            and hub:isFocused() and not S.Input:GetFocusedTextBox() and humanoid.Health>0 and not root.Anchored
+            and not (hub.actionOwner and hub.actionOwner.untilAt>now)
+            and type(humanoid.Move)=="function" and type(S.Input.IsKeyDown)=="function"
+            and Enum.KeyCode.W and Enum.KeyCode.A and Enum.KeyCode.S and Enum.KeyCode.D then
+            local heading,state=hub.shieldCharge:readNativeHeading(a,root,now)
+            if heading and state=="native-controller-ready" then
+                local ok,w,aa,ss,dd=pcall(function()
+                    return S.Input:IsKeyDown(Enum.KeyCode.W),S.Input:IsKeyDown(Enum.KeyCode.A),
+                        S.Input:IsKeyDown(Enum.KeyCode.S),S.Input:IsKeyDown(Enum.KeyCode.D)
+                end)
+                if ok then
+                    local held=w or aa or ss or dd
+                    if held then self.lastKeyboardAt=now end
+                    if held or self.lastKeyboardAt and now-self.lastKeyboardAt<=.15 then
+                        local relative=ShieldSteer.relativeIntent(heading,(dd and 1 or 0)-(aa and 1 or 0),
+                            (w and 1 or 0)-(ss and 1 or 0))
+                        if relative and pcall(humanoid.Move,humanoid,relative,false) then
+                            input=relative self.controlMode="shield-relative-keyboard"
+                            self.stats.relativeInputFrames+=1
+                        end
+                    end
+                end
+            end
         end
         self.intent,self.intentRoot,self.intentAt=flat(input),root,now
     end
@@ -338,7 +385,7 @@ function ShieldSteer.mount(hub)
             if distance<18 then autoRate=math.min(240,autoRate*1.25)
             elseif distance>70 then autoRate=autoRate*.85 end
         end
-        local manualRate=emergency and (charged and 36 or 32) or (charged and 24 or 20)
+        local manualRate=ShieldSteer.manualTurnRate(charged,yaw)
         -- Releasing Left Alt while genuinely steering with WASD should hand control
         -- back responsively. Fade from a bounded 110deg/s to the native
         -- manual correction in .4s; no instant heading change, no camera
@@ -428,6 +475,7 @@ function ShieldSteer.mount(hub)
                 pursuitInputKey="LeftAlt",pursuitPredictionSpeed=guided and predictionSpeed or nil,
                 pursuitPredictionSource=physicalSpeed>=3 and "observed-physical-speed" or "native-speed-fallback",
                 preSimulationAvailable=self.preSimulationAvailable==true,
+                manualControlMode=self.controlMode or "native-input",
                 physicsCorrections=self.stats.physicsCorrections,
                 nativeOverwritesObserved=self.stats.nativeOverwritesObserved,
                 qManualHandoffDegreesPerSecond=not guided and manualRate or nil,

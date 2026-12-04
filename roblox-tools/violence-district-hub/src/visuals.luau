@@ -19,26 +19,35 @@ function Visuals.windowEdges(size)
     end
     return edges
 end
-local awakeFlags={"IsAwake","Awake","Awakened","IsAwakened","ZombieAwake","ZombieActive","IsZombieActive","Activated","IsActive","Active"}
+local awakeFlags={"IsAwake","Awake","Awakened","IsAwakened","ZombieAwake","ZombieActive","IsZombieActive","Activated","IsActive","Active",
+    "isAwake","awake","awakened","isAwakened","zombieAwake","zombieActive","isZombieActive"}
+local genericActivity={IsActive=true,Active=true}
+local ambiguousActivity={IsActive=true,Active=true}
 -- A Zombie-tagged or humanoid model can be an inert sleeper/statue.
 -- Do not create an aura/tag until it has an explicit awake signal OR
 -- replicated, sustained locomotion. Once it has awakened, idle pauses
 -- should not make it disappear from ESP.
-local sleepingFlags={"Dormant","IsDormant","ZombieDormant","Sleeping","IsSleeping","Asleep"}
+local sleepingFlags={"Dormant","IsDormant","ZombieDormant","Sleeping","IsSleeping","Asleep",
+    "dormant","isDormant","zombieDormant","sleeping","isSleeping","asleep"}
 local stateFlags={"ZombieState","AIState","NPCState","State","Status"}
 local awakeStates={awake=true,awakened=true,active=true,activated=true,alerted=true,aggro=true,aggressive=true,
     chasing=true,pursuing=true,hunting=true,moving=true,walking=true,attacking=true}
-local sleepingStates={dormant=true,asleep=true,sleeping=true,inactive=true,disabled=true,unawakened=true}
+local sleepingStates={dormant=true,asleep=true,sleeping=true,inactive=true,disabled=true,unawakened=true,
+    dead=true,dying=true,despawned=true}
 local function zombieSignal(model,humanoid,root)
     local awake=false
-    for _,node in ipairs({model,humanoid,root}) do
+    for _,node in ipairs(humanoid and {model,humanoid,root} or {model,root}) do
+        if node:GetAttribute("IsDead")==true or node:GetAttribute("Dead")==true
+            or node:GetAttribute("Alive")==false then return false,"dead-attribute" end
         for _,name in ipairs(sleepingFlags) do
             if node:GetAttribute(name)==true then return false,"dormant-attribute" end
         end
         for _,name in ipairs(awakeFlags) do
             local value=node:GetAttribute(name)
-            if value==false then return false,"not-awakened-attribute" end
-            if value==true then awake=true end
+            -- Generic Active flags can describe unrelated components. A
+            -- false generic flag cannot veto a real awake state or motion.
+            if value==false and not genericActivity[name] then return false,"not-awakened-attribute" end
+            if value==true and not ambiguousActivity[name] then awake=true end
         end
         for _,name in ipairs(stateFlags) do
             local value=node:GetAttribute(name)
@@ -55,19 +64,22 @@ local function zombieAwake(entry,now)
     local model=entry.object
     local humanoid=model:FindFirstChildOfClass("Humanoid")
     local root=model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-    if not humanoid or humanoid.Health<=0 or not root or not root:IsA("BasePart") then
+        or model:FindFirstChild("RootPart") or model:FindFirstChild("Root")
+    local explicit=Rules.zombie(model,false,false)
+    if (humanoid and humanoid.Health<=0) or (not humanoid and not explicit)
+        or not root or not root:IsA("BasePart") then
         entry.zombieMotion=nil
         return false,"no-live-mover"
     end
     local memory=entry.zombieMotion
     if not memory or memory.root~=root then
-        memory={root=root,position=root.Position,at=now,continuous=0,awakened=false}
+        memory={root=root,position=root.Position,at=now,continuous=0,replicated=0,awakened=false}
         entry.zombieMotion=memory
     end
     local signal,reason=zombieSignal(model,humanoid,root)
     if signal==false then
         memory.awakened=false
-        memory.continuous=0
+        memory.continuous,memory.replicated=0,0
     elseif signal==true then
         memory.awakened=true
     elseif not memory.awakened then
@@ -80,12 +92,34 @@ local function zombieAwake(entry,now)
             local physical=Vector3.new(velocity.X,0,velocity.Z).Magnitude
             -- Ignore stationary dormant rigs and isolated spawn/reposition
             -- jumps; require two consecutive plausible walking samples.
-            local walking=not root.Anchored and humanoid.WalkSpeed>.1 and
-                speed>=1.15 and speed<=34 and (physical>=.5 or humanoid.MoveDirection.Magnitude>.1)
-            memory.continuous=walking and math.min(memory.continuous+1,2) or 0
-            if memory.continuous>=2 then memory.awakened=true reason="locomotion-confirmed" end
+            local plausible=speed>=1.15 and speed<=34
+            local movingHumanoid=humanoid and humanoid.WalkSpeed>.1
+            local walking=not root.Anchored and movingHumanoid and plausible
+                and (physical>=.5 or humanoid.MoveDirection.Magnitude>.1)
+            if walking then
+                memory.walkOrigin=memory.continuous==0 and memory.position or memory.walkOrigin
+                memory.continuous=math.min(memory.continuous+1,2)
+            else memory.continuous=0 memory.walkOrigin=nil end
+            local walkDelta=memory.walkOrigin and root.Position-memory.walkOrigin
+            if memory.continuous>=2 and walkDelta and Vector3.new(walkDelta.X,0,walkDelta.Z).Magnitude>=.65 then
+                memory.awakened=true reason="locomotion-confirmed"
+            end
+            -- Server-driven NPCs can walk via replicated transforms while
+            -- velocity and MoveDirection remain zero (including anchored
+            -- scripted rigs). Require an extra position sample for that path.
+            local replicated=plausible and (explicit or not root.Anchored and movingHumanoid)
+            if replicated then
+                if (memory.replicated or 0)==0 then memory.replicatedOrigin=memory.position memory.replicatedTravel=0 end
+                memory.replicated=math.min((memory.replicated or 0)+1,3)
+                memory.replicatedTravel=(memory.replicatedTravel or 0)+horizontal
+            else memory.replicated=0 memory.replicatedOrigin=nil memory.replicatedTravel=0 end
+            local net=memory.replicatedOrigin and root.Position-memory.replicatedOrigin
+            local netTravel=net and Vector3.new(net.X,0,net.Z).Magnitude or 0
+            if memory.replicated>=3 and netTravel>=1 and netTravel>=memory.replicatedTravel*.55 then
+                memory.awakened=true reason="replicated-locomotion-confirmed"
+            end
         elseif dt>.7 then
-            memory.continuous=0
+            memory.continuous,memory.replicated=0,0
         end
     end
     memory.position,memory.at=root.Position,now
@@ -304,8 +338,9 @@ function Visuals.mount(hub)
     end)
     local function npc(object)
         -- Zombie models can arrive before their Humanoid or HumanoidRootPart.
-        if object:IsA("Humanoid") or (object:IsA("BasePart") and
-            (object.Name == "HumanoidRootPart" or object.Name == "Head")) then object = object.Parent end
+        if object:IsA("Humanoid") or object:IsA("AnimationController") or (object:IsA("BasePart") and
+            (object.Name == "HumanoidRootPart" or object.Name == "Head"
+                or object.Name=="RootPart" or object.Name=="Root")) then object = object.Parent end
         if not object or not object:IsA("Model") or not object:IsDescendantOf(S.Workspace) then return end
         if owner(S, object, playerNames) or playerNames[object.Name] then return end
         if Rules.zombie(object, false, hub:roundActive()) then add(object, "zombies") end
@@ -320,7 +355,8 @@ function Visuals.mount(hub)
             if ok then
                 for i, object in ipairs(descendants) do
                     if not scope.alive then return end
-                    if object:IsA("Humanoid") or (object:IsA("Model") and object:HasTag("Zombie")) then npc(object) end
+                    if object:IsA("Humanoid") or object:IsA("AnimationController")
+                        or (object:IsA("Model") and object:HasTag("Zombie")) then npc(object) end
                     if i % 300 == 0 then task.wait() end
                 end
             end
@@ -399,7 +435,11 @@ function Visuals.mount(hub)
         elseif not activeRound and roundScanned then
             roundScanned = false
             for _, entry in pairs(self.entries) do
-                if entry.category == "zombies" then entry.zombieMotion=nil entry.zombieLastWake=nil destroyView(entry) end
+                if entry.category == "zombies" then
+                    entry.zombieMotion=nil entry.zombieLastWake=nil
+                    entry.zombieFilterSamples,entry.nextZombieFilterSample=nil,nil
+                    destroyView(entry)
+                end
             end
         end
         if now < self.next then return end
@@ -489,6 +529,22 @@ function Visuals.mount(hub)
                     local awake,reason=false,"round-inactive"
                     if activeRound then awake,reason=zombieAwake(entry,now) end
                     sleeping=not awake
+                    if sleeping and (entry.zombieFilterSamples or 0)<3
+                        and now>=(entry.nextZombieFilterSample or 0) then
+                        entry.zombieFilterSamples=(entry.zombieFilterSamples or 0)+1
+                        entry.nextZombieFilterSample=now+30
+                        local root=object:FindFirstChild("HumanoidRootPart") or object.PrimaryPart
+                            or object:FindFirstChild("RootPart") or object:FindFirstChild("Root")
+                        local memory=entry.zombieMotion
+                        hub:record("visual.zombie-filter",{reason=reason,hasHumanoid=humanoid~=nil,
+                            health=humanoid and humanoid.Health,walkSpeed=humanoid and humanoid.WalkSpeed,
+                            hasRoot=root~=nil,rootAnchored=root and root:IsA("BasePart") and root.Anchored,
+                            velocityAvailable=root and root:IsA("BasePart") and root.AssemblyLinearVelocity.Magnitude>.5 or false,
+                            walkingSamples=memory and memory.continuous,
+                            replicatedSamples=memory and memory.replicated,
+                            explicitIdentity=Rules.zombie(object,false,false),
+                            observationOnly=true},false)
+                    end
                     if entry.zombieLastWake ~= awake then
                         if awake or entry.zombieLastWake==true then
                             hub:record("visual.zombie-awake",{target=object,awake=awake,reason=reason},false)
@@ -497,9 +553,10 @@ function Visuals.mount(hub)
                     end
                 end
                 if entry.category and mode > 0 and not dead and not held and not sleeping and anchor and anchor:IsA("BasePart") then
-                    local origin=entry.player and playerOrigin or camera.CFrame.Position
+                    local nearPlayer=entry.player or entry.category=="zombies"
+                    local origin=nearPlayer and playerOrigin or camera.CFrame.Position
                     local distance = (anchor.Position - origin).Magnitude
-                    entry.distanceOrigin=entry.player and playerOriginKind or "camera"
+                    entry.distanceOrigin=nearPlayer and playerOriginKind or "camera"
                     entry.maxDistance = entry.player and hub.cfg.style.playerDistance or hub.cfg.style.distance
                     if distance <= entry.maxDistance then
                         entry.anchor, entry.distance, entry.mode = anchor, distance, mode
