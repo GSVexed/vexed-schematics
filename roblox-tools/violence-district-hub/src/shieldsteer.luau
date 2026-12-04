@@ -85,6 +85,8 @@ function ShieldSteer.mount(hub)
         self.velocity,self.rushSince=nil,nil
         self.stallSince,self.stallLogged=nil,false
         self.active=false
+        -- No physical steering intent may leak into a later rush.
+        self.keyTurn,self.keyForward,self.keyTurnRoot,self.keyTurnAt=nil,nil,nil,nil
     end
     function self:onAccepted(attempt,now)
         if attempt==self.ownerAttempt then return end
@@ -92,6 +94,7 @@ function ShieldSteer.mount(hub)
         self.ownerAttempt=attempt
         self.serverStopped,self.serverStopAt=false,nil
         self.intent,self.intentRoot,self.intentAt=nil,nil,nil
+        self.keyTurn,self.keyForward,self.keyTurnRoot,self.keyTurnAt=nil,nil,nil,nil
         self.lastKeyboardAt=nil self.controlMode=nil
         if hub.shieldHoming then hub.shieldHoming:onAccepted(attempt,now) end
         self.nextSearch,self.lastStep=0,now
@@ -112,6 +115,7 @@ function ShieldSteer.mount(hub)
     end
     function self:captureIntent(now)
         self.controlMode=nil
+        self.keyTurn,self.keyForward,self.keyTurnRoot,self.keyTurnAt=nil,nil,nil,nil
         local character=hub.player.Character
         local a=hub.shieldCharge and hub.shieldCharge.rush
         local root=character and character:FindFirstChild("HumanoidRootPart")
@@ -140,10 +144,15 @@ function ShieldSteer.mount(hub)
                 end)
                 if ok then
                     local held=w or aa or ss or dd
+                    -- Preserve *physical* A/D ownership separately from Humanoid.MoveDirection.
+                    -- The game's camera-relative input may be replaced between render and Heartbeat.
+                    -- Side is +1 for D (character right), -1 for A (character left).
+                    local side=(dd and 1 or 0)-(aa and 1 or 0)
+                    local forward=(w and 1 or 0)-(ss and 1 or 0)
+                    self.keyTurn,self.keyForward,self.keyTurnRoot,self.keyTurnAt=side,forward,root,now
                     if held then self.lastKeyboardAt=now end
                     if held or self.lastKeyboardAt and now-self.lastKeyboardAt<=.15 then
-                        local relative=ShieldSteer.relativeIntent(heading,(dd and 1 or 0)-(aa and 1 or 0),
-                            (w and 1 or 0)-(ss and 1 or 0))
+                        local relative=ShieldSteer.relativeIntent(heading,side,forward)
                         if relative and pcall(humanoid.Move,humanoid,relative,false) then
                             input=relative self.controlMode="shield-relative-keyboard"
                             self.stats.relativeInputFrames+=1
@@ -360,7 +369,13 @@ function ShieldSteer.mount(hub)
         -- Camera movement alone must never countersteer native manual input.
         local desired=self.intentRoot==root and self.intentAt and now>=self.intentAt
             and now-self.intentAt<=.12 and self.intent or flat(humanoid.MoveDirection)
-        local manualInput=desired.Magnitude>=.15
+        -- A/D are yaw commands, not one-off sideways world-space targets.
+        -- Read only an accepted, currently owned rush's fresh physical keys.
+        local keyboardFresh=self.keyTurnRoot==root and self.keyTurnAt
+            and now>=self.keyTurnAt and now-self.keyTurnAt<=.12
+        local keyboardSide=keyboardFresh and self.keyTurn or 0
+        local keyboardForward=keyboardFresh and self.keyForward or 0
+        local manualInput=desired.Magnitude>=.15 or keyboardSide~=0
         if desired.Magnitude<.05 then desired=horizontal end
         local predictionSpeed=number(physicalSpeed) and physicalSpeed>=3
             and math.min(requestedSpeed or baseSpeed,physicalSpeed) or baseSpeed
@@ -369,7 +384,17 @@ function ShieldSteer.mount(hub)
             self.stats.nativeHeadingUnavailable+=1
             hub.shieldHoming:suspend("WAITING FOR NATIVE CONTROLLER")
         end
-        if guided then desired=guided end
+        if guided then
+            desired=guided -- Held Left Alt explicitly owns pursuit steering.
+        elseif keyboardSide~=0 and nativeHeading then
+            -- Rebase the A/D turn target on this frame's actual native heading.
+            -- Never trust an inverted camera vector or stale captured MoveDirection.
+            local direct=ShieldSteer.relativeIntent(nativeHeading,keyboardSide,keyboardForward)
+            if direct then
+                desired=direct
+                self.controlMode="shield-explicit-key-turn"
+            end
+        end
         if not number(desired.Magnitude) or desired.Magnitude<.05 then desired=horizontal end
         local current,target=nativeHeading or horizontal.Unit,desired.Unit
         local dot=math.clamp(current:Dot(target),-1,1)
@@ -402,9 +427,15 @@ function ShieldSteer.mount(hub)
         local heading=current
         local turned=false
         if nativeHeading and yaw>=math.rad(.75) and dt>0 then
-            local crossY=current.Z*target.X-current.X*target.Z
-            if math.abs(crossY)>.0001 then
-                self.lastTurnSign=crossY>0 and 1 or -1
+            if not guided and keyboardSide~=0 then
+                -- Native yaw sign: + is character-left, - is character-right.
+                -- Physical A=-1 => + yaw; D=+1 => - yaw, even when looking back.
+                self.lastTurnSign=-keyboardSide
+            else
+                local crossY=current.Z*target.X-current.X*target.Z
+                if math.abs(crossY)>.0001 then
+                    self.lastTurnSign=crossY>0 and 1 or -1
+                end
             end
             local angle=math.min(yaw,rate*dt)
             local theta=(self.lastTurnSign or 1)*angle

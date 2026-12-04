@@ -36,6 +36,44 @@ scenario("looking behind cannot invert the input consumed by the native renderer
     check(hum.MoveDirection.Magnitude==0,"Released key retained camera-inverted steering")
     hub.scope:destroy()
 end)
+scenario("physical A and D keep signed turns despite camera-inverted movement",function()
+    for _,case in ipairs({
+        {key="A",expected=-1},{key="D",expected=1}
+    }) do
+        for _,heading in ipairs({
+            Vector3.new(0,0,-1),Vector3.new(0,0,1),Vector3.new(1,0,0),Vector3.new(-1,0,0)
+        }) do
+            local hub,char,root,velocity,data,render,u,hum=inputRush()
+            u[17]=heading
+            root.CFrame={LookVector=heading}
+            local right=Vector3.new(-heading.Z,0,heading.X)
+            local keys=hub.S.Input.keys
+            keys[case.key]=true
+            -- A maliciously inverted camera-derived vector must not own yaw.
+            hum.MoveDirection=right*case.expected*-1
+            hub.shieldSteer:captureIntent(clock)
+            check(hub.shieldSteer.keyTurn==case.expected,"Physical signed key was lost")
+            hub.shieldSteer:step(clock)
+            local actual=u[17]
+            local turnRight=actual:Dot(right)>0
+            check(case.key=="D" and turnRight or case.key=="A" and not turnRight,
+                "A/D turn inverted against native facing: "..case.key)
+            hub.scope:destroy()
+        end
+    end
+end)
+scenario("A/D cancellations and release do not leave a cached yaw command",function()
+    local hub,char,root,velocity,data,render,u,hum=inputRush()
+    hub.S.Input.keys.A=true hub.S.Input.keys.D=true
+    hub.shieldSteer:captureIntent(clock)
+    check(hub.shieldSteer.keyTurn==0,"Opposite keys must cancel")
+    hub.S.Input.keys.A=nil hub.S.Input.keys.D=nil
+    hub.shieldSteer:captureIntent(clock+.02)
+    check(hub.shieldSteer.keyTurn==0,"Released A/D retained signed steer")
+    hub.shieldSteer:onServerStop(hub.shieldCharge.rush,"wall",clock+.03)
+    check(hub.shieldSteer.keyTurn==nil,"Ended rush kept cached A/D input")
+    hub.scope:destroy()
+end)
 scenario("manual turning is stronger while remaining bounded and native-facing synchronized",function()
     check(ShieldSteer.manualTurnRate(false,math.rad(90))>32,"Normal shield turn was not strengthened")
     check(ShieldSteer.manualTurnRate(true,math.rad(90))>36,"Charged shield turn was not strengthened")
