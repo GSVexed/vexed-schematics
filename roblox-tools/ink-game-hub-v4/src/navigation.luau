@@ -19,8 +19,9 @@ local function belowRoof(roof,position)
     return math.abs(p.X)<=roof.Size.X/2 and math.abs(p.Z)<=roof.Size.Z/2 and p.Y<=4 and p.Y>=-24
 end
 function Navigation:prepare(context,config)
-    local map=config.mingle and context.round=="Mingle" and U.find(self.world,"MingleMap")
-        or config.hns and context.round=="HideAndSeek" and U.find(self.world,"HideAndSeekMap") or nil
+    local visible=config.overlays~=false
+    local map=visible and config.mingle and context.round=="Mingle" and U.find(self.world,"MingleMap")
+        or visible and config.hns and context.round=="HideAndSeek" and U.find(self.world,"HideAndSeekMap") or nil
     local root=map and (context.round=="Mingle" and (U.find(map,"AllMingleDoors") or map) or U.find(map,"NEWFIXEDDOORS") or map)
     self.index:setRoots(root and {root} or {})
     if not self.externalPump then self.index:step(64,0.0004) end
