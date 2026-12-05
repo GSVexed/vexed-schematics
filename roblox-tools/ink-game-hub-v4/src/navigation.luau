@@ -1,0 +1,143 @@
+local Navigation={}
+Navigation.__index=Navigation
+function Navigation.new(world,telemetry)
+    local self=setmetatable({world=world,telemetry=telemetry,roofs=U.weak(),doors=U.weak(),running=true,
+        mingle={},hns={},cooldowns={},status={},connections={},last=-10},Navigation)
+    self.index=Index.new(function(object)
+        return object.Name=="InsideRoomRayCheck" and object:IsA("BasePart") or object.Name=="FullDoorAnimated" and object:IsA("Model")
+    end,512)
+    return self
+end
+function Navigation:effect(packet)
+    if type(packet)=="table" and packet.EffectName=="MingleGUI" and U.finite(packet.RoomAmountRequired) then
+        self.required=packet.RoomAmountRequired
+        self.mingleUntil=os.clock()+(tonumber(packet.CountdownTime) or 0)
+    end
+end
+local function belowRoof(roof,position)
+    local p=roof.CFrame:PointToObjectSpace(position)
+    return math.abs(p.X)<=roof.Size.X/2 and math.abs(p.Z)<=roof.Size.Z/2 and p.Y<=4 and p.Y>=-24
+end
+function Navigation:prepare(context,config)
+    local map=config.mingle and context.round=="Mingle" and U.find(self.world,"MingleMap")
+        or config.hns and context.round=="HideAndSeek" and U.find(self.world,"HideAndSeekMap") or nil
+    local root=map and (context.round=="Mingle" and (U.find(map,"AllMingleDoors") or map) or U.find(map,"NEWFIXEDDOORS") or map)
+    self.index:setRoots(root and {root} or {})
+    if not self.externalPump then self.index:step(64,0.0004) end
+    self.roofs={} self.doors={}
+    for object in pairs(self.index.items) do
+        if object.Name=="InsideRoomRayCheck" then self.roofs[object]=true else self.doors[object]=true end
+    end
+end
+function Navigation:update(context,config)
+    self:prepare(context,config)
+    if os.clock()-self.last<0.35 then return end self.last=os.clock()
+    self.mingle={} self.hns={}
+    self.status.mingle=config.mingle and "Waiting for Mingle" or "Off"
+    self.status.hns=config.hns and "Waiting for Hide and Seek" or "Off"
+    self.threat=nil self.cooldowns={}
+    if not context.root then return end
+    if config.mingle and context.round=="Mingle" then
+        local required=self.required
+        local gui=U.path(context.pg,"OtherUIHolder","Mingle")
+        if not required and gui then
+            local text=U.get(U.find(gui,"PlayersInRoom"),"Text")
+            required=type(text)=="string" and tonumber(text:match("/%s*(%d+)")) or nil
+        end
+        local left=self.mingleUntil and self.mingleUntil-os.clock() or nil
+        if left and left<=0 then self.status.mingle="Waiting for next room count" return end
+        local rooms={}
+        for roof in pairs(self.roofs) do
+            if not roof.Parent then self.roofs[roof]=nil continue end
+            local row={object=roof.Parent,part=roof,count=0,distance=(roof.Position-context.root.Position).Magnitude,localInside=false}
+            local carried=U.find(context.character,"BeingPowerHeld")
+            local owner=carried and U.get(carried,"Value")
+            local root=owner and U.find(owner,"HumanoidRootPart") or context.root
+            row.localInside=belowRoof(roof,root.Position)
+            for _,person in ipairs(context:people()) do
+                if not context:contestant(person) then continue end
+                local c=person.Character
+                local h=U.find(c,"BeingPowerHeld") local holder=h and U.get(h,"Value")
+                local p=holder and U.find(holder,"HumanoidRootPart") or U.find(c,"HumanoidRootPart")
+                if p and belowRoof(roof,p.Position) then row.count+=1 end
+            end
+            local opened=row.object:GetAttribute("STATEOPENED")
+            local closed=row.object:GetAttribute("STATECLOSED")
+            row.doorKnown=opened~=nil or closed~=nil
+            row.blocked=closed==true and opened~=true and not row.localInside
+            if required then row.score,row.eta=Logic.roomScore(row,required,left,context.humanoid.WalkSpeed) end
+            rooms[#rooms+1]=row
+        end
+        table.sort(rooms,function(a,b) return (a.score or -math.huge)>(b.score or -math.huge) end)
+        local selected=0
+        for _,row in ipairs(rooms) do
+            if row.localInside or row.score and selected<2 then
+                if not row.localInside then selected+=1 end
+                row.recommended=not row.localInside and selected==1
+                row.text=("%s %d/%s"):format(row.localInside and "HERE" or row.recommended and "ROOM" or "BACKUP",row.count,tostring(required or "?"))
+                row.good=required and row.count==required and row.localInside or row.recommended
+                self.mingle[#self.mingle+1]=row
+                if row.localInside and required then
+                    local delta=required-row.count
+                    self.status.mingle=delta==0 and "Room count matches · keep checking" or delta>0 and ("Need %d more"):format(delta) or ("Room overcrowded by %d"):format(-delta)
+                end
+            end
+        end
+        if self.status.mingle=="Waiting for Mingle" then
+            self.status.mingle=required and (#self.mingle>0 and "Room suggestions are estimates" or "No reachable room classified") or "Waiting for required room count"
+        end
+    elseif context.round~="Mingle" then self.required=nil self.mingleUntil=nil end
+    if config.hns and context.round=="HideAndSeek" then
+        local keys=U.find(context.player,"CurrentKeys")
+        for door in pairs(self.doors) do
+            if not door.Parent then self.doors[door]=nil continue end
+            local part=U.part(door)
+            if not part then continue end
+            local needed=door:GetAttribute("KeyNeeded")
+            local unlocked=door:GetAttribute("UNLOCKED")==true
+            local canEscape=door:GetAttribute("CANESCAPE")==true
+            local working=door:GetAttribute("ActuallyWorks")==true
+            local hasKey=needed and U.find(keys,tostring(needed))~=nil
+            local usable=unlocked or hasKey or canEscape
+            local d=(part.Position-context.root.Position).Magnitude
+            if d<=config.distance then self.hns[#self.hns+1]={object=door,part=part,distance=d,good=usable,exit=canEscape or working,
+                text=canEscape and "EXIT" or working and "EXIT · CHECK KEYS" or unlocked and "OPENABLE" or hasKey and "KEY MATCH" or needed and ("NEEDS "..tostring(needed)) or "DOOR"} end
+        end
+        table.sort(self.hns,function(a,b)
+            if a.exit~=b.exit then return a.exit end
+            if a.good~=b.good then return a.good end
+            return a.distance<b.distance
+        end)
+        while #self.hns>12 do table.remove(self.hns) end
+        self.status.hns=context.hider and "Hider · matching keys and doors" or context.hunter and "Hunter · exits and role outlines" or "Reading current role"
+    end
+    if config.threats and context.alive and ({LightsOut=true,Dinner=true,HideAndSeek=true,SkySquidGame=true,SquidGame=true,Rebel=true})[context.round] then
+        local nearest
+        for _,person in ipairs(context:people()) do
+            local guard=person:GetAttribute("IsGuard")==true
+            if person==context.player or not (context:contestant(person) or context.round=="Rebel" and guard and not context.guard and context:living(person)) then continue end
+            local hostile=context.round~="HideAndSeek" or context.hider and person:GetAttribute("IsHunter")==true or context.hunter and person:GetAttribute("IsHider")==true
+            local p=U.find(person.Character,"HumanoidRootPart")
+            if hostile and p then
+                local d=(p.Position-context.root.Position).Magnitude
+                if d<22 and (not nearest or d<nearest.distance) then nearest={object=person.Character,part=p,distance=d,name=person.Name} end
+            end
+        end
+        self.threat=nearest
+    end
+    if config.threats and context.serverNow then
+        for _,tool in ipairs(context.character:GetChildren()) do
+            local duration,start=tool:GetAttribute("CDTimer"),tool:GetAttribute("CDTimeTick")
+            if U.finite(duration) and U.finite(start) then
+                local remaining=start+duration-context.serverNow
+                if remaining>0 and remaining<600 then self.cooldowns[#self.cooldowns+1]={name=tool.Name,remaining=remaining} end
+            end
+        end
+    end
+end
+function Navigation:Destroy()
+    self.running=false self.index:Destroy()
+    for _,c in ipairs(self.connections) do c:Disconnect() end
+    self.roofs={} self.doors={} self.mingle={} self.hns={}
+end
+return Navigation
