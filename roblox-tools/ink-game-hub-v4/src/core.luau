@@ -4,7 +4,15 @@ if game.GameId~=7008097940 then return end
 local VERSION="4.0.0"
 local env=type(getgenv)=="function" and getgenv() or _G
 local existing=env.VEXED_INK_V4
-if type(existing)=="table" and existing.alive and existing.version==VERSION then return existing end
+if type(existing)=="table" and existing.alive and existing.version==VERSION and existing.job==game.JobId then return existing end
+if type(existing)=="table" and existing.alive and type(existing.shutdown)=="function" then
+ pcall(existing.shutdown)
+end
+local legacy=env.VEXED_INK_HUB
+if type(legacy)=="table" and legacy.running then
+ warn("[VEXED INK] A previous hub is still active. Unload it or fully restart Roblox before loading the new hub.")
+ return
+end
 local Players=game:GetService("Players")
 local Input=game:GetService("UserInputService")
 local player=Players.LocalPlayer
@@ -40,7 +48,7 @@ limit("distance",100,2000,false)
 limit("visualLimit",4,24,true)
 limit("fearTarget",2,20,false)
 -- Configuration is kept in memory only while the current Roblox client is alive.
-local state={version=VERSION,alive=true,mode="SAFE",message="No gameplay code loaded",settings=config,
+local state={version=VERSION,job=game.JobId,alive=true,mode="SAFE",message="No gameplay code loaded",settings=config,
  running=true,engine=nil,menuOpen=false,busy=false,loadGeneration=0}
 env.VEXED_INK_V4=state
 local gui,window,content,summary,button,modeText,tabButtons
