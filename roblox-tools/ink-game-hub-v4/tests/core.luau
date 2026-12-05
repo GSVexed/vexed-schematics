@@ -1,0 +1,28 @@
+local k=fixture()
+local beforeReads=k.treeReads or 0
+local beforeWrites=#(k.writes or {})
+local safe=k:load(CORE)
+assert(safe and safe.version=="4.0.0" and safe.alive and safe.mode=="SAFE" and not safe.engine)
+assert(k.pg:FindFirstChild("VexedInkV4Safe")==nil,"SAFE startup eagerly built game UI")
+assert(#k.services.RunService.Heartbeat.handlers==0,"SAFE startup installed a frame listener")
+assert(#k.services.RunService.RenderStepped.handlers==0,"SAFE startup installed a render listener")
+assert(#k.events==0,"SAFE startup sent gameplay input")
+assert(#(k.encodings or {})==0,"SAFE startup used synchronous JSON packets")
+assert(#k.queued==0,"SAFE startup queued another teleport execution")
+for _=1,1800 do k:frame(1/60) end
+assert((k.treeReads or 0)==beforeReads,"SAFE idle performed repeated world hierarchy scans")
+assert(#(k.writes or {})==beforeWrites,"SAFE idle performed filesystem I/O")
+assert(k:load(CORE)==safe,"Duplicate SAFE startup created second kernel")
+assert(#k.services.UserInputService.InputBegan.handlers==1,"SAFE core leaked duplicate hotkeys")
+k.services.UserInputService.InputBegan:Fire({KeyCode=k.enum.KeyCode.RightShift},false)
+assert(safe.menuOpen and k.pg:FindFirstChild("VexedInkV4Safe"),"Right Shift didn't create v4 menu")
+assert(safe.engine==nil,"Opening menu automatically enabled gameplay plugin")
+k.services.UserInputService.InputBegan:Fire({KeyCode=k.enum.KeyCode.RightShift},false)
+assert(not safe.menuOpen and k.services.UserInputService.MouseIconEnabled==false,"Closing v4 menu did not restore cursor")
+safe.shutdown()
+assert(not safe.alive and not safe.engine and k.pg:FindFirstChild("VexedInkV4Safe")==nil)
+assert(k.env.VEXED_INK_V4==nil)
+for _,con in ipairs(k.services.UserInputService.InputBegan.handlers) do assert(not con.Connected,"SAFE core leaked event handler") end
+local foreign=fixture() foreign.game.GameId=99
+assert(foreign:load(CORE)==nil and #foreign.services.UserInputService.InputBegan.handlers==0,"Foreign universe was modified")
+print("PASS: v4 SAFE kernel performs zero frame/render/world/disk/network work; lazy menu, duplicate guard, correct hotkey, clean exit and foreign-game isolation.")
