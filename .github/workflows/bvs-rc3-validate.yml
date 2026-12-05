@@ -1,0 +1,57 @@
+name: Birmingham Vehicle Simulator rc3 validation
+on:
+  push:
+    branches: [feat/birmingham-hub-v1-20261205]
+    paths:
+      - 'roblox-tools/bvs-hub/**'
+      - 'roblox-tools/bvs-hub-v1.0.0-rc3.lua'
+      - 'roblox-tools/bvs-autoexec-v1.0.0-rc3.lua'
+      - '.github/workflows/bvs-rc3-validate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install official Luau tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fLsS --retry 3 --max-time 90 https://github.com/luau-lang/luau/releases/download/0.747/luau-ubuntu.zip -o /tmp/bvs-luau.zip
+          mkdir -p /tmp/bvs-luau
+          unzip -q /tmp/bvs-luau.zip -d /tmp/bvs-luau
+          find /tmp/bvs-luau -type f \( -name luau -o -name luau-compile \) -exec chmod +x {} \;
+          echo "BVS_LUAU=$(find /tmp/bvs-luau -type f -name luau | head -1)" >> "$GITHUB_ENV"
+          echo "BVS_COMPILE=$(find /tmp/bvs-luau -type f -name luau-compile | head -1)" >> "$GITHUB_ENV"
+      - name: Rebuild and verify packaged sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          hub=Path('roblox-tools/bvs-hub-v1.0.0-rc3.lua')
+          auto=Path('roblox-tools/bvs-autoexec-v1.0.0-rc3.lua')
+          old_hub,old_auto=hub.read_bytes(),auto.read_bytes()
+          import subprocess
+          subprocess.run(['python3','roblox-tools/bvs-hub/build.py'],check=True)
+          assert hub.read_bytes()==old_hub, 'hub does not match modular sources'
+          assert auto.read_bytes()==old_auto, 'autoexec does not match modular sources'
+          text=hub.read_text()
+          assert 'ApplyImpulse(' not in text, 'curb hop returned'
+          assert 'AssemblyLinearVelocity =' not in text, 'velocity override returned'
+          print('BVS_RC3_REPRODUCIBLE_BUNDLE_PASS')
+          PY
+      - name: Compile Luau releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$BVS_COMPILE" --null roblox-tools/bvs-hub-v1.0.0-rc3.lua
+          "$BVS_COMPILE" --null roblox-tools/bvs-autoexec-v1.0.0-rc3.lua
+      - name: Execute mocked regression suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/bvs-hub/tests/run_tests.py --luau "$BVS_LUAU"
