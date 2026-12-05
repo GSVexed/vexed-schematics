@@ -436,9 +436,8 @@ local function bytecodes(now)
     if not nativePending then
         local entry=scripts[scriptCursor]
         if not entry then return end
-        scriptCursor+=1
         local n=emit("bytecode_begin",{id=entry.id,source="client-visible game script",name=redact(entry.object.Name)})
-        if n then nativePending={entry=entry,receipt=n} end
+        if n then scriptCursor+=1 nativePending={entry=entry,receipt=n} end
         return
     end
     -- Persist the pre-call marker on the PC before entering the native bytecode API.
@@ -448,7 +447,7 @@ local function bytecodes(now)
     local before=os.clock() local ok,raw=pcall(bytecode,entry.object)
     state.activeScript=nil state.phase="recording" nextBytecode=os.clock()+(os.clock()-before>0.05 and 10 or 0.5)
     if ok and type(raw)=="buffer" and buffer then raw=buffer.tostring(raw) end
-    if not ok or type(raw)~="string" then state.coverage.bytecodeFailed+=1 emit("bytecode_failed",{id=entry.id,reason="native API unavailable for this script"}) return end
+    if not ok or type(raw)~="string" or #raw==0 then state.coverage.bytecodeFailed+=1 emit("bytecode_failed",{id=entry.id,reason="native API returned no readable bytecode"}) return end
     if #raw>16*1024*1024 then state.coverage.oversize+=1 emit("bytecode_failed",{id=entry.id,reason="module exceeded 16 MiB",bytes=#raw}) return end
     binary={id=entry.id,raw=raw,offset=1,part=1,parts=math.max(1,math.ceil(#raw/3072))}
 end
