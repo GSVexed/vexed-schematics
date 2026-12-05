@@ -29,6 +29,7 @@ env.VEXED_INK_V4=state
 local gui,window,content,summary,button,modeText,tabButtons
 local open=false
 local connections={}
+local rowConnections={}
 local rememberedMouseIcon
 local FEATURE_URL="https://raw.githubusercontent.com/GSVexed/vexed-schematics/__PINNED_FEATURE_COMMIT__/roblox-tools/ink-game-hub-v4-features.lua"
 local function on(signal,fn)
@@ -143,6 +144,8 @@ local activeTab="Assist"
 local function drawTab(name)
  if not content then return end
  activeTab=name
+ for _,con in ipairs(rowConnections) do pcall(function() con:Disconnect() end) end
+ rowConnections={}
  for _,child in ipairs(content:GetChildren()) do
   if child:IsA("Frame") or child:IsA("TextButton") then child:Destroy() end
  end
@@ -165,7 +168,7 @@ local function drawTab(name)
    else t.Text=value and "ON" or "OFF" end
    t.BackgroundColor3=(value==true or type(value)=="number" and value>0) and C.surface or C.base
   end
-  on(t.MouseButton1Click,function()
+  rowConnections[#rowConnections+1]=t.MouseButton1Click:Connect(function()
    if options then config[key]=(config[key]+1)%options else config[key]=not config[key] end
    env.VEXED_INK_V4_PREFS=table.clone(config)
    update()
@@ -238,10 +241,12 @@ end
 function state.shutdown()
  if not state.alive then return end
  state.disable()
+ state.setMenu(false)
  state.alive=false
+ for _,con in ipairs(rowConnections) do pcall(function() con:Disconnect() end) end
+ rowConnections={}
  for _,con in ipairs(connections) do pcall(function() con:Disconnect() end) end
  connections={}
- state.setMenu(false)
  if gui then gui:Destroy() gui=nil end
  if env.VEXED_INK_V4==state then env.VEXED_INK_V4=nil end
 end
