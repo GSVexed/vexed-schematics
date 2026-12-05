@@ -42,6 +42,11 @@ function Context:poll(allowCached)
     end
     return self
 end
+-- Centralized lobby recognition: Ink may use "Lobby" as a real round label.
+-- The live match flag is authoritative for gating high-frequency assistance.
+function Context:isLobby()
+    return self.started~=true or self.round=="" or self.round=="Lobby"
+end
 function Context:living(person)
     local character=person.Character
     local hum=character and character:FindFirstChildOfClass("Humanoid")
