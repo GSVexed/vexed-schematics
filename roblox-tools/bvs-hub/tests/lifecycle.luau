@@ -3,7 +3,7 @@ do
     kit:vehicle()
     local originalNative = kit.native.Steering
     kit:load(BUNDLE); kit:frames(20); kit:click("Road"); kit:frames(15)
-    assert(kit.tune.MinSteer == 14)
+    assert(kit.tune.MinSteer == 0 and kit.tune.SteerSpeed > 0.03)
     local voltSeat, voltTune, voltNative = kit.seat, kit.tune, kit.native
     kit:vehicle("AsurePoliceWMER")
     kit.tune.Horsepower, kit.tune.Ratios = 210, {3, 0, 2.4, 1.4, 1}
