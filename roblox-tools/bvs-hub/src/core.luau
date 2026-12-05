@@ -1,5 +1,5 @@
 local Core = {}
-Core.VERSION = "1.0.0-rc2"
+Core.VERSION = "1.0.0-rc3"
 Core.PLACE = 136884392693398
 Core.UNIVERSE = 10780119387
 Core.OWNER = "VexedBirminghamHub"
@@ -22,7 +22,7 @@ end
 
 local profileDefault = {
     preset = "Stock", steering = false, acceleration = false, braking = false,
-    grip = false, curb = false, speedGain = 6, strength = 1, response = 1.1, handlingRevision = 2,
+    grip = false, curb = false, launch = true, speedGain = 6, strength = 1, response = 1.08, handlingRevision = 3,
 }
 local defaults = {
     schema = 1, radar = true, policy = "Sides", enemyMode = "Tag", allyMode = "Aura",
@@ -35,16 +35,18 @@ local modes = {Off = true, Aura = true, Tag = true}
 function Core.profile(raw)
     local p = Core.copy(profileDefault)
     if type(raw) ~= "table" then return p end
-    for _, k in {"steering", "acceleration", "braking", "grip", "curb"} do
+    for _, k in {"steering", "acceleration", "braking", "grip", "launch"} do
         if type(raw[k]) == "boolean" then p[k] = raw[k] end
     end
     p.speedGain = Core.number(raw.speedGain, if raw.preset == "Pursuit" then 10 else p.speedGain, 0, 12)
     p.strength = Core.number(raw.strength, p.strength, 0.5, 1.25)
     p.response = Core.number(raw.response, p.response, 0.8, 1.25)
-    if raw.handlingRevision ~= 2 then
-        p.curb = false
-        p.response = if raw.preset == "Pursuit" then 1.15 else 1.1
+    -- Never restore the old impulse-based curb correction from persisted profiles.
+    p.curb = false
+    if raw.handlingRevision ~= 3 then
+        p.response = if raw.preset == "Pursuit" then 1.12 else 1.08
     end
+    p.handlingRevision = 3
     if raw.preset == "Stock" or raw.preset == "Road" or raw.preset == "Pursuit" or raw.preset == "Custom" then
         p.preset = raw.preset
     end
@@ -79,7 +81,7 @@ function Core.preset(name)
     if name == "Road" or name == "Pursuit" then
         p.preset = name
         p.steering, p.acceleration, p.braking, p.grip = true, true, true, true
-        if name == "Pursuit" then p.strength, p.response, p.speedGain = 1.15, 1.15, 10 end
+        if name == "Pursuit" then p.strength, p.response, p.speedGain = 1.10, 1.12, 10 end
     end
     return p
 end
@@ -153,41 +155,57 @@ end
 function Core.steering(original, p, dt)
     local step = Core.number(dt, 1 / 60, 1 / 300, 0.05) * 60
     return {
-        SteerSpeed = math.min(0.45, original.SteerSpeed * p.response * step),
-        ReturnSpeed = math.min(0.65, original.ReturnSpeed * math.sqrt(p.response) * step),
-        MinSteer = math.max(original.MinSteer, 14),
-        SteerDecay = math.max(original.SteerDecay, math.min(original.SteerDecay * 1.1, 430)),
+        SteerSpeed = math.min(0.40, original.SteerSpeed * p.response * step),
+        ReturnSpeed = math.min(0.55, original.ReturnSpeed * math.sqrt(p.response) * step),
+        -- Keep the game's speed-dependent steering angle; increasing MinSteer caused twitching.
+        MinSteer = original.MinSteer,
+        SteerDecay = original.SteerDecay,
     }
 end
 
+function Core.unstable(sample, jerk)
+    if not sample.grounded or not Core.finite(sample.up) or sample.up < 0.82 then return true end
+    if not Core.finite(sample.forward) or not Core.finite(sample.lateral) or not Core.finite(sample.yaw) then return true end
+    local speed = math.sqrt(sample.forward * sample.forward + sample.lateral * sample.lateral)
+    return math.abs(sample.yaw) > 0.9
+        or (speed > 20 and math.abs(sample.lateral) > math.max(8, speed * 0.32))
+        or (Core.finite(jerk) and jerk > 140)
+end
+
 function Core.acceleration(sample, p, dt)
-    -- Returns forward and lateral acceleration, never a replacement velocity.
+    -- Bounded forward force and corrective lateral damping; never assign velocity.
     if not sample.driver or not sample.grounded or not sample.engine or sample.blocked
-        or sample.park or sample.up < 0.65 or not Core.finite(sample.forward)
-        or not Core.finite(sample.lateral) then return 0, 0 end
+        or sample.unstable or sample.park or sample.up < 0.82
+        or not Core.finite(sample.forward) or not Core.finite(sample.lateral) then return 0, 0 end
     local step = Core.number(dt, 1 / 60, 1 / 300, 0.05)
     local forward, lateral = sample.forward, sample.lateral
     local ax, ay = 0, 0
     local speed = math.sqrt(forward * forward + lateral * lateral)
     local target = Core.speedTarget(sample.nativeCap, p)
     local cap = target and target * Core.SPEED_DIVISOR
-    if p.acceleration and cap and sample.gear > 0 and sample.throttle > 0.05 and sample.brake < 0.05
-        and forward > -3 and cap > speed then
-        local corner = 1 - math.clamp(math.abs(sample.steer) * speed / 280, 0, 0.7)
-        local slip = 1 - math.clamp(math.abs(lateral) / math.max(speed, 15), 0, 0.8)
-        ax = 4 * p.strength * sample.throttle * math.clamp((cap - speed) / 25, 0, 1) * corner * slip
+    local yaw = if Core.finite(sample.yaw) then math.abs(sample.yaw) else math.huge
+    local steer = if Core.finite(sample.steer) then math.abs(sample.steer) else 1
+    if p.acceleration and cap and sample.gear > 0 and sample.throttle > 0.08
+        and sample.brake < 0.05 and forward >= -0.5 and speed < cap then
+        local corner = 1 - math.clamp(steer * speed / 210, 0, 0.8)
+        local slip = 1 - math.clamp(math.abs(lateral) / math.max(speed, 15), 0, 0.85)
+        ax = 3.6 * p.strength * sample.throttle * math.clamp((cap - speed) / 25, 0, 1) * corner * slip
+        -- A small launch-only benefit, tapering smoothly to zero by 18 measured mph.
+        if p.launch and speed < 18 * Core.SPEED_DIVISOR and sample.throttle > 0.25
+            and math.abs(lateral) < 3.5 and steer < 0.22 and yaw < 0.3 then
+            local fade = 1 - speed / (18 * Core.SPEED_DIVISOR)
+            ax += 2.2 * p.strength * sample.throttle * fade * fade
+        end
     end
-    if p.braking and speed > 4 then
-        local amount = if sample.gear < 0 then sample.throttle else sample.brake
-        local decel = math.min(8 * p.strength * amount, math.abs(forward) / step)
-        ax -= math.sign(forward) * decel
+    -- Brake only when actually braking while rolling forward. Leave reverse/neutral native.
+    if p.braking and sample.gear > 0 and sample.brake > 0.05 and forward > 3 then
+        ax = -math.min(5 * p.strength * sample.brake, forward / step)
     end
-    -- A soft ceiling leaves margin below the native respawn request. It does not disable that check.
-    if p.acceleration and cap and forward > cap then
-        ax -= math.min((forward - cap) * 0.75, 12 * p.strength, forward / step)
-    end
-    if p.grip and speed > 6 then
-        ay = -math.sign(lateral) * math.min(math.abs(lateral) * 0.65 * p.strength, 12, math.abs(lateral) / step)
+    -- Never brake merely for crossing a calculated top-speed target.
+    if p.grip and forward > 12 and speed > 15 and steer < 0.15 and yaw < 0.22
+        and math.abs(lateral) > 3.5 and math.abs(lateral) < 12 then
+        ay = -math.sign(lateral) * math.min((math.abs(lateral) - 3.5) * 0.28 * p.strength,
+            2.2, math.abs(lateral) / (3 * step))
     end
     return ax, ay
 end
