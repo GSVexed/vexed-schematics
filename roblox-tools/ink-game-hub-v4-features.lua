@@ -493,7 +493,10 @@ function QTE:bind(impact)
     for _,connection in ipairs(self.connections or {}) do connection:Disconnect() end
     self.impact=impact self.connections={} self.holders=U.weak()
     if not impact then return end
-    for _,object in ipairs(impact:GetChildren()) do if object.Name=="QTEHolder" then self.holders[object]=true end end
+    -- Existing prompt can be looked up directly; do not allocate and scan thousands
+    -- of unrelated UI descendants on the first QTE tick. New prompts are event-driven.
+    local existing=impact:FindFirstChild("QTEHolder")
+    if existing then self.holders[existing]=true end
     self.connections[1]=impact.ChildAdded:Connect(function(object) if object.Name=="QTEHolder" then self.holders[object]=true end end)
     self.connections[2]=impact.ChildRemoved:Connect(function(object) self.holders[object]=nil end)
 end
@@ -1165,7 +1168,7 @@ function Navigation:update(context,config)
         while #self.hns>12 do table.remove(self.hns) end
         self.status.hns=context.hider and "Hider · matching keys and doors" or context.hunter and "Hunter · exits and role outlines" or "Reading current role"
     end
-    if config.threats and context.alive and ({LightsOut=true,Dinner=true,HideAndSeek=true,SkySquidGame=true,SquidGame=true,Rebel=true})[context.round] then
+    if config.threats and context.alive and context.root and ({LightsOut=true,Dinner=true,HideAndSeek=true,SkySquidGame=true,SquidGame=true,Rebel=true})[context.round] then
         local nearest
         for _,person in ipairs(context:people()) do
             local guard=person:GetAttribute("IsGuard")==true
@@ -1179,7 +1182,7 @@ function Navigation:update(context,config)
         end
         self.threat=nearest
     end
-    if config.threats and context.serverNow then
+    if config.threats and context.serverNow and context.character then
         for _,tool in ipairs(context.character:GetChildren()) do
             local duration,start=tool:GetAttribute("CDTimer"),tool:GetAttribute("CDTimeTick")
             if U.finite(duration) and U.finite(start) then
@@ -1486,13 +1489,14 @@ function Engine.start(host)
     function state:stop()
         if not self.running then return end
         self.running=false
-        leaveRound()
+        -- Cleanup must continue even if a game object was destroyed mid-match.
+        pcall(leaveRound)
         for _,con in ipairs(connections) do pcall(function() con:Disconnect() end) end
         connections={}
         for _,part in ipairs({qte,cookie,checks,assists,navigation,glass}) do
             pcall(function() part:Destroy() end)
         end
-        sender:Destroy()
+        pcall(function() sender:Destroy() end)
         if state.zoomApplied and player.CameraMaxZoomDistance==state.zoomApplied then
             player.CameraMaxZoomDistance=state.zoomBefore
         end
@@ -1663,6 +1667,7 @@ function Engine.start(host)
         end
         if now-lastPublish>=1 then
             lastPublish=now
+            state.mode=now<pauseUntil and "recovering" or "active"
             local held=0
             for _ in pairs(sender.held) do held+=1 end
             host.publish(now<pauseUntil and "recovering" or "active",
