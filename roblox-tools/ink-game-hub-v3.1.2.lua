@@ -2167,4 +2167,3 @@ end
 local ok,reason=pcall(startup)
 if not ok then state.unload() if env.VEXED_INK_HUB==state then env.VEXED_INK_HUB=nil end warn("[INK] Startup stopped cleanly: "..tostring(reason)) return nil end
 return state
-

@@ -16,5 +16,5 @@ if type(existing)=="table" and existing.running and existing.version=="{version}
     return existing
 end
 """
-output.write_text(header+core+'\n')
+output.write_text(header+core.rstrip()+'\n')
 print(output)
