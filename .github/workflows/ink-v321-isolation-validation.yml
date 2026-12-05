@@ -1,0 +1,44 @@
+name: Ink Game - v3.2.1 freeze isolation validation
+on:
+  push:
+    branches: [fix/ink-game-freeze-isolation-20261205]
+    paths:
+      - 'roblox-tools/ink-game-hub-v3/**'
+      - 'roblox-tools/ink-game-hub-v3.2.1.lua'
+      - '.github/workflows/ink-v321-isolation-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve official Luau compiler and interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --retry 3 --max-time 90 https://github.com/luau-lang/luau/releases/download/0.747/luau-ubuntu.zip -o /tmp/ink-luau.zip
+          mkdir -p /tmp/ink-luau
+          unzip -q /tmp/ink-luau.zip -d /tmp/ink-luau
+          find /tmp/ink-luau -type f \( -name luau -o -name luau-compile \) -exec chmod +x {} \;
+          echo "INK_LUAU=$(find /tmp/ink-luau -type f -name luau | head -1)" >> "$GITHUB_ENV"
+          echo "INK_COMPILE=$(find /tmp/ink-luau -type f -name luau-compile | head -1)" >> "$GITHUB_ENV"
+      - name: Verify release is reproducible from modular sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp roblox-tools/ink-game-hub-v3.2.1.lua /tmp/ink-v321-original.lua
+          python3 roblox-tools/ink-game-hub-v3/build.py
+          cmp /tmp/ink-v321-original.lua roblox-tools/ink-game-hub-v3.2.1.lua
+      - name: Compile isolated candidate with native Luau toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$INK_COMPILE" --null roblox-tools/ink-game-hub-v3.2.1.lua
+      - name: Run existing and new mocked regression suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/ink-game-hub-v3/tests/run_tests.py --luau "$INK_LUAU"
