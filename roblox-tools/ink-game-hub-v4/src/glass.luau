@@ -12,7 +12,7 @@ function Glass:effect(packet)
     if type(packet)=="table" and packet.EffectName=="GlassShatter" and typeof(packet.GlassPart)=="Instance" then self.shattered[packet.GlassPart]=true end
 end
 function Glass:prepare(context,config)
-    local holder=context.round=="GlassBridge" and config.glass>0 and U.path(self.world,"GlassBridge","GlassHolder") or nil
+    local holder=context.round=="GlassBridge" and config.overlays~=false and config.glass>0 and U.path(self.world,"GlassBridge","GlassHolder") or nil
     self.index:setRoots(holder and {holder} or {}) self.holder=holder
 end
 function Glass:update(context,config)
