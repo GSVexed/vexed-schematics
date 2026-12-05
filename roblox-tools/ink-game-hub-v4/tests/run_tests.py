@@ -12,6 +12,8 @@ core=(root.parent/'ink-game-hub-v4.0.0.lua').read_text(encoding='utf-8')
 features=(root.parent/'ink-game-hub-v4-features.lua').read_text(encoding='utf-8')
 prefix='local fixture=assert(loadstring('+literal(fixture)+'))()\n'
 prefix+='local CORE='+literal(core)+'\nlocal FEATURES='+literal(features)+'\n'
+for name in ('util','logic','qte'):
+    prefix+='local SOURCE_'+name.upper()+'='+literal((root/'src'/(name+'.luau')).read_text(encoding='utf-8'))+'\n'
 with tempfile.TemporaryDirectory(prefix='ink-v4-tests-') as work:
     for test in sorted((root/'tests').glob('*.luau')):
         path=Path(work)/test.name
