@@ -1,0 +1,307 @@
+-- Ink Game v4 lazy engine. This module is not downloaded or compiled in SAFE mode.
+-- All gameplay connections, indexes, simulated input and world visuals are opt-in and fully disposable.
+local Engine={}
+function Engine.start(host)
+    if type(host)~="table" or type(host.settings)~="table" or type(host.publish)~="function" then
+        return nil,"Invalid v4 host contract"
+    end
+    if game.GameId~=7008097940 or not host.alive then return nil,"Not current Ink Game" end
+    local Players=game:GetService("Players")
+    local World=game:GetService("Workspace")
+    local Rep=game:GetService("ReplicatedStorage")
+    local UserInput=game:GetService("UserInputService")
+    local Run=game:GetService("RunService")
+    local Actions=game:GetService("ContextActionService")
+    local Http=game:GetService("HttpService")
+    local player=Players.LocalPlayer
+    if not player then return nil,"Local player unavailable" end
+    local config=host.settings
+    -- No disk writes, no background client console transport and no sync JSON encoding.
+    -- Small bounded in-memory event counts for after-the-fact diagnosis.
+    local events,byName={},{}
+    local telemetry={enabled=true}
+    function telemetry:record(name,event,details)
+        local label=tostring(name)..":"..tostring(event)
+        byName[label]=(byName[label] or 0)+1
+        if #events>=64 then table.remove(events,1) end
+        events[#events+1]={t=os.clock(),name=label}
+    end
+    function telemetry:beginBoundary() return nil end
+    function telemetry:endBoundary() end
+    function telemetry:snapshot() end
+
+    local sender=Sender.new(type(getgenv)=="function" and getgenv() or _G,UserInput,game,telemetry)
+    local context=Context.new(World,Rep,Players,player,Http)
+    local qte=QTE.new(sender,telemetry)
+    local cookie=Cookie.new(World,Rep,game:GetService("GuiService"),sender,telemetry)
+    local checks=Checks.new(sender,telemetry)
+    checks.externalPump=true
+    local assists=Assists.new(World,Rep,sender,telemetry,Actions)
+    local navigation=Navigation.new(World,telemetry)
+    navigation.externalPump=true
+    local glass=Glass.new(World)
+    local visuals=nil
+    local state={running=true,started=os.clock(),mode="idle",round="Lobby",events=events,counts=byName,
+        errors={},quarantined={},tickCount=0,lastCost=0,lastFrameMs=0,maxFrameMs=0,
+        input=sender,config=config}
+    local connections={}
+    local function on(signal,callback)
+        if not signal then return end
+        local con=signal:Connect(callback)
+        connections[#connections+1]=con
+        return con
+    end
+    local lastContext,lastScheduler,lastAssist,lastChecks,lastCookie,lastQte=-20,-20,-20,-20,-20,-20
+    local lastWorld,lastIndex,lastPrepare,lastCamera,lastPublish=-20,-20,-20,-20,-20
+    local round,match=nil,false
+    local pauseUntil=0
+    local lastFrame=0
+    local slowCounts,blocked={},{}
+    local workBudget={world=0.014,visuals=0.010,prepare=0.007,index=0.004,camera=0.005,
+        assists=0.012,checks=0.009,cookie=0.011,qte=0.009}
+    local noncritical={world=true,visuals=true,prepare=true,index=true,camera=true}
+    local function call(name,callback,...)
+        local now=os.clock()
+        if blocked[name] and now<blocked[name] then return false end
+        local before=now
+        local ok,value=pcall(callback,...)
+        local elapsed=os.clock()-before
+        state.lastCost=elapsed*1000
+        if elapsed>(workBudget[name] or 0.014) then
+            slowCounts[name]=(slowCounts[name] or 0)+1
+            if noncritical[name] and slowCounts[name]>=2 then
+                blocked[name]=os.clock()+8
+                state.quarantined[name]=blocked[name]
+                slowCounts[name]=0
+                telemetry:record("scheduler","module_paused",{name=name})
+            end
+        else slowCounts[name]=math.max(0,(slowCounts[name] or 0)-1) end
+        if not ok then
+            state.errors[name]=(state.errors[name] or 0)+1
+            blocked[name]=os.clock()+math.min(30,2*(state.errors[name]))
+            telemetry:record("scheduler","module_failed",{name=name})
+            return false
+        end
+        return true,value
+    end
+    local function release()
+        assists:brake(false)
+        for _,owner in ipairs({"qte","cookie","tug","recovery","pentathlon","breathing","balance","jump","antiidle"}) do
+            sender:releaseOwner(owner)
+        end
+    end
+    local function dropVisuals()
+        if visuals then visuals:Destroy() visuals=nil end
+    end
+    local function leaveRound()
+        release()
+        cookie:stop("Idle until match")
+        cookie.outline=nil
+        cookie.index:setRoots({})
+        qte:bind(nil)
+        checks.index:setRoots({})
+        checks.worldIndex:setRoots({})
+        navigation.index:setRoots({})
+        glass.index:setRoots({})
+        dropVisuals()
+        navigation.mingle={}
+        navigation.hns={}
+        glass.rows={}
+        state.mode="idle"
+    end
+    function state:stop()
+        if not self.running then return end
+        self.running=false
+        leaveRound()
+        for _,con in ipairs(connections) do pcall(function() con:Disconnect() end) end
+        connections={}
+        for _,part in ipairs({qte,cookie,checks,assists,navigation,glass}) do
+            pcall(function() part:Destroy() end)
+        end
+        sender:Destroy()
+        if state.zoomApplied and player.CameraMaxZoomDistance==state.zoomApplied then
+            player.CameraMaxZoomDistance=state.zoomBefore
+        end
+        if state.camera and state.originalFov and state.camera.Parent and
+          math.abs(state.camera.FieldOfView-state.appliedFov)<0.05 then
+            state.camera.FieldOfView=state.originalFov
+        end
+        host.publish("safe","Gameplay helpers unloaded")
+    end
+    local function cameraWork()
+        if not config.zoom and not config.fovEnabled then return end
+        local camera=World.CurrentCamera
+        if not camera or camera.CameraType~=Enum.CameraType.Custom then return end
+        local sharedEnv=type(shared)=="table" and shared or nil
+        if sharedEnv and sharedEnv.IsInCutscene then return end
+        if config.zoom then
+            if not state.zoomApplied then state.zoomBefore=player.CameraMaxZoomDistance end
+            local desired=math.max(state.zoomBefore or 40,512)
+            if player.CameraMaxZoomDistance~=desired then player.CameraMaxZoomDistance=desired end
+            state.zoomApplied=desired
+        end
+        if config.fovEnabled then
+            if state.camera~=camera then
+                state.camera=camera
+                state.originalFov=camera.FieldOfView
+            end
+            if math.abs(camera.FieldOfView-config.fov)>0.05 then
+                camera.FieldOfView=config.fov
+                state.appliedFov=config.fov
+            end
+        end
+    end
+    local subscribed={}
+    local function subscribe()
+        for _,root in ipairs({U.find(Rep,"Remotes"),U.find(player.Character,"Remotes")}) do
+            for _,name in ipairs({"Effects","EffectsUnreliable","LunchboxRecovery","JumpRopeRating"}) do
+                local remote=U.find(root,name)
+                if remote and not subscribed[remote] then
+                    local signal=U.get(remote,"OnClientEvent")
+                    if signal then
+                        subscribed[remote]=true
+                        on(signal,function(packet)
+                            if not state.running or not host.alive or not match then return end
+                            call("feedback",function()
+                                assists:effect(packet)
+                                navigation:effect(packet)
+                                glass:effect(packet)
+                                checks:feedback(name,packet)
+                            end)
+                        end)
+                    end
+                end
+            end
+        end
+    end
+    on(player.CharacterAdded,function()
+        task.defer(function() if state.running then subscribe() end end)
+    end)
+    on(UserInput.InputBegan,function(event)
+        if not state.running then return end
+        sender:observe(event,"begin")
+        if not sender.injecting and event.KeyCode==Enum.KeyCode.Q then assists:manual(event.KeyCode) end
+    end)
+    on(UserInput.InputChanged,function(event) if state.running then sender:observe(event,"change") end end)
+    on(UserInput.InputEnded,function(event) if state.running then sender:observe(event,"end") end end)
+    on(UserInput.WindowFocusReleased,function()
+        sender:setFocused(false)
+        cookie:stop("Unfocused")
+        assists:brake(false)
+    end)
+    on(UserInput.WindowFocused,function() sender:setFocused(true) end)
+    on(player.Idled,function()
+        if not state.running or not host.alive or not config.antiidle or not sender.focused
+          or host.menuOpen or UserInput:GetFocusedTextBox() or qte.busy or cookie.holding then return end
+        sender:pulse("antiidle","Mouse2")
+    end)
+    subscribe()
+    local function indexWork()
+        local indexes={checks.index,checks.worldIndex,navigation.index,glass.index}
+        local processed=0
+        for _,index in ipairs(indexes) do
+            if not index.complete then
+                index:step(20,0.00018)
+                processed+=1
+                if processed>=2 then break end
+            end
+        end
+    end
+    local function visualWork()
+        if not config.overlays or (config.players==0 and config.glass==0 and not config.mingle and not config.hns) then
+            dropVisuals()
+            return
+        end
+        if not visuals then
+            visuals=Visuals.new(World)
+            visuals.limit=math.min(8,config.visualLimit or 8)
+            visuals.objectLimit=10
+        end
+        visuals:suspend(os.clock()<pauseUntil)
+        if os.clock()>=pauseUntil then visuals:update(context,config,navigation,glass) end
+    end
+    on(Run.Heartbeat,function(dt)
+        if not state.running or not host.alive or host.engine~=state then return end
+        local now=os.clock()
+        state.tickCount+=1
+        if type(dt)=="number" and dt>0 then
+            state.lastFrameMs=dt*1000
+            state.maxFrameMs=math.max(state.maxFrameMs,state.lastFrameMs)
+            if dt>0.15 then
+                pauseUntil=math.max(pauseUntil,now+8)
+                state.mode="recovering"
+                if visuals then visuals:suspend(true) end
+            end
+        end
+        -- Single scheduler callback; no RenderStepped hook, no per-frame console packets.
+        local idle=not match
+        if now-lastScheduler < (idle and 0.45 or 1/45) then return end
+        lastScheduler=now
+        call("context",context.poll,context,true)
+        local isMatch=context.started==true and context.round~="" and context.round~="Lobby"
+        if isMatch~=match or (isMatch and round~=context.round) then
+            leaveRound()
+            match=isMatch
+            round=isMatch and context.round or "Lobby"
+            if match then state.mode="active" subscribe() end
+        end
+        state.round=round or "Lobby"
+        -- All gameplay subsystems stay idle in the lobby, including ESP creation.
+        if not match then
+            if now-lastPublish>=1.5 then
+                lastPublish=now host.publish("active","Waiting for the next round · no lobby scanning")
+            end
+            return
+        end
+        sender:tick()
+        if now-lastQte>=1/40 then
+            lastQte=now
+            call("qte",qte.poll,qte,context,config.qte and not host.menuOpen)
+        end
+        if context.round=="Dalgona" then
+            if now-lastCookie>=1/30 then
+                lastCookie=now
+                call("cookie",cookie.step,cookie,context,config.cookie,host.menuOpen,qte.busy)
+            end
+        else cookie:stop("Waiting for Dalgona") end
+        if now-lastChecks>=1/30 then
+            lastChecks=now
+            call("checks",checks.step,checks,context,config,qte.busy,host.menuOpen)
+        end
+        if now-lastAssist>=1/30 then
+            lastAssist=now
+            call("assists",assists.step,assists,context,config,qte.busy,cookie,checks)
+        end
+        if now-lastPrepare>=0.4 then
+            lastPrepare=now
+            call("prepare",function() navigation:prepare(context,config);glass:prepare(context,config) end)
+        end
+        if now-lastIndex>=0.04 and now>=pauseUntil then
+            lastIndex=now call("index",indexWork)
+        end
+        if now-lastWorld>=0.75 and now>=pauseUntil then
+            lastWorld=now
+            call("world",function() navigation:update(context,config); glass:update(context,config) end)
+            call("visuals",visualWork)
+        end
+        if now-lastCamera>=1 then
+            lastCamera=now call("camera",cameraWork)
+        end
+        if now-lastPublish>=1 then
+            lastPublish=now
+            local held=0
+            for _ in pairs(sender.held) do held+=1 end
+            host.publish(now<pauseUntil and "recovering" or "active",
+                ("%s · %dms frame · %d input(s) held"):format(context.round,math.floor(state.lastFrameMs+0.5),held))
+        end
+    end)
+    -- Public in-memory diagnostics; no network or disk transport.
+    function state:diagnostics()
+        return {status=self.mode,round=self.round,maxFrameMs=self.maxFrameMs,
+            lastCostMs=self.lastCost,errors=self.errors,quarantined=self.quarantined,
+            events=self.counts,ticks=self.tickCount}
+    end
+    host.publish("active","Helpers activated · waiting for current round")
+    return state
+end
+return Engine
