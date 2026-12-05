@@ -36,7 +36,8 @@ kit.textbox = nil
 kit.values.PBrake.Value = true; kit:frames(2); assert(force.Force.Magnitude == 0)
 kit.values.PBrake.Value = false
 kit.airborne = true; kit:frames(20); assert(force.Force.Magnitude == 0)
-kit.airborne = false; kit:frames(20); assert(force.Force.Magnitude > 0)
+kit.airborne = false; kit:frames(20); assert(force.Force.Magnitude == 0, "Recovery guard should delay assistance")
+kit:frames(55); assert(force.Force.Magnitude > 0, "Assistance should resume after sustained stability")
 kit.humanoid.SeatPart = nil; kit:frame(1 / 60)
 assert(not kit.seat:FindFirstChild("VexedBVSForce") and kit.tune.MinSteer == 0 and kit.tune.SteerSpeed == 0.03)
 assert(kit:report().driver == false)
