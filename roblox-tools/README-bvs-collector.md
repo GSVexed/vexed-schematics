@@ -1,4 +1,4 @@
-# Birmingham collector v1.0.0
+# Birmingham collector — bootstrap v1.0.1, capture engine v1.0.0
 
 For **[NEW] Birmingham Vehicle Simulator**, place **136884392693398**, universe **10780119387**. The official Roblox game API was checked before setting these guards. The older Birmingham universe is not included.
 
@@ -6,7 +6,7 @@ For **[NEW] Birmingham Vehicle Simulator**, place **136884392693398**, universe 
 loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/bvs-collector.lua"))()
 ```
 
-Attach Potassium to this game, then execute once. The collector begins only when executed. It adds no gameplay hub or automatic execution file. Duplicate execution returns the current collector.
+Attach Potassium to this game, then execute once. The collector begins only when executed. It adds no gameplay hub or automatic execution file. Duplicate execution checks the owned local acknowledgement bridge and returns the current recording status, including when executor calls have separate global environments. The bridge is an invisible local ScreenGui with ResetOnSpawn disabled; it does not change the game HUD or server state.
 
 The separate **Vexed Birmingham Collector** Windows saver is prepared on the project PC. Watch the executor console for **[VEXED BVS] Autosaved on PC**; that message requires a successful PC write and acknowledgement. No manual save is needed. The saver receives only the Birmingham collector protocol, uses the existing local connection, and keeps credentials on the PC. Its files are under `%LOCALAPPDATA%\ChatGPT-PCLab\BVSCollector\captures`.
 
@@ -37,7 +37,9 @@ Coverage counters report incomplete discovery, failed bytecode, metadata truncat
 To stop collecting and drain queued records:
 
 ```lua
-getgenv().VEXED_BVS_CAPTURE.Stop()
+local p=game:GetService("Players").LocalPlayer
+local b=p.PlayerGui:FindFirstChild("VexedBVSBridge")
+if b then b.Control:Invoke("stop") end
 ```
 
 The session manifest and all raw parts are available for private retrieval after play. The raw parts include binary chunks, so a partial derived bytecode cache can be reconstructed offline. Captures do not upload themselves to a public destination. No private server code is obtained and no server acceptance is claimed.
@@ -50,4 +52,4 @@ luau-compile roblox-tools/bvs-collector-v1.0.0.lua >/dev/null
 python roblox-tools/bvs-collector/tests/run_tests.py --luau /path/to/luau
 ```
 
-Tests cover wrong-game isolation, broad bounded discovery, zero gameplay/file writes, no render-tree reads, replay/acknowledgement, fragmentation, bytecode framing, chat/text-entry exclusion, native-export gating and stop/drain cleanup. Windows tests exercise durable row storage, restart cursors, binary assembly/checksums, duplicate liveness and separation from the Ink protocol. Live capture still requires the user to attach and execute the supplied script.
+Tests cover wrong-game isolation, broad bounded discovery, zero gameplay/file writes, no render-tree reads, replay/acknowledgement, fragmentation, bytecode framing, chat/text-entry exclusion, native-export gating and stop/drain cleanup. Windows tests exercise durable row storage, restart cursors, binary assembly/checksums, duplicate liveness and separation from the Ink protocol. Live saving was verified in the current Birmingham client on 2026-12-05: the local saver receipt advanced to 1,635 records and the in-game acknowledgement agreed. This validates the transport; it does not mean all discovery or bytecode exports are complete. Bootstrap regression coverage also checks separate global environments, duplicate prevention, session validation and stop/drain through the local bridge.

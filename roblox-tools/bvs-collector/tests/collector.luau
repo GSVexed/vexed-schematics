@@ -81,3 +81,18 @@ assert(count==0,"Bytecode extraction ran while driving or sitting in a vehicle")
 assert(capture.coverage.nodes>0 and capture.running)
 capture.Stop();capture.Acknowledge(capture.session,capture.ledger.sequence,true);drive:frame(1/60)
 print("PASS: vehicle/driver telemetry remains active while native script exports stay paused in a car.")
+
+local boot=fixture();boot.game.GameId=10780119387;boot.services.HttpService.JSONEncode=function(_,v) return json(v) end
+local fetches=0
+boot.game.props.HttpGet=function(_,url) assert(url:find("90c5a58dbb4b5eddbeb18c892138dc1b18aa279e",1,true));fetches+=1 return BUNDLE end
+local original=boot:load(LOADER);assert(original.running and fetches==1)
+local bridge=boot.pg:FindFirstChild("VexedBVSBridge");local controller=bridge:FindFirstChild("Control")
+assert(bridge.ResetOnSpawn==false and bridge:GetAttribute("Owner")=="VEXED_BVS_BRIDGE_V1")
+boot.env.VEXED_BVS_CAPTURE=nil
+local duplicate=boot:load(LOADER);assert(duplicate.running and fetches==1,"Separated executor environment started a duplicate collector")
+assert(not controller:Invoke("ack","foreign",original.ledger.sequence,true))
+assert(controller:Invoke("ack",original.session,original.ledger.sequence,true))
+assert(controller:Invoke("status").saved==original.ledger.sequence)
+assert(controller:Invoke("stop"));controller:Invoke("ack",original.session,original.ledger.sequence,true);boot:frame(1/60)
+assert(not original.running)
+print("PASS: bootstrap bridge survives environment separation, prevents duplicates, checks sessions, saves and stops without accessing files.")
