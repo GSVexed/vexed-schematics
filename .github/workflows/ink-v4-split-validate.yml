@@ -42,6 +42,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 roblox-tools/ink-game-hub-v4/tests/run_tests.py --luau "$INK_LUAU"
+      - name: Re-run historical game-mechanic fixtures against current v4 adapters
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/ink-game-hub-v4/tests/compat_tests.py --luau "$INK_LUAU"
       - name: Publish checked build outputs on isolated development branch only
         if: success()
         shell: bash
