@@ -24,9 +24,14 @@ function Navigation:prepare(context,config)
     local root=map and (context.round=="Mingle" and (U.find(map,"AllMingleDoors") or map) or U.find(map,"NEWFIXEDDOORS") or map)
     self.index:setRoots(root and {root} or {})
     if not self.externalPump then self.index:step(64,0.0004) end
-    self.roofs={} self.doors={}
-    for object in pairs(self.index.items) do
-        if object.Name=="InsideRoomRayCheck" then self.roofs[object]=true else self.doors[object]=true end
+    -- Discovery changes can arrive in small batches. Rebuild only when the
+    -- index revision changes; do not walk all 512 entries on every poll.
+    if self.cacheRevision~=self.index.revision then
+        self.cacheRevision=self.index.revision
+        self.roofs={} self.doors={}
+        for object in pairs(self.index.items) do
+            if object.Name=="InsideRoomRayCheck" then self.roofs[object]=true else self.doors[object]=true end
+        end
     end
 end
 function Navigation:update(context,config)
@@ -46,26 +51,45 @@ function Navigation:update(context,config)
         end
         local left=self.mingleUntil and self.mingleUntil-os.clock() or nil
         if left and left<=0 then self.status.mingle="Waiting for next room count" return end
-        local rooms={}
+        -- Hundreds of roof markers × 100 players used to cause a full
+        -- room-player nested scan. Rank by proximity first; then inspect
+        -- at most 24 reachable rooms with one cached contestant snapshot.
+        local possible={}
         for roof in pairs(self.roofs) do
             if not roof.Parent then self.roofs[roof]=nil continue end
-            local row={object=roof.Parent,part=roof,count=0,distance=(roof.Position-context.root.Position).Magnitude,localInside=false}
-            local carried=U.find(context.character,"BeingPowerHeld")
-            local owner=carried and U.get(carried,"Value")
-            local root=owner and U.find(owner,"HumanoidRootPart") or context.root
-            row.localInside=belowRoof(roof,root.Position)
-            for _,person in ipairs(context:people()) do
-                if not context:contestant(person) then continue end
+            local d=(roof.Position-context.root.Position).Magnitude
+            if d<=config.distance then
+                possible[#possible+1]={part=roof,object=roof.Parent,distance=d}
+            end
+        end
+        table.sort(possible,function(a,b) return a.distance<b.distance end)
+        local positions={}
+        for _,person in ipairs(context:people()) do
+            if context:contestant(person) then
                 local c=person.Character
-                local h=U.find(c,"BeingPowerHeld") local holder=h and U.get(h,"Value")
+                local h=U.find(c,"BeingPowerHeld")
+                local holder=h and U.get(h,"Value")
                 local p=holder and U.find(holder,"HumanoidRootPart") or U.find(c,"HumanoidRootPart")
-                if p and belowRoof(roof,p.Position) then row.count+=1 end
+                if p then positions[#positions+1]=p.Position end
+            end
+        end
+        local rooms={}
+        local carried=U.find(context.character,"BeingPowerHeld")
+        local owner=carried and U.get(carried,"Value")
+        local personalRoot=owner and U.find(owner,"HumanoidRootPart") or context.root
+        for i=1,math.min(24,#possible) do
+            local item=possible[i]
+            local roof=item.part
+            local row={object=item.object,part=roof,count=0,distance=item.distance,localInside=false}
+            row.localInside=belowRoof(roof,personalRoot.Position)
+            for _,position in ipairs(positions) do
+                if belowRoof(roof,position) then row.count+=1 end
             end
             local opened=row.object:GetAttribute("STATEOPENED")
             local closed=row.object:GetAttribute("STATECLOSED")
             row.doorKnown=opened~=nil or closed~=nil
             row.blocked=closed==true and opened~=true and not row.localInside
-            if required then row.score,row.eta=Logic.roomScore(row,required,left,context.humanoid.WalkSpeed) end
+            if required then row.score,row.eta=Logic.roomScore(row,required,left,context.humanoid and context.humanoid.WalkSpeed or 16) end
             rooms[#rooms+1]=row
         end
         table.sort(rooms,function(a,b) return (a.score or -math.huge)>(b.score or -math.huge) end)
