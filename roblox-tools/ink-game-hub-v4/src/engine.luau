@@ -161,7 +161,7 @@ function Engine.start(host)
                     if signal then
                         subscribed[remote]=true
                         on(signal,function(packet)
-                            if not state.running or not host.alive or not match then return end
+                            if not state.running or not host.alive then return end
                             call("feedback",function()
                                 assists:effect(packet)
                                 navigation:effect(packet)
