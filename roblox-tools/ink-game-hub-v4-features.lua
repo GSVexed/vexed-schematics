@@ -733,7 +733,7 @@ function Checks:scan(context,config)
         end end
         self.index:setRoots(roots)
     end
-    local effects=active and context.round=="Pentathlon" and U.find(context.world,"Effects") or nil
+    local effects=active and context.round=="Pentathlon" and config.pentathlon and U.find(context.world,"Effects") or nil
     self.worldIndex:setRoots(effects and {effects} or {})
     self.characterName=context.character and context.character.Name
     if not self.externalPump then self.index:step(64,0.0004) self.worldIndex:step(48,0.0003) end
@@ -1788,14 +1788,14 @@ function Engine.start(host)
                 call("assists",assists.step,assists,context,config,qte.busy,cookie,checks)
             end
         end
-        if now-lastPrepare>=0.4 and budgetAvailable() then
+        if not interactionBlocked and now-lastPrepare>=0.4 and budgetAvailable() then
             lastPrepare=now
             call("prepare",function() navigation:prepare(context,config);glass:prepare(context,config) end)
         end
-        if now-lastIndex>=0.04 and now>=pauseUntil and budgetAvailable() then
+        if not interactionBlocked and now-lastIndex>=0.04 and now>=pauseUntil and budgetAvailable() then
             lastIndex=now call("index",indexWork)
         end
-        if now-lastWorld>=0.75 and now>=pauseUntil and budgetAvailable() then
+        if not interactionBlocked and now-lastWorld>=0.75 and now>=pauseUntil and budgetAvailable() then
             lastWorld=now
             call("world",function() navigation:update(context,config); glass:update(context,config) end)
             if budgetAvailable() then call("visuals",visualWork) end
