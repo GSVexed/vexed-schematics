@@ -31,7 +31,7 @@ local open=false
 local connections={}
 local rowConnections={}
 local rememberedMouseIcon
-local FEATURE_URL="https://raw.githubusercontent.com/GSVexed/vexed-schematics/__PINNED_FEATURE_COMMIT__/roblox-tools/ink-game-hub-v4-features.lua"
+local FEATURE_URL="https://raw.githubusercontent.com/GSVexed/vexed-schematics/a89c6137e486eafd35b4bc17d11fef71461b6bd9/roblox-tools/ink-game-hub-v4-features.lua"
 local function on(signal,fn)
  local c=signal:Connect(fn)
  connections[#connections+1]=c
