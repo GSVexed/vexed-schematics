@@ -1,6 +1,6 @@
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="3.2.0"
+local VERSION="3.2.1"
 local env=type(getgenv)=="function" and getgenv() or _G
 local old=env.VEXED_INK_HUB
 if type(old)=="table" and old.running then
@@ -39,7 +39,9 @@ config.visualLimit=math.clamp(math.floor(config.visualLimit),4,24)
 config.fearTarget=math.clamp(config.fearTarget,1,15)
 end
 clampConfig()
-local state={version=VERSION,job=game.JobId,running=false,starting=true,settings=config,connections={},errors={},statuses={},validation="live verification pending"}
+local state={version=VERSION,job=game.JobId,running=false,starting=true,settings=config,connections={},errors={},statuses={},validation="live verification pending",
+    -- Explicit, opt-in research mode. No automatic assists, world indexes, or gameplay changes.
+    isolation=env.VEXED_INK_ISOLATE==true}
 env.VEXED_INK_INSTANCE_SERIAL=(tonumber(env.VEXED_INK_INSTANCE_SERIAL) or 0)+1
 state.sessionId="ink-"..tostring(os.time()).."-"..string.format("%.0f",os.clock()*1000000).."-"..tostring(env.VEXED_INK_INSTANCE_SERIAL)
 state.preferencesRevision=0 state.preferencesReady=inherited and old.preferencesReady~=false or false
@@ -133,13 +135,31 @@ local function on(signal,fn)
     local c=signal:Connect(fn) state.connections[#state.connections+1]=c return c
 end
 local failureUntil,busyFeatures={},{}
+-- A slow optional adapter is temporarily quarantined instead of running repeatedly.
+-- Critical context and input ownership are never quarantined; they retain safety cleanup.
+local slowCallCount={}
+local optionalAdapters={indexing=true,prepare=true,navigation=true,glass=true,visuals=true,discovery=true,interface=true,camera=true,subscriptions=true}
+local slowThreshold={indexing=0.008,prepare=0.014,navigation=0.014,glass=0.014,visuals=0.014,discovery=0.010,interface=0.018,camera=0.014,subscriptions=0.014}
 local function feature(name,fn,...)
     if busyFeatures[name] then return false end
     if failureUntil[name] and os.clock()<failureUntil[name] then return false end
     local started=os.clock() busyFeatures[name]=true state.activeFeatures[name]=started
     local ok,value=pcall(fn,...)
     busyFeatures[name]=nil state.activeFeatures[name]=nil
-    performance:cost(name,os.clock()-started)
+    local elapsed=os.clock()-started
+    performance:cost(name,elapsed)
+    if optionalAdapters[name] then
+        local count=slowCallCount[name] or 0
+        count=elapsed>(slowThreshold[name] or 0.018) and count+1 or math.max(0,count-1)
+        slowCallCount[name]=count
+        if count>=3 then
+            slowCallCount[name]=0
+            failureUntil[name]=os.clock()+8
+            state.statuses[name]="Temporarily paused · repeated slow calls"
+            telemetry:record("performance","adapter_quarantined",{name=name,elapsed_ms=elapsed*1000})
+            return ok,value
+        end
+    end
     if not ok then
         local n=(state.errors[name] or 0)+1 state.errors[name]=n
         if n<=2 then warn("[INK] "..name..": "..tostring(value)) end
@@ -197,16 +217,16 @@ local function startup()
     assists.previousRound=context.round
     on(Input.InputBegan,function(event)
         if not state.running then return end
-        sender:observe(event,"begin")
+        if not state.isolation then sender:observe(event,"begin") end
         if not sender.injecting then sender:setFocused(true) end
         if not Input:GetFocusedTextBox() then
             if event.KeyCode==Enum.KeyCode.RightShift then ui:SetOpen(not ui.open)
             elseif event.KeyCode==Enum.KeyCode.End then state.unload() return end
         end
-        if not sender.injecting and not sender.held.Q then assists:manual(event.KeyCode) end
+        if not state.isolation and not sender.injecting and not sender.held.Q then assists:manual(event.KeyCode) end
     end)
-    on(Input.InputChanged,function(event) sender:observe(event,"change") end)
-    on(Input.InputEnded,function(event) sender:observe(event,"end") end)
+    on(Input.InputChanged,function(event) if not state.isolation then sender:observe(event,"change") end end)
+    on(Input.InputEnded,function(event) if not state.isolation then sender:observe(event,"end") end end)
     on(Input.WindowFocusReleased,function() sender:setFocused(false) cookie:stop("Paused while window is unfocused") end)
     on(Input.WindowFocused,function() sender:setFocused(true) end)
     local subscribed=U.weak()
@@ -226,8 +246,8 @@ local function startup()
             end
         end
     end
-    subscribe()
-    on(player.CharacterAdded,function() task.defer(subscribe) end)
+    if not state.isolation then subscribe() end
+    on(player.CharacterAdded,function() if not state.isolation then task.defer(subscribe) end end)
     local teleportSaved=false
     on(player.OnTeleport,function(phase)
         if phase~=nil and phase~=Enum.TeleportState.Started then return end
@@ -243,17 +263,17 @@ local function startup()
         if state.running and env.VEXED_INK_HUB==state then performance.focused=sender.focused performance:frame(dt,config.performance) end
     end)
     on(Run.Heartbeat,function()
-        if not state.running or env.VEXED_INK_HUB~=state then return end
-        local lobby=context.round=="" and not context.started
+        if not state.running or env.VEXED_INK_HUB~=state or state.isolation then return end
+        local lobby=context:isLobby()
         if os.clock()-lastInputs<(lobby and 0.5 or 1/60) and not next(sender.held) then return end lastInputs=os.clock()
         local ok=feature("context",context.poll,context,true)
         if not ok then return end
         feature("input",sender.tick,sender)
         if ui.open and not Input.MouseIconEnabled then Input.MouseIconEnabled=true end
-        if context.round=="" and not context.started then
+        if context:isLobby() then
             if not state.lobbyPaused then
                 cookie:stop("Waiting for Dalgona") qte:Destroy()
-                feature("checks",checks.step,checks,context,config,false,ui.open)
+                -- No index/listener setup for idle lobby variants.
             end
             state.lobbyPaused=true
             return
@@ -270,13 +290,48 @@ local function startup()
         end
         if ui.open and not Input.MouseIconEnabled then Input.MouseIconEnabled=true end
     end)
-    local lastLobbyWork=-10
+    local lastLobbyWork,lastIndex=-10,-10
     on(Run.Heartbeat,function()
         if not state.running or env.VEXED_INK_HUB~=state then return end
         local now=os.clock()
-        if context.round=="" and not context.started then
+        -- Isolation tests intentionally have no assist, visual or server-event work.
+        -- They still maintain a minimal, externally recorded health and FPS heartbeat.
+        if state.isolation then
             if now-lastLobbyWork<1 then return end
             lastLobbyWork=now
+            feature("context",context.poll,context,true)
+            performance:report(false)
+            if now-lastFlight>=5 then lastFlight=now feature("recorder",flight.send,flight,false) end
+            if now-lastUi>=1 then
+                lastUi=now
+                ui:Update({performance="Isolation mode · no gameplay helpers",
+                    diagnostics="Recorder enabled for freeze comparison"},
+                    {round="Lobby",health="Read-only",qte="0 / 0 / 0",
+                     guidance="No automation or overlays",performance="Read-only FPS sampling",
+                     diagnostics="PC recorder / minimal activity",preferences=state.preferencesStatus},
+                    "ISOLATION TEST · Right Shift menu · End unload")
+            end
+            return
+        end
+        if context:isLobby() then
+            if now-lastLobbyWork<1 then return end
+            lastLobbyWork=now
+            visuals:suspend(true)
+            performance:report(false)
+            if now-lastFlight>=5 then lastFlight=now feature("recorder",flight.send,flight,false) end
+            if now-lastUi>=1 then
+                lastUi=now
+                feature("interface",function()
+                    ui:Update({performance="Lobby · optional helpers sleeping",
+                        diagnostics="PC recorder active",overlays="Paused in lobby"},
+                        {round="Lobby",health="Waiting for match",qte="0 / 0 / 0",
+                         guidance="Helpers start with the round",
+                         performance="No lobby world scans",diagnostics="PC recorder / periodic checkpoints",
+                         preferences=state.preferencesStatus},
+                        "Lobby · stable idle mode")
+                end)
+            end
+            return
         end
         if context.round~=lastRound then
             telemetry:record("round","changed",{round=context.round})
@@ -293,7 +348,9 @@ local function startup()
             lastPrepare=now
             feature("prepare",function() navigation:prepare(context,config) glass:prepare(context,config) end)
         end
-        if performance.level<2 then feature("indexing",function()
+        if performance.level<2 and now-lastIndex>=1/30 then
+            lastIndex=now
+            feature("indexing",function()
             local indexes={checks.index,checks.worldIndex,navigation.index,glass.index}
             for _=1,#indexes do
                 pumpCursor=pumpCursor%#indexes+1
@@ -371,7 +428,7 @@ local function startup()
     end)
     on(player.Idled,function(idleSeconds)
         state.idleEvents=(state.idleEvents or 0)+1
-        if not state.running or not config.antiidle or Input:GetFocusedTextBox() or qte.busy or cookie.holding or ui.open or not sender.focused then return end
+        if not state.running or state.isolation or not config.antiidle or Input:GetFocusedTextBox() or qte.busy or cookie.holding or ui.open or not sender.focused then return end
         local camera=World.CurrentCamera
         if not camera or camera.CameraType~=Enum.CameraType.Custom then return end
         if sender.held.Mouse2 then return end
@@ -398,12 +455,12 @@ local function startup()
         end)
     end)
     local queue=env.queue_on_teleport or queue_on_teleport or env.queueonteleport or queueonteleport
-    if type(queue)=="function" then
+    if type(queue)=="function" and not state.isolation then
         local source='if not game:IsLoaded() then game.Loaded:Wait() end; if game.GameId~=7008097940 then return end; local e=type(getgenv)=="function" and getgenv() or _G; local current=e.VEXED_INK_HUB; if type(current)=="table" and current.job==game.JobId and current.running~=true then return end; local ok,body=pcall(function() return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/ink-game-hub.lua?t="..tostring(os.time())) end); if ok and type(body)=="string" and #body<65536 then local f=loadstring(body); if f then pcall(f) end end'
         state.teleportContinuation=pcall(queue,source)
     end
-    telemetry:record("hub","started",{version=VERSION,teleport=state.teleportContinuation==true})
-    print("[VEXED INK BOOT] version="..VERSION.." status=running")
+    telemetry:record("hub","started",{version=VERSION,teleport=state.teleportContinuation==true,isolation=state.isolation})
+    print("[VEXED INK BOOT] version="..VERSION.." status=running mode="..(state.isolation and "isolation" or "normal"))
     flight:send(true,"startup")
 end
 local ok,reason=pcall(startup)
