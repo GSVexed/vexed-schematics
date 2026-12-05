@@ -723,7 +723,7 @@ function Checks:feedback(name,packet)
     end
 end
 function Checks:scan(context,config)
-    local active=(context.round=="TugOfWar" and config.tug) or (context.round=="Pentathlon" and config.pentathlon) or (context.round=="JumpRope" and (config.balance or config.jump))
+    local active=(context.round=="TugOfWar" and config.tug) or (context.round=="Pentathlon" and (config.pentathlon or config.ddakjiGuide)) or (context.round=="JumpRope" and (config.balance or config.jump))
     if self.pg~=context.pg or self.active~=active or not self.rootsAt or os.clock()-self.rootsAt>=0.5 then
         self.rootsAt=os.clock()
         self.pg=context.pg self.active=active
@@ -742,8 +742,8 @@ function Checks:recovery(context,enabled,busy)
     self.status.recovery=enabled and "Waiting for recovery check" or "Off"
     local gui=U.find(context.pg,"LunchboxRecoveryCheck")
     if not gui or not U.visible(gui,context.pg) then return end
-    self.sender:reserve("recovery",{"Space"},90,os.clock()+0.12)
     if not enabled or busy or not context.alive then return end
+    self.sender:reserve("recovery",{"Space"},90,os.clock()+0.12)
     local started,goal,id=gui:GetAttribute("StartsAt"),gui:GetAttribute("GoalAngle"),gui:GetAttribute("CheckId")
     if not U.finite(started) or not U.finite(goal) or not context.serverNow then self.status.recovery="Unsupported check timing" return end
     local state=self.states[gui]
@@ -802,6 +802,64 @@ function Checks:linear(node,owner,context,key,lower,upper)
     end
     return true
 end
+-- Non-invasive Ddakji guidance. Actual aim/throw remains native and manual.
+-- The game can change its bar structure; never infer success from an unknown GUI.
+function Checks:ddakji(context,enabled)
+    self.status.ddakjiGuide=enabled and "Waiting for Ddakji" or "Off"
+    local found
+    if enabled and context.round=="Pentathlon" then
+        for node in pairs(self.index.items) do
+            if node.Name=="DdakjiPowerBar" and node.Parent and U.visible(node,context.pg) then
+                found=node
+                break
+            end
+        end
+    end
+    if not found or not context.pg then
+        if self.ddakjiGui then self.ddakjiGui:Destroy() self.ddakjiGui=nil self.ddakjiLabel=nil end
+        return
+    end
+    local value
+    for _,name in ipairs({"Power","CurrentPower","Charge","Progress","Percentage"}) do
+        local n=found:GetAttribute(name)
+        if U.finite(n) then value=n>1 and n<=100 and n/100 or n break end
+    end
+    if not value then
+        for _,name in ipairs({"Fill","Progress","PowerFill","Bar","Meter"}) do
+            local child=U.find(found,name)
+            local size=U.get(child,"Size")
+            if size and size.X and U.finite(size.X.Scale) and size.X.Scale>=0 and size.X.Scale<=1 then
+                value=size.X.Scale break
+            end
+        end
+    end
+    if value and (value<0 or value>1) then value=nil end
+    local info=value and ("Power %.0f%% · aim slightly off-centre"):format(value*100)
+        or "Aim a little off-centre · favour yellow power"
+    self.status.ddakjiGuide="Ddakji · "..info
+    if not self.ddakjiGui then
+        local root=Instance.new("ScreenGui")
+        root.Name="VexedInkDdakjiGuide"
+        root.ResetOnSpawn=false
+        root.IgnoreGuiInset=false
+        root.DisplayOrder=123
+        root.Parent=context.pg
+        local caption=Instance.new("TextLabel")
+        caption.Name="Guide"
+        caption.Position=UDim2.fromScale(0.27,0.08)
+        caption.Size=UDim2.fromScale(0.46,0.045)
+        caption.BackgroundColor3=Color3.fromRGB(23,30,31)
+        caption.BackgroundTransparency=0.18
+        caption.TextColor3=Color3.fromRGB(230,229,196)
+        caption.TextStrokeTransparency=0.55
+        caption.Font=Enum.Font.GothamMedium
+        caption.TextSize=12
+        caption.Parent=root
+        self.ddakjiGui=root self.ddakjiLabel=caption
+    end
+    if self.ddakjiLabel then U.set(self.ddakjiLabel,"Text",self.status.ddakjiGuide) end
+end
+
 function Checks:step(context,config,busy,menuOpen)
     if context.round~="JumpRope" then self.balanceActive=nil self.balanceEnd=nil end
     self:scan(context,config)
@@ -813,6 +871,7 @@ function Checks:step(context,config,busy,menuOpen)
         end
     end
     self:recovery(context,config.recovery,busy)
+    self:ddakji(context,config.ddakjiGuide==true)
     self.status.tug=config.tug and "Waiting for Tug of War" or "Off"
     self.status.pentathlon=config.pentathlon and "Waiting for Pentathlon" or "Off"
     if not context.alive or busy or context.started and context.participant==false then return end
@@ -925,7 +984,7 @@ function Checks:worldPentathlon(context)
         self.status.pentathlon="Jegi · watching the kick window"
     end
 end
-function Checks:Destroy() self.index:Destroy() self.worldIndex:Destroy() for _,owner in ipairs({"tug","recovery","pentathlon"}) do self.sender:releaseOwner(owner) end self.states={} end
+function Checks:Destroy() if self.ddakjiGui then self.ddakjiGui:Destroy() self.ddakjiGui=nil end self.index:Destroy() self.worldIndex:Destroy() for _,owner in ipairs({"tug","recovery","pentathlon"}) do self.sender:releaseOwner(owner) end self.states={} end
 return Checks
 
 end)()
