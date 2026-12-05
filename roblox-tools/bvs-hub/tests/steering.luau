@@ -20,7 +20,7 @@ for _, hz in {30, 60, 120, 240} do
     local adapter = Steering.attach(binding, function() return profile end, function() return true end, function() return clock end)
     while position < 1 do clock += 1 / hz; env.Steering() end
     table.insert(times, clock)
-    assert(adapter.calls > 0 and kit.tune.MinSteer == 14)
+    assert(adapter.calls > 0 and kit.tune.MinSteer == 0 and kit.tune.SteerDecay == 330)
     profile.steering = false; adapter:refresh()
     assert(kit.tune.SteerSpeed == 0.03 and kit.tune.MinSteer == 0)
     profile.steering = true; clock += 1 / hz; env.Steering()
