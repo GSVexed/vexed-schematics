@@ -112,13 +112,14 @@ function Engine.start(host)
     function state:stop()
         if not self.running then return end
         self.running=false
-        leaveRound()
+        -- Cleanup must continue even if a game object was destroyed mid-match.
+        pcall(leaveRound)
         for _,con in ipairs(connections) do pcall(function() con:Disconnect() end) end
         connections={}
         for _,part in ipairs({qte,cookie,checks,assists,navigation,glass}) do
             pcall(function() part:Destroy() end)
         end
-        sender:Destroy()
+        pcall(function() sender:Destroy() end)
         if state.zoomApplied and player.CameraMaxZoomDistance==state.zoomApplied then
             player.CameraMaxZoomDistance=state.zoomBefore
         end
@@ -289,6 +290,7 @@ function Engine.start(host)
         end
         if now-lastPublish>=1 then
             lastPublish=now
+            state.mode=now<pauseUntil and "recovering" or "active"
             local held=0
             for _ in pairs(sender.held) do held+=1 end
             host.publish(now<pauseUntil and "recovering" or "active",
