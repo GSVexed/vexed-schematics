@@ -11,7 +11,7 @@ local Input=game:GetService("UserInputService")
 local player=Players.LocalPlayer
 if not player then warn("[VEXED INK V4] Missing player");return end
 local config={
- qte=true,cookie=true,breathing=true,tug=true,recovery=true,balance=true,pentathlon=true,
+ qte=true,cookie=true,breathing=true,tug=true,recovery=true,balance=true,pentathlon=true,ddakjiGuide=true,
  jump=false,redlight=false,players=0,glass=0,mingle=true,hns=true,roleColours=true,
  hnsNames=true,hnsFocus=0,guards=false,objectNames=true,threats=true,distance=700,
  zoom=false,fovEnabled=false,fov=85,antiidle=false,overlays=false,glassGuide=true,
@@ -118,6 +118,7 @@ local entries={
   {"recovery","Recovery","Lunchbox timing assistance"},
   {"balance","Rope Balance","Correct native balance prompts"},
   {"pentathlon","Pentathlon","Gonggi / Stone / Top / Jegi"},
+  {"ddakjiGuide","Ddakji Guide","Power meter guidance · aim remains manual"},
   {"jump","Rope Jump","Experimental prediction; default OFF"},
   {"redlight","Red Light Brake","Stop movement on signal; default OFF"}
  },
@@ -142,6 +143,29 @@ local entries={
  }
 }
 local activeTab="Assist"
+local function snapshot()
+ local info={version=VERSION,mode=state.mode,message=state.message,loaded=state.engine~=nil,
+  menuOpen=state.menuOpen,clock=os.clock(),settings={}}
+ for key,value in pairs(config) do if type(value)=="boolean" or type(value)=="number" then info.settings[key]=value end end
+ if state.engine and state.engine.running and type(state.engine.diagnostics)=="function" then
+  local ok,result=pcall(function() return state.engine:diagnostics() end)
+  if ok and type(result)=="table" then info.gameplay=result end
+ end
+ return info
+end
+function state.diagnostics() return snapshot() end
+local function applyPreset(mode)
+ if mode=="Minimal" then
+  for _,key in ipairs({"qte","cookie","breathing","tug","recovery","balance","pentathlon","jump","redlight","overlays","zoom","fovEnabled","antiidle","threats"}) do config[key]=false end
+  config.players=0 config.glass=0
+ elseif mode=="Balanced" then
+  config.qte=true config.cookie=true config.breathing=true config.tug=true config.recovery=true
+  config.balance=true config.pentathlon=true config.ddakjiGuide=true
+  config.jump=false config.redlight=false config.overlays=false config.players=0 config.glass=0
+  config.zoom=false config.fovEnabled=false config.antiidle=false
+ end
+ env.VEXED_INK_V4_PREFS=table.clone(config)
+end
 local function drawTab(name)
  if not content then return end
  activeTab=name
@@ -151,6 +175,41 @@ local function drawTab(name)
   if child:IsA("Frame") or child:IsA("TextButton") then child:Destroy() end
  end
  local chosen=entries[name] or {}
+ if name=="Diagnostics" then
+  local info=snapshot()
+  local rows={
+   {"STATUS",info.mode.." · "..info.message},
+   {"ENGINE",info.loaded and "Gameplay module active" or "SAFE · No gameplay module loaded"},
+   {"CURRENT ROUND",info.gameplay and tostring(info.gameplay.round) or "Not monitored in SAFE mode"},
+   {"FRAME COST",info.gameplay and tostring(math.floor((info.gameplay.maxFrameMs or 0)*10+0.5)/10).." ms worst" or "No frame callback"},
+   {"SCHEDULER",info.gameplay and tostring(info.gameplay.ticks or 0).." ticks" or "Inactive"},
+   {"INPUT STATUS",info.gameplay and tostring(info.gameplay.input or "Normal") or "No injected input"},
+  }
+  local function addButton(txt,fn,index)
+   local b=new("TextButton",content,{Text=txt,LayoutOrder=index,Size=UDim2.new(1,-10,0,32),
+    BackgroundColor3=C.surface,TextColor3=C.white,Font=Enum.Font.GothamMedium,
+    TextSize=11,BorderSizePixel=0,AutoButtonColor=false})
+   corners(b,6)
+   rowConnections[#rowConnections+1]=b.MouseButton1Click:Connect(fn)
+  end
+  for i,pair in ipairs(rows) do
+   local f=new("Frame",content,{LayoutOrder=i,Size=UDim2.new(1,-10,0,43),BackgroundColor3=C.panel,BorderSizePixel=0})
+   corners(f,6)
+   label(f,pair[1],{11,5},{388,14},9,C.muted)
+   label(f,pair[2],{11,21},{389,17},11,C.white)
+  end
+  addButton("REFRESH SESSION STATUS",function() drawTab("Diagnostics") end,50)
+  addButton("COPY DIAGNOSTICS · ON DEMAND",function()
+   local fn=env.setclipboard or setclipboard
+   if type(fn)=="function" then
+    local ok,body=pcall(function()return game:GetService("HttpService"):JSONEncode(snapshot()) end)
+    if ok and type(body)=="string" and #body<8192 then pcall(fn,body) end
+   end
+  end,51)
+  addButton("APPLY BALANCED ASSISTS PRESET",function() applyPreset("Balanced");drawTab("Diagnostics") end,52)
+  addButton("APPLY MINIMAL PERFORMANCE PRESET",function() applyPreset("Minimal");drawTab("Diagnostics") end,53)
+  addButton("UNLOAD GAMEPLAY NOW",function() state.disable();drawTab("Diagnostics") end,54)
+ else
  for index,item in ipairs(chosen) do
   local key,title,description,options=item[1],item[2],item[3],item[4]
   local frame=new("Frame",content,{Name=key,Size=UDim2.new(1,-10,0,62),
@@ -175,6 +234,7 @@ local function drawTab(name)
    update()
   end)
   update()
+ end
  end
  for tab,control in pairs(tabButtons or {}) do
   control.BackgroundColor3=(tab==name) and C.mint or C.surface
@@ -207,9 +267,9 @@ local function buildUI()
   if state.engine then state.disable() else state.enable() end
  end)
  tabButtons={}
- for i,tab in ipairs({"Assist","World","System"}) do
-  local b=new("TextButton",window,{Text=tab,Size=UDim2.fromOffset(134,30),
-   Position=UDim2.fromOffset(20+(i-1)*141,188),BackgroundColor3=C.surface,
+ for i,tab in ipairs({"Assist","World","System","Diagnostics"}) do
+  local b=new("TextButton",window,{Text=tab,Size=UDim2.fromOffset(97,30),
+   Position=UDim2.fromOffset(20+(i-1)*104,188),BackgroundColor3=C.surface,
    TextColor3=C.white,Font=Enum.Font.GothamMedium,TextSize=11,BorderSizePixel=0,
    AutoButtonColor=false})
   corners(b,6)
@@ -228,6 +288,9 @@ end
 function state.setMenu(value)
  if not state.alive then return end
  if value then buildUI() end
+ if value and state.engine and type(state.engine.pauseInput)=="function" then
+  pcall(function() state.engine:pauseInput() end)
+ end
  open=value
  state.menuOpen=value
  if window then window.Visible=value end
