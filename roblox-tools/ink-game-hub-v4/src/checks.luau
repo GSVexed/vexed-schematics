@@ -36,7 +36,7 @@ function Checks:scan(context,config)
         end end
         self.index:setRoots(roots)
     end
-    local effects=active and context.round=="Pentathlon" and U.find(context.world,"Effects") or nil
+    local effects=active and context.round=="Pentathlon" and config.pentathlon and U.find(context.world,"Effects") or nil
     self.worldIndex:setRoots(effects and {effects} or {})
     self.characterName=context.character and context.character.Name
     if not self.externalPump then self.index:step(64,0.0004) self.worldIndex:step(48,0.0003) end
