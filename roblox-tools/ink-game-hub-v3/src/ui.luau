@@ -95,7 +95,7 @@ function UI.new(parent,input,world,config,callbacks,version)
         local b=make("TextButton",panel,{Text=title,Size=UDim2.new(1,0,0,34),BackgroundColor3=C.panel,TextColor3=colour or C.text,
             Font=Enum.Font.GothamMedium,TextSize=11,BorderSizePixel=0,AutoButtonColor=false}) round(b,7) on(b.MouseButton1Click,fn)
     end
-    utility(panels.Session,"Save diagnostics now",callbacks.export)
+    utility(panels.Session,"Save diagnostics (lobby)",callbacks.export)
     row(panels.Settings,"zoom","Extended zoom","Keeps the wider view through camera changes.")
     row(panels.Settings,"fovEnabled","Custom field of view","Yields to scripted cameras and cookie scenes.")
     utility(panels.Settings,"Field of view −5°",function() callbacks.change("fov",math.max(60,config.fov-5)) end)
@@ -109,7 +109,9 @@ function UI.new(parent,input,world,config,callbacks,version)
     row(panels.Settings,"antiidle","Anti-idle","Pauses during focused input and interactions.")
     row(panels.Settings,"compact","Compact round display","A small status line while the menu is closed.")
     row(panels.Settings,"performance","Automatic load reduction","Pauses optional visuals after a severe frame stall.")
-    row(panels.Settings,"diagnostics","Local diagnostics","Memory record; save manually or on lobby return.")
+    row(panels.Settings,"diagnostics","Local diagnostics","Memory record; save manually in the lobby.")
+    utility(panels.Settings,"Save preferences (lobby)",callbacks.save)
+    card(panels.Settings,"PREFERENCE SAVING","preferences")
     utility(panels.Settings,"Reset preferences",function() callbacks.reset() self:Refresh() self:Resize() end)
     utility(panels.Settings,"Unload hub · End",callbacks.unload,C.danger)
     make("Frame",frame,{Position=UDim2.fromOffset(20,508),Size=UDim2.fromOffset(460,1),BackgroundColor3=C.line,BorderSizePixel=0})
@@ -131,7 +133,7 @@ function UI.new(parent,input,world,config,callbacks,version)
         if self.open then for key,row in pairs(self.rows) do
             if row.panel.Visible then U.set(row.status,"Text",statuses[key] or (config[key]==false or config[key]==0) and "Off" or "Preference enabled") end
         end end
-        if self.open and panels.Session.Visible then for key,value in pairs(metrics) do if self.labels[key] then U.set(self.labels[key],"Text",tostring(value)) end end end
+        if self.open and (panels.Session.Visible or panels.Settings.Visible) then for key,value in pairs(metrics) do if self.labels[key] then U.set(self.labels[key],"Text",tostring(value)) end end end
         self.inMatch=metrics.round~=nil and metrics.round~="Lobby"
         U.set(compact,"Visible",not self.open and config.compact and self.inMatch)
         U.set(compactRound,"Text","INK / "..tostring(metrics.round or "Lobby"):upper())

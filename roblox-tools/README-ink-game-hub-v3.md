@@ -1,4 +1,4 @@
-# Vexed Ink hub v3.1.1
+# Vexed Ink hub v3.1.2
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/ink-game-hub.lua"))()
@@ -8,6 +8,16 @@ Run once in the lobby. **Right Shift** toggles the menu. **End** unloads. Close 
 
 Compilation and the offline regression suite pass. The new round adapters still need their first normal-match validation. Mock tests establish implemented behavior, not successful server acceptance in every mode or update.
 
+## V3.1.2 file-save retry fix
+
+A failed preference write previously left the dirty flag set and retried on every eligible lobby Heartbeat. The retained v3.1.1 regression reproduces 150 failed writes in four seconds after one menu drag. This establishes an uncontrolled retry defect; it does not establish the cause of every live application hang.
+
+Preferences now apply immediately in memory. **Settings → Save preferences (lobby)** is the only preference writer. A manual attempt has an overlap guard and a 30-second cooldown, and failure leaves changes active without scheduling retries. A header click without movement no longer marks settings dirty. To retain changes after closing Roblox, save them explicitly in the lobby.
+
+There are no automatic executor file writes from frame callbacks, lobby return, teleport or unload. Diagnostics remain bounded in memory and save only through **Session → Save diagnostics (lobby)**, also limited to one manual attempt per 30 seconds. Unsaved history can be lost when a client closes or teleports. Existing saved settings and recent valid diagnostic files can still be read at startup. Explicit saves still depend on the executor's filesystem implementation.
+
+The regression covers the failed-writer case, edits, round changes, teleport, lobby return, emergency unload, a later successful manual retry and reentrant save attempts. The bootstrap uses protocol 1.2 and a minimum/fallback release of v3.1.2.
+
 ## V3.1.1 delayed-input fix
 
 The old anti-idle handler used `VirtualUser:CaptureController()` and a separate right-button down/delayed-up pair. That pair bypassed the hub's input ownership, unload cleanup and release retry handling. A transient key-up exception was swallowed, leaving an untracked button held. A regression fixture reproduces that defect in the retained v3.1.0 bundle.
@@ -16,7 +26,7 @@ The replacement sends a short, owned right-button pulse through the normal input
 
 Startup emits one `[VEXED INK BOOT]` version marker. With diagnostics enabled, anti-idle emits small `[VEXED INK TRACE]` begin/outcome markers for post-hang correlation. They contain no names, chat, credentials or native game code. In-memory decision events remain bounded.
 
-The owned autoexec bootstrap keeps its v1 ownership header and moves to protocol 1.1. It cache-busts the stable-alias request and checks the declared release before executing it. A stale alias falls back directly to the known v3.1.1 core, without first running the old alias. It still makes zero requests in other universes, suppresses duplicate invocations within a job and resumes on a new job. Installation replaces only the recognized owned Ink autoexec file and preserves backups.
+The owned autoexec bootstrap keeps its v1 ownership header. It cache-busts the stable-alias request and checks the declared release before executing it. A stale alias falls back directly to the known minimum release, without first running the old alias. It still makes zero requests in other universes, suppresses duplicate invocations within a job and resumes on a new job. Installation replaces only the recognized owned Ink autoexec file and preserves backups.
 
 ## V3.1 stability changes (4 December 2026)
 
@@ -26,7 +36,7 @@ The owned autoexec bootstrap keeps its v1 ownership header and moves to protocol
 - Player outlines are suppressed in the lobby. Normal rounds default to 12 nearest players, with at most six nearby name tags. The menu adjusts the player budget from 4 to 24. Reduced mode uses up to four players. Glass visuals are bounded to 18 nearby tiles, prioritizing the next classified tile; HNS doors are bounded to eight. Mingle uses small labels instead of highlighting entire room models. Classifications and compact guidance remain available when optional overlays pause.
 - QTE holders are maintained through child events instead of enumerating the whole ImpactFrames root on every poll. Timing adapters use a small visible-control cache. Rope balance uses the existing bounded UI index. Index compaction shares the normal work/time budget.
 - Native focus probing happens once at startup; window focus/input events maintain it afterward. The native focus function is no longer polled from the frame loop.
-- Decisions stay in a bounded 600-event memory log. There are no periodic diagnostic file writes during play or idle lobby frames. Checkpoints are saved on teleport start, after returning to the lobby, or through **Save diagnostics now**. OFF stops collection. Abrupt process termination can lose the unsaved interval.
+- Decisions stay in a bounded 600-event memory log. As of v3.1.2, checkpoints save only through **Save diagnostics (lobby)**. OFF stops collection. Client closure or teleport can lose an unsaved interval.
 - A yielding file write cannot overlap another diagnostic flush, and events recorded during it remain dirty for the next save. End unload skips diagnostic encoding/file output so it can release input and remove the hub promptly.
 - Finished owned collectors release their retained global reference. Bootstrap references move to the current hub; unrelated scripts are untouched. No forced garbage collection or whole-heap inspection runs.
 - The bundle compiles once and no longer writes/loads a second cached core file. Teleport continuation requests the stable Ink-only release in the new client, avoiding a permanently stale local queued copy. Startup/unload do not write a cached core or continuation marker. A queued copy checks the current job in memory before doing any work. Network access is needed for the next-client update.
@@ -52,7 +62,7 @@ These changes reduce this hub's work. They do not establish that every stall com
 | Glass | Explicit replicated evidence, amber unknown/modifier outlines and numbered next-row guidance when grounded evidence is available. |
 | Combat awareness | Nearby-player guidance in relevant rounds and cooldowns from native item attributes. No automatic dodge/block or damage prediction is claimed. |
 | Camera | Zoom and optional FOV yield to scripted cameras, including cookie scenes. Restores values still owned by the hub on unload. |
-| Display | Draggable/scalable menu, saved position, per-feature statuses, compact round display, local preferences and explicit OFF controls. |
+| Display | Draggable/scalable menu, manually saved position/preferences, per-feature statuses, compact round display and explicit OFF controls. |
 | Anti-idle | Owned right-button pulse with release retries; pauses during typing, interactions, menu use, loss of focus and scripted cameras. |
 
 Predictive rope jumping and the reactive red-light brake are **OFF by default**. Rope prediction extrapolates a recognized native part and only acts while grounded in the native rope zone; collision prediction is experimental. The brake holds movement input after red, which does not establish that momentum, knockback or server movement checks have stopped.
@@ -67,15 +77,15 @@ The universe guard is `7008097940`; other games return before initialization/fil
 
 ## Normal-match diagnostics
 
-Diagnostics default ON and save `VEXED_INK_DIAGNOSTICS_v2.json` plus a previous valid `.backup.json` checkpoint. They are bounded to 600 decision/result events and eight small active-minigame snapshots, including round/life changes, timing, attempted input, observed outcomes and errors. Chat and text boxes are excluded. No executor connection token, in-game decompilation or automatic network upload is involved.
+Diagnostics default ON in memory. A manual lobby save writes `VEXED_INK_DIAGNOSTICS_v2.json` plus a previous valid `.backup.json` checkpoint. They are bounded to 600 decision/result events and eight small active-minigame snapshots, including round/life changes, timing, attempted input, observed outcomes and errors. Chat and text boxes are excluded. No executor connection token, in-game decompilation or automatic network upload is involved.
 
-Recent history carries across teleport segments, so returning to the lobby does not immediately erase the match. OFF stops new recording/writes. Input counts remain distinct from wins. The separate bytecode collector remains available for a deliberate later investigation. A running copy is stopped at v3 startup to avoid concurrent broad recording during play.
+Recent valid, manually saved history can be recovered in a new client. Unsaved history stays within the current client. OFF stops new recording/writes. Input counts remain distinct from wins. The separate bytecode collector remains available for a deliberate later investigation. A running copy is stopped at v3 startup to avoid concurrent broad recording during play.
 
 ## Validation
 
 ```bash
 python roblox-tools/ink-game-hub-v3/build.py
-luau-compile roblox-tools/ink-game-hub-v3.1.1.lua >/dev/null
+luau-compile roblox-tools/ink-game-hub-v3.1.2.lua >/dev/null
 python roblox-tools/ink-game-hub-v3/tests/run_tests.py --luau /path/to/luau
 ```
 

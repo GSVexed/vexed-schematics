@@ -31,7 +31,7 @@ k.services.Workspace.CurrentCamera=nil h.unload()
 assert(not k.mouse2Down and not h.sender.held.Mouse2,"Camera loss/unload left the anti-idle mouse button held")
 k:advance(0.1)
 assert(not k.mouse2Down and legacyCalls==0)
-local banner=0 for _,line in ipairs(k.prints or {}) do if line:find("[VEXED INK BOOT] version=3.1.1",1,true) then banner+=1 end end
+local banner=0 for _,line in ipairs(k.prints or {}) do if line:find("[VEXED INK BOOT] version=3.1.2",1,true) then banner+=1 end end
 assert(banner==1,"Startup version could not be verified unambiguously")
 print("PASS: delayed idle event, tracked right-button lease/release, duplicate suppression, physical holds, focus/typing/menu gates, camera loss and unload before timer; legacy capture never invoked.")
 local f=fixture()

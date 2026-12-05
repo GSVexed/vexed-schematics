@@ -1,6 +1,6 @@
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="3.1.1"
+local VERSION="3.1.2"
 local env=type(getgenv)=="function" and getgenv() or _G
 local old=env.VEXED_INK_HUB
 if type(old)=="table" and old.running then
@@ -102,12 +102,37 @@ local function menu(open)
         if Input.MouseIconEnabled==true then Input.MouseIconEnabled=oldMouseIcon end oldMouseIcon=nil
     end
 end
-local preferencesDirty,saveAfter=false,0
-local function save() preferencesDirty=true saveAfter=os.clock()+1.5 end
+local preferencesDirty,preferencesBusy,preferencesRevision,nextPreferencesSave=false,false,0,0
+state.preferencesStatus="Changes apply immediately · save manually in lobby"
+local function save()
+    preferencesDirty=true preferencesRevision+=1
+    state.preferencesStatus="Unsaved changes · use Save preferences"
+end
+-- Executor disk I/O is never entered by a frame, teleport or lobby-return callback.
+-- A failure previously kept preferencesDirty set and retried the native writer every frame.
 local function flushPreferences()
-    if not preferencesDirty or type(write)~="function" then return end
-    state.preferencesSaved=pcall(function() write("VEXED_INK_SETTINGS_v3.json",Http:JSONEncode(config)) end)
-    if state.preferencesSaved then preferencesDirty=false end
+    if not state.running or preferencesBusy or not preferencesDirty then return false end
+    context:poll()
+    if context.round~="" or context.started then state.preferencesStatus="Save preferences after returning to lobby" return false end
+    if os.clock()<nextPreferencesSave then return false end
+    if type(write)~="function" then state.preferencesStatus="File saving unavailable · changes remain active" return false end
+    preferencesBusy=true nextPreferencesSave=os.clock()+30
+    local revision=preferencesRevision
+    if config.diagnostics then print("[VEXED INK TRACE] preferences_save_begin") end
+    local ok=pcall(function() write("VEXED_INK_SETTINGS_v3.json",Http:JSONEncode(config)) end)
+    preferencesBusy=false state.preferencesSaved=ok
+    if ok and revision==preferencesRevision then preferencesDirty=false end
+    state.preferencesStatus=ok and (preferencesDirty and "New changes remain unsaved" or "Preferences saved") or "Save failed · changes remain active · retry later"
+    if config.diagnostics then print("[VEXED INK TRACE] preferences_save_"..(ok and "complete" or "failed")) end
+    return ok
+end
+local nextDiagnosticSave=0
+local function exportDiagnostics()
+    if not state.running or os.clock()<nextDiagnosticSave then return end
+    context:poll()
+    if context.round~="" or context.started then return end
+    nextDiagnosticSave=os.clock()+30
+    task.defer(function() telemetry:flush(true) end)
 end
 local function on(signal,fn)
     local c=signal:Connect(fn) state.connections[#state.connections+1]=c return c
@@ -163,9 +188,9 @@ local function startup()
             if value==false or value==0 then sender:releaseOwner(key) end
             telemetry:record(key,"setting_changed",{enabled=value}) save()
         end,
-        location=function(x,y) config.uiX=x config.uiY=y save() end,
+        location=function(x,y) if config.uiX~=x or config.uiY~=y then config.uiX=x config.uiY=y save() end end,
         reset=function() for k,v in pairs(defaults) do config[k]=v end restoreCamera() save() end,
-        open=menu,unload=state.unload,export=function() task.defer(function() telemetry:flush(true) end) end,
+        open=menu,unload=state.unload,save=flushPreferences,export=exportDiagnostics,
     },VERSION)
     if old and old.ui then ui:SetOpen(old.ui.open==true) elseif context.started and context.round~="" then ui:SetOpen(false) end
     state.ui=ui state.sender=sender state.telemetry=telemetry state.context=context state.performance=performance state.glass=glass
@@ -212,7 +237,6 @@ local function startup()
         if phase~=nil and phase~=Enum.TeleportState.Started then return end
         if state.running and not teleportSaved then
             teleportSaved=true telemetry:record("hub","teleport_checkpoint",{})
-            task.defer(function() flushPreferences() telemetry:flush(true) end)
         end
     end)
     local lastAssist,lastWorld,lastCamera,lastRemote,lastUi,lastRound=0,0,0,-10,0,nil
@@ -238,13 +262,11 @@ local function startup()
         end
         if ui.open and not Input.MouseIconEnabled then Input.MouseIconEnabled=true end
     end)
-    local lobbyCheckpoint
     on(Run.Heartbeat,function()
         if not state.running or env.VEXED_INK_HUB~=state then return end
         local now=os.clock()
         if context.round~=lastRound then
             telemetry:record("round","changed",{round=context.round})
-            if lastRound and lastRound~="" and context.round=="" then lobbyCheckpoint=now+3 end
             lastRound=context.round
         end
         visuals:suspend(config.overlays==false or performance.level==2)
@@ -299,12 +321,6 @@ local function startup()
         if now-lastRemote>=3 then lastRemote=now feature("subscriptions",subscribe) end
         telemetry.enabled=config.diagnostics
         performance:report(false)
-        if context.round=="" and performance.level==0 and not qte.busy and not cookie.holding then
-            if preferencesDirty and now>=saveAfter then feature("preferences",flushPreferences) end
-            if lobbyCheckpoint and now>=lobbyCheckpoint then
-                lobbyCheckpoint=nil task.defer(function() telemetry:flush(true) end)
-            end
-        end
         if now-lastUi>=0.4 and (ui.open or context.round~="") then
             lastUi=now
             feature("interface",function()
@@ -318,7 +334,7 @@ local function startup()
                 statuses.overlays=config.overlays==false and "Paused manually" or statuses.performance
                 statuses.players=("Up to %d nearest · %d studs · game rounds only"):format(visuals.limit or config.visualLimit,config.distance)
                 statuses.zoom="Restores owned changes on unload" statuses.fovEnabled=tostring(config.fov).."° · yields to scripted cameras"
-                statuses.diagnostics=config.diagnostics and "Memory record · save on lobby return or manually" or "Off"
+                statuses.diagnostics=config.diagnostics and "Memory record · save manually in lobby" or "Off"
                 local guidance
                 if context.round=="GlassBridge" then guidance=glass.status
                 elseif context.round=="Mingle" then guidance=navigation.status.mingle
@@ -334,7 +350,7 @@ local function startup()
                     health=("%s HP / %d alive"):format(context.humanoid and math.floor(context.humanoid.Health) or "—",context:count()),
                     qte=("%d / %d / %d"):format(qte.inputs,qte.passes,qte.failures),guidance=qte.busy and qte.status or guidance or "No immediate guidance",
                     performance=performance.current.fps>0 and ("%.0f FPS · p95 ≤%.0f ms · hub %.2f ms/frame"):format(performance.current.fps,math.ceil(performance.current.p95ms),performance.current.hubMeanMs) or "Collecting frame timings…",
-                    diagnostics=(telemetry.storage or "Recording in memory").." · live verification pending"},status)
+                    diagnostics=telemetry.storage or "Recording in memory · save manually in lobby",preferences=state.preferencesStatus},status)
                 state.status=status state.inputs=qte.inputs
             end)
         end

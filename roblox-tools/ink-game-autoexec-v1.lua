@@ -1,10 +1,10 @@
 -- Vexed Ink Game bootstrap v1 (owned autoexec file).
--- Protocol 1.1: fresh stable channel, minimum-version check and known-release fallback.
+-- Protocol 1.2: fresh stable channel, minimum-version check and known-release fallback.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 7008097940 then return end
 local env=type(getgenv)=="function" and getgenv() or _G
-local PROTOCOL="1.1.0"
-local MINIMUM="3.1.1"
+local PROTOCOL="1.2.0"
+local MINIMUM="3.1.2"
 local function version(value)
     if type(value)~="string" then return -1 end
     local a,b,c=value:match("^(%d+)%.(%d+)%.(%d+)")
