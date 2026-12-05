@@ -25,7 +25,7 @@ if type(prior)=="table" then
 end
 -- Configuration is kept in memory only while the current Roblox client is alive.
 local state={version=VERSION,alive=true,mode="SAFE",message="No gameplay code loaded",settings=config,
- running=true,engine=nil,menuOpen=false,busy=false}
+ running=true,engine=nil,menuOpen=false,busy=false,loadGeneration=0}
 env.VEXED_INK_V4=state
 local gui,window,content,summary,button,modeText,tabButtons
 local open=false
@@ -72,19 +72,24 @@ function state.publish(mode,message)
   modeText.Text="INK v4 / "..state.mode
   modeText.TextColor3=state.mode=="SAFE" and C.mint or state.mode=="ACTIVE" and C.orange or C.muted
  end
- if button then button.Text=state.engine and "UNLOAD GAMEPLAY HELPERS" or state.busy and "LOADING PLUGINS..." or "ACTIVATE HELPERS" end
+ if button then button.Text=state.engine and "UNLOAD GAMEPLAY HELPERS" or state.busy and "CANCEL LOADING" or "ACTIVATE HELPERS" end
 end
 function state.disable()
+ state.loadGeneration+=1
+ state.busy=false
  disable()
  state.publish("safe",state.message)
 end
 function state.enable()
  if not state.alive or state.busy or (state.engine and state.engine.running) then return false end
+ state.loadGeneration+=1
+ local token=state.loadGeneration
  state.busy=true
  state.publish("loading","Downloading optional gameplay code after explicit activation")
  task.spawn(function()
-  if not state.alive then state.busy=false return end
+  if not state.alive or token~=state.loadGeneration then return end
   local ok,source=pcall(function() return game:HttpGet(FEATURE_URL) end)
+  if not state.alive or token~=state.loadGeneration then return end
   if not ok or type(source)~="string" or #source<50000 or #source>180000
     or not source:find("-- Vexed Ink v4 feature package",1,true) then
    state.busy=false state.publish("safe","Feature package unavailable · SAFE mode retained") return
@@ -97,9 +102,10 @@ function state.enable()
   if not compiled or type(plugin)~="table" or type(plugin.start)~="function" then
    state.busy=false state.publish("safe","Feature package rejected · SAFE mode retained") return
   end
+  if not state.alive or token~=state.loadGeneration then return end
   local started,engine=pcall(plugin.start,state)
   state.busy=false
-  if started and type(engine)=="table" and engine.running and state.alive then
+  if started and type(engine)=="table" and engine.running and state.alive and token==state.loadGeneration then
    state.engine=engine
    state.publish("active","Gameplay modules running with adaptive budgets")
   else
@@ -292,7 +298,7 @@ local function buildUI()
   Font=Enum.Font.GothamBold,TextSize=12,BorderSizePixel=0,AutoButtonColor=false})
  corners(button,8)
  on(button.MouseButton1Click,function()
-  if state.busy then return end
+  if state.busy then state.disable() return end
   if state.engine then state.disable() else state.enable() end
  end)
  tabButtons={}
