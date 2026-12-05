@@ -41,8 +41,10 @@ function Drivetrain.new(wheels, layout)
     end
     function api:step(p, sample, dt)
         self:read()
-        local eligible = p.acceleration and sample.driver and sample.grounded and sample.engine and not sample.blocked
-            and not sample.park and sample.up >= 0.65 and sample.gear > 0 and sample.brake < 0.05
+        local eligible = p.acceleration and sample.driver and sample.grounded and sample.engine
+            and not sample.blocked and not sample.unstable and not sample.park
+            and sample.up >= 0.82 and sample.gear > 0 and sample.brake < 0.05
+            and sample.throttle > 0.1 and sample.forward >= -0.5 and math.abs(sample.yaw) < 0.9
         if not eligible or not self.nativeMph then self:restore(); return end
         local target = Core.speedTarget(self.nativeMph, p)
         local desired = target / self.nativeMph
