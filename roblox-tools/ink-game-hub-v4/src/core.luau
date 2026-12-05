@@ -22,6 +22,23 @@ if type(prior)=="table" then
   if type(prior[k])==type(v) and (type(v)~="number" or prior[k]==prior[k]) then config[k]=prior[k] end
  end
 end
+-- Reject stale, corrupt or extreme preferences before any UI or gameplay work.
+-- Numbers from an old client must never be allowed to break native properties.
+local function limit(key,minValue,maxValue,integer)
+ local value=config[key]
+ if type(value)~="number" or value~=value or value==math.huge or value==-math.huge then
+  value=minValue
+ end
+ value=math.clamp(value,minValue,maxValue)
+ config[key]=integer and math.floor(value+0.5) or value
+end
+limit("players",0,2,true)
+limit("glass",0,2,true)
+limit("hnsFocus",0,1,true)
+limit("fov",60,110,false)
+limit("distance",100,2000,false)
+limit("visualLimit",4,24,true)
+limit("fearTarget",2,20,false)
 -- Configuration is kept in memory only while the current Roblox client is alive.
 local state={version=VERSION,alive=true,mode="SAFE",message="No gameplay code loaded",settings=config,
  running=true,engine=nil,menuOpen=false,busy=false,loadGeneration=0}
@@ -252,7 +269,7 @@ local function buildUI()
  if not parent then return end
  gui=new("ScreenGui",parent,{Name="VexedInkV4Safe",ResetOnSpawn=false,
   IgnoreGuiInset=true,DisplayOrder=124,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
- window=new("Frame",gui,{Name="Window",Size=UDim2.fromOffset(455,555),
+ window=new("Frame",gui,{Name="Window",Active=true,Size=UDim2.fromOffset(455,555),
   Position=UDim2.fromOffset(44,105),BackgroundColor3=C.base,BorderSizePixel=0})
  corners(window,14)
  new("UIStroke",window,{Color=C.stroke,Thickness=1})
