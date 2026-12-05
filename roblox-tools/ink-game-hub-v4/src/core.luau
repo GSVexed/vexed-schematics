@@ -10,7 +10,7 @@ local Input=game:GetService("UserInputService")
 local player=Players.LocalPlayer
 if not player then warn("[VEXED INK V4] Missing player");return end
 local config={
- qte=true,cookie=true,breathing=true,tug=true,recovery=true,balance=true,pentathlon=true,
+ qte=true,cookie=true,breathing=true,tug=true,recovery=true,balance=true,pentathlon=true,ddakjiGuide=true,
  jump=false,redlight=false,players=0,glass=0,mingle=true,hns=true,roleColours=true,
  hnsNames=true,hnsFocus=0,guards=false,objectNames=true,threats=true,distance=700,
  zoom=false,fovEnabled=false,fov=85,antiidle=false,overlays=false,glassGuide=true,
@@ -117,6 +117,7 @@ local entries={
   {"recovery","Recovery","Lunchbox timing assistance"},
   {"balance","Rope Balance","Correct native balance prompts"},
   {"pentathlon","Pentathlon","Gonggi / Stone / Top / Jegi"},
+  {"ddakjiGuide","Ddakji Guide","Power meter guidance · aim remains manual"},
   {"jump","Rope Jump","Experimental prediction; default OFF"},
   {"redlight","Red Light Brake","Stop movement on signal; default OFF"}
  },
@@ -141,6 +142,29 @@ local entries={
  }
 }
 local activeTab="Assist"
+local function snapshot()
+ local info={version=VERSION,mode=state.mode,message=state.message,loaded=state.engine~=nil,
+  menuOpen=state.menuOpen,clock=os.clock(),settings={}}
+ for key,value in pairs(config) do if type(value)=="boolean" or type(value)=="number" then info.settings[key]=value end end
+ if state.engine and state.engine.running and type(state.engine.diagnostics)=="function" then
+  local ok,result=pcall(function() return state.engine:diagnostics() end)
+  if ok and type(result)=="table" then info.gameplay=result end
+ end
+ return info
+end
+function state.diagnostics() return snapshot() end
+local function applyPreset(mode)
+ if mode=="Minimal" then
+  for _,key in ipairs({"qte","cookie","breathing","tug","recovery","balance","pentathlon","jump","redlight","overlays","zoom","fovEnabled","antiidle","threats"}) do config[key]=false end
+  config.players=0 config.glass=0
+ elseif mode=="Balanced" then
+  config.qte=true config.cookie=true config.breathing=true config.tug=true config.recovery=true
+  config.balance=true config.pentathlon=true config.ddakjiGuide=true
+  config.jump=false config.redlight=false config.overlays=false config.players=0 config.glass=0
+  config.zoom=false config.fovEnabled=false config.antiidle=false
+ end
+ env.VEXED_INK_V4_PREFS=table.clone(config)
+end
 local function drawTab(name)
  if not content then return end
  activeTab=name
@@ -206,9 +230,9 @@ local function buildUI()
   if state.engine then state.disable() else state.enable() end
  end)
  tabButtons={}
- for i,tab in ipairs({"Assist","World","System"}) do
-  local b=new("TextButton",window,{Text=tab,Size=UDim2.fromOffset(134,30),
-   Position=UDim2.fromOffset(20+(i-1)*141,188),BackgroundColor3=C.surface,
+ for i,tab in ipairs({"Assist","World","System","Diagnostics"}) do
+  local b=new("TextButton",window,{Text=tab,Size=UDim2.fromOffset(97,30),
+   Position=UDim2.fromOffset(20+(i-1)*104,188),BackgroundColor3=C.surface,
    TextColor3=C.white,Font=Enum.Font.GothamMedium,TextSize=11,BorderSizePixel=0,
    AutoButtonColor=false})
   corners(b,6)
@@ -227,6 +251,9 @@ end
 function state.setMenu(value)
  if not state.alive then return end
  if value then buildUI() end
+ if value and state.engine and type(state.engine.pauseInput)=="function" then
+  pcall(function() state.engine:pauseInput() end)
+ end
  open=value
  state.menuOpen=value
  if window then window.Visible=value end
