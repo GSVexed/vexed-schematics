@@ -42,7 +42,7 @@ function Engine.start(host)
     local glass=Glass.new(World)
     local visuals=nil
     local state={running=true,started=os.clock(),mode="idle",round="Lobby",events=events,counts=byName,
-        errors={},quarantined={},tickCount=0,lastCost=0,lastFrameMs=0,maxFrameMs=0,
+        errors={},quarantined={},tickCount=0,lastCost=0,lastFrameMs=0,maxFrameMs=0,maxCycleMs=0,slowCycles=0,peakAdapterMs=0,
         input=sender,config=config}
     local connections={}
     local function on(signal,callback)
@@ -57,6 +57,14 @@ function Engine.start(host)
     local pauseUntil=0
     local lastFrame=0
     local slowCounts,blocked={},{}
+    local severeTimes={}
+    local cycleBudget=0.0036
+    local function rememberSevere()
+        local now=os.clock()
+        severeTimes[#severeTimes+1]=now
+        while #severeTimes>0 and severeTimes[1]<now-10 do table.remove(severeTimes,1) end
+        return #severeTimes
+    end
     local workBudget={world=0.014,visuals=0.010,prepare=0.007,index=0.004,camera=0.005,
         assists=0.012,checks=0.009,cookie=0.011,qte=0.009}
     local noncritical={world=true,visuals=true,prepare=true,index=true,camera=true}
@@ -67,8 +75,12 @@ function Engine.start(host)
         local ok,value=pcall(callback,...)
         local elapsed=os.clock()-before
         state.lastCost=elapsed*1000
+        state.peakAdapterMs=math.max(state.peakAdapterMs,state.lastCost)
         if elapsed>(workBudget[name] or 0.014) then
             slowCounts[name]=(slowCounts[name] or 0)+1
+            if elapsed>0.06 and rememberSevere()>=3 then
+                state.emergency="Repeated long-running helper calls"
+            end
             if noncritical[name] and slowCounts[name]>=2 then
                 blocked[name]=os.clock()+8
                 state.quarantined[name]=blocked[name]
@@ -89,6 +101,12 @@ function Engine.start(host)
         for _,owner in ipairs({"qte","cookie","tug","recovery","pentathlon","breathing","balance","jump","antiidle"}) do
             sender:releaseOwner(owner)
         end
+    end
+    function state:pauseInput()
+        if not self.running then return end
+        release()
+        cookie:stop("Menu or text focus · input paused")
+        self.inputPaused=true
     end
     local function dropVisuals()
         if visuals then visuals:Destroy() visuals=nil end
@@ -127,7 +145,8 @@ function Engine.start(host)
           math.abs(state.camera.FieldOfView-state.appliedFov)<0.05 then
             state.camera.FieldOfView=state.originalFov
         end
-        host.publish("safe","Gameplay helpers unloaded")
+        if host.engine==state then host.engine=nil end
+        host.publish("safe",self.emergency or "Gameplay helpers unloaded")
     end
     local function cameraWork()
         if not config.zoom and not config.fovEnabled then return end
@@ -223,7 +242,12 @@ function Engine.start(host)
     end
     on(Run.Heartbeat,function(dt)
         if not state.running or not host.alive or host.engine~=state then return end
-        local now=os.clock()
+        if state.emergency then state:stop() return end
+        local cycleStarted=os.clock()
+        local now=cycleStarted
+        local function budgetAvailable()
+            return os.clock()-cycleStarted < cycleBudget
+        end
         state.tickCount+=1
         if type(dt)=="number" and dt>0 then
             state.lastFrameMs=dt*1000
@@ -232,6 +256,11 @@ function Engine.start(host)
                 pauseUntil=math.max(pauseUntil,now+8)
                 state.mode="recovering"
                 if visuals then visuals:suspend(true) end
+                if dt>=0.45 and rememberSevere()>=3 then
+                    state.emergency="Repeated severe frame stalls · safety unload"
+                    state:stop()
+                    return
+                end
             end
         end
         -- Single scheduler callback; no RenderStepped hook, no per-frame console packets.
