@@ -27,7 +27,7 @@ function Vehicle.new(ctx)
         recoveries = 0, rebinds = 0, steeringStatus = "Not driving"}
     local current, carScope, humanoid
     local discoverAt, groundAt, retryAt = 0, 0, 0
-    local lastCurb, stuckSince, groundPoint = -10, nil, nil
+    local lastVelocity, unsafeUntil = nil, 0
     local smoothForward, smoothLateral = 0, 0
     local ray = RaycastParams.new()
     ray.FilterType = Enum.RaycastFilterType.Exclude
@@ -48,9 +48,9 @@ function Vehicle.new(ctx)
         self.speed, self.ground, self.applied = 0, false, 0
         self.targetSpeed, self.nativeSpeed, self.motorAdjusted = nil, nil, 0
         smoothForward, smoothLateral = 0, 0
+        lastVelocity, unsafeUntil = nil, 0
         if ctx.config.profileChoice ~= "Auto" then self.key = ctx.config.profileChoice end
         self.name, self.status, self.steeringStatus = "On foot · " .. profileNames[self.key], "Enter the driver's seat", "Not driving"
-        groundPoint, stuckSince = nil, nil
     end
     scope:add(function() api:clear() end)
 
@@ -181,16 +181,15 @@ function Vehicle.new(ctx)
     function api:sampleGround(now)
         if not current or now < groundAt then return end
         groundAt = now + 0.12
-        local contacts, sum = 0, Vector3.zero
+        local contacts = 0
         for _, wheel in current.wheels do
             if wheel.Parent then
                 local radius = math.max(wheel.Size.X, wheel.Size.Y) / 2
                 local hit = s.Workspace:Raycast(wheel.Position, Vector3.new(0, -(radius + 0.65), 0), ray)
-                if hit and hit.Normal.Y > 0.45 then contacts += 1; sum += hit.Position end
+                if hit and hit.Normal.Y > 0.45 then contacts += 1 end
             end
         end
         self.ground = contacts >= math.min(2, #current.wheels) and #current.wheels >= 2
-        groundPoint = if contacts > 0 then sum / contacts else nil
     end
 
     function api:step(dt, now)
@@ -201,6 +200,8 @@ function Vehicle.new(ctx)
         local seat, p = current.seat, self:profile()
         if seat.Anchored then self:halt(); self.status = "Vehicle anchored"; return end
         local velocity = seat.AssemblyLinearVelocity
+        local changeRate = if lastVelocity then (velocity - lastVelocity).Magnitude / math.max(dt, 1 / 300) else 0
+        lastVelocity = velocity
         self.speed = velocity.Magnitude / Core.SPEED_DIVISOR
         self.peak = math.max(self.peak, self.speed)
         local look = seat.CFrame.LookVector * Vector3.new(1, 0, 1)
@@ -216,7 +217,10 @@ function Vehicle.new(ctx)
         local sample = {driver = true, grounded = self.ground, engine = value(current.interface, "IsOn", false) == true,
             blocked = ctx.inputBlocked() or value(current.interface, "ControlsOpen", true) == true,
             park = park, up = seat.CFrame.UpVector.Y, forward = velocity:Dot(forward), lateral = velocity:Dot(right),
-            throttle = throttle, brake = brake, gear = gear, steer = Core.number(value(values, "SteerT", seat.SteerFloat), 0, -1, 1)}
+            throttle = throttle, brake = brake, gear = gear, steer = Core.number(value(values, "SteerT", seat.SteerFloat), 0, -1, 1),
+            yaw = seat.AssemblyAngularVelocity.Y}
+        if Core.unstable(sample, changeRate) then unsafeUntil = now + 0.7 end
+        sample.unstable = now < unsafeUntil
         self.nativeSpeed = current.drivetrain and current.drivetrain:read()
         self.targetSpeed = if p.acceleration then Core.speedTarget(self.nativeSpeed, p) else nil
         sample.nativeCap = self.nativeSpeed
@@ -225,46 +229,39 @@ function Vehicle.new(ctx)
             self.motorAdjusted = current.drivetrain.changed
         end
         local ax, ay = Core.acceleration(sample, p, dt)
-        if sample.blocked or sample.park or not sample.engine or not sample.grounded or sample.up < 0.65 then
+        if sample.blocked or sample.park or sample.unstable or not sample.engine
+            or not sample.grounded or sample.up < 0.82 then
             smoothForward, smoothLateral = 0, 0
         else
-            smoothForward = Core.approach(smoothForward, ax, 12 * dt)
-            smoothLateral = Core.approach(smoothLateral, ay, 18 * dt)
-            if brake > 0.05 and gear > 0 then smoothForward = math.min(0, smoothForward) end
+            -- Never let the previous throttle/brake force push in the wrong direction.
+            if ax == 0 then smoothForward = 0
+            else smoothForward = Core.approach(smoothForward, ax, 12 * dt) end
+            if smoothForward * ax < 0 then smoothForward = 0 end
+            if brake > 0.05 then smoothForward = math.min(0, smoothForward) end
+            -- Discard stale lateral damping immediately on a sign change.
+            if ay == 0 or smoothLateral * sample.lateral > 0 then smoothLateral = 0
+            else smoothLateral = Core.approach(smoothLateral, ay, 7 * dt) end
         end
         local mass = seat.AssemblyMass
         if Core.finite(mass) and mass > 0 and not seat.Anchored then
             current.force.Force = (forward * smoothForward + right * smoothLateral) * mass
             self.applied = math.sqrt(smoothForward * smoothForward + smoothLateral * smoothLateral)
         end
-        self.status = if sample.blocked then "Paused while typing or controls are open"
+        self.status = if sample.unstable then "Handling stabilising - assist paused"
+            elseif sample.blocked then "Paused while typing or controls are open"
             elseif not sample.engine then "Engine off"
             elseif sample.park then "Parking brake on"
             elseif not sample.grounded then "Waiting for wheel contact"
             elseif self.applied > 0.05 then "Driving assistance active" else "Ready"
 
-        if not p.curb or sample.blocked or sample.park or not sample.engine or not self.ground or sample.up < 0.9
-            or gear <= 0 or throttle < 0.65 or brake > 0.05 or self.speed > 1.5 then stuckSince = nil; return end
-        stuckSince = stuckSince or now
-        if now - stuckSince < 1.4 or now - lastCurb < 5 or not groundPoint then return end
-        -- A short low obstacle with clear space above it, not an upright wall.
-        local front = 0
-        for _, wheel in current.wheels do front = math.max(front, (wheel.Position - seat.Position):Dot(forward) + wheel.Size.X / 2) end
-        local origin = Vector3.new(seat.Position.X, groundPoint.Y + 0.45, seat.Position.Z) + forward * front
-        local low = s.Workspace:Raycast(origin - forward * 0.6, forward * 2.8, ray)
-        local high = s.Workspace:Raycast(origin + Vector3.new(0, 1.7, 0) - forward * 0.6, forward * 2.8, ray)
-        local ceiling = s.Workspace:Raycast(seat.Position, Vector3.new(0, 4, 0), ray)
-        if low and not high and not ceiling and low.Normal.Y < 0.65 and Core.finite(mass) and mass > 0 then
-            seat:ApplyImpulse((forward * 2.5 + Vector3.new(0, 2.8, 0)) * mass)
-            self.recoveries += 1
-            lastCurb, stuckSince = now, nil
-        end
+
     end
 
     function api:halt()
         if current and current.force then current.force.Force = Vector3.zero end
         if current and current.drivetrain then current.drivetrain:restore() end
         smoothForward, smoothLateral = 0, 0
+        lastVelocity, unsafeUntil = nil, 0
         self.applied = 0
     end
     selectProfile()
