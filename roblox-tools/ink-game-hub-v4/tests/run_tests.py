@@ -1,0 +1,19 @@
+from pathlib import Path
+import argparse, subprocess, tempfile
+parser=argparse.ArgumentParser()
+parser.add_argument('--luau',required=True)
+args=parser.parse_args()
+root=Path(__file__).resolve().parents[1]
+def literal(s):
+    assert ']================]' not in s
+    return '[================['+s+']================]'
+fixture=(root.parent/'ink-game-hub-v3/tests/mock.luau').read_text(encoding='utf-8')
+core=(root.parent/'ink-game-hub-v4.0.0.lua').read_text(encoding='utf-8')
+features=(root.parent/'ink-game-hub-v4-features.lua').read_text(encoding='utf-8')
+prefix='local fixture=assert(loadstring('+literal(fixture)+'))()\n'
+prefix+='local CORE='+literal(core)+'\nlocal FEATURES='+literal(features)+'\n'
+with tempfile.TemporaryDirectory(prefix='ink-v4-tests-') as work:
+    for test in sorted((root/'tests').glob('*.luau')):
+        path=Path(work)/test.name
+        path.write_text(prefix+test.read_text(encoding='utf-8'),encoding='utf-8')
+        subprocess.run([args.luau,str(path)],check=True,timeout=45)
