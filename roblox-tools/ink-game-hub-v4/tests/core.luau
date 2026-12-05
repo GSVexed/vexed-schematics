@@ -25,4 +25,24 @@ assert(k.env.VEXED_INK_V4==nil)
 for _,con in ipairs(k.services.UserInputService.InputBegan.handlers) do assert(not con.Connected,"SAFE core leaked event handler") end
 local foreign=fixture() foreign.game.GameId=99
 assert(foreign:load(CORE)==nil and #foreign.services.UserInputService.InputBegan.handlers==0,"Foreign universe was modified")
+local stale=fixture()
+local first=stale:load(CORE)
+stale.game.JobId="fresh-server"
+local refreshed=stale:load(CORE)
+assert(refreshed and refreshed~=first and refreshed.job=="fresh-server" and not first.alive,
+    "Teleport reused an outdated running hub singleton")
+assert(#stale.services.UserInputService.InputBegan.handlers==2,
+    "Expected one disconnected and one live input listener after teleport")
+local liveCount=0
+for _,h in ipairs(stale.services.UserInputService.InputBegan.handlers) do
+    if h.Connected then liveCount+=1 end
+end
+assert(liveCount==1,"Old hub left a live hotkey handler after teleport")
+refreshed.shutdown()
+local conflict=fixture()
+conflict.env.VEXED_INK_HUB={running=true}
+assert(conflict:load(CORE)==nil,"New hub silently overlapped an already-running older hub")
+assert(#conflict.services.UserInputService.InputBegan.handlers==0,
+    "Legacy collision added a second hotkey")
+print("PASS: SAFE boot avoids old-hub overlap and restarts cleanly across new Ink server jobs.")
 print("PASS: v4 SAFE kernel performs zero frame/render/world/disk/network work; lazy menu, duplicate guard, correct hotkey, clean exit and foreign-game isolation.")
