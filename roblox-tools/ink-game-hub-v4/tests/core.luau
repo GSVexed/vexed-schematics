@@ -44,5 +44,14 @@ conflict.env.VEXED_INK_HUB={running=true}
 assert(conflict:load(CORE)==nil,"New hub silently overlapped an already-running older hub")
 assert(#conflict.services.UserInputService.InputBegan.handlers==0,
     "Legacy collision added a second hotkey")
+local corrupted=fixture()
+corrupted.env.VEXED_INK_V4_PREFS={fov=math.huge,players=88,glass=-100,
+ hnsFocus=55,visualLimit=-30,distance=999999,fearTarget=-200}
+local valid=corrupted:load(CORE)
+assert(valid and valid.alive and valid.settings.fov>=60 and valid.settings.fov<=110)
+assert(valid.settings.players==2 and valid.settings.glass==0 and valid.settings.hnsFocus==1)
+assert(valid.settings.visualLimit==4 and valid.settings.distance==2000 and valid.settings.fearTarget==2)
+valid.shutdown()
+print("PASS: corrupt or stale persisted in-memory numeric settings are clamped to safe UI and gameplay bounds.")
 print("PASS: SAFE boot avoids old-hub overlap and restarts cleanly across new Ink server jobs.")
 print("PASS: v4 SAFE kernel performs zero frame/render/world/disk/network work; lazy menu, duplicate guard, correct hotkey, clean exit and foreign-game isolation.")
