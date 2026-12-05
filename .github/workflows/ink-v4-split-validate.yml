@@ -1,0 +1,58 @@
+name: Ink Game v4 - split architecture CI and release bundle
+on:
+  push:
+    branches: [feat/ink-game-v4-20261205]
+    paths:
+      - 'roblox-tools/ink-game-hub-v4/**'
+      - '.github/workflows/ink-v4-split-validate.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ink-v4-bundle
+  cancel-in-progress: false
+jobs:
+  validate-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Retrieve official Luau compiler and interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --retry 3 --max-time 90 https://github.com/luau-lang/luau/releases/download/0.747/luau-ubuntu.zip -o /tmp/ink-luau.zip
+          mkdir -p /tmp/ink-luau
+          unzip -q /tmp/ink-luau.zip -d /tmp/ink-luau
+          find /tmp/ink-luau -type f \( -name luau -o -name luau-compile \) -exec chmod +x {} \;
+          echo "INK_LUAU=$(find /tmp/ink-luau -type f -name luau | head -1)" >> "$GITHUB_ENV"
+          echo "INK_COMPILE=$(find /tmp/ink-luau -type f -name luau-compile | head -1)" >> "$GITHUB_ENV"
+      - name: Reproducibly build separate SAFE kernel and lazy feature package
+        run: python3 roblox-tools/ink-game-hub-v4/build.py
+      - name: Compile both outputs with official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$INK_COMPILE" --null roblox-tools/ink-game-hub-v4.0.0.lua
+          "$INK_COMPILE" --null roblox-tools/ink-game-hub-v4-features.lua
+      - name: Run v4 standalone SAFE and activation mock tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/ink-game-hub-v4/tests/run_tests.py --luau "$INK_LUAU"
+      - name: Publish checked build outputs on isolated development branch only
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "feat/ink-game-v4-20261205"
+          git config user.name "Ink v4 CI Bundler"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add roblox-tools/ink-game-hub-v4.0.0.lua roblox-tools/ink-game-hub-v4-features.lua
+          if ! git diff --cached --quiet; then
+            git commit -m "Build validated Ink v4 split-bundle outputs (SAFE and lazy)"
+            git push origin HEAD:feat/ink-game-v4-20261205
+          fi
+          echo "INK_V4_VALIDATION=PASS_CORE_AND_LAZY_FEATURES"
