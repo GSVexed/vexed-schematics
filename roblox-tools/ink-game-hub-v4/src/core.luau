@@ -174,6 +174,41 @@ local function drawTab(name)
   if child:IsA("Frame") or child:IsA("TextButton") then child:Destroy() end
  end
  local chosen=entries[name] or {}
+ if name=="Diagnostics" then
+  local info=snapshot()
+  local rows={
+   {"STATUS",info.mode.." · "..info.message},
+   {"ENGINE",info.loaded and "Gameplay module active" or "SAFE · No gameplay module loaded"},
+   {"CURRENT ROUND",info.gameplay and tostring(info.gameplay.round) or "Not monitored in SAFE mode"},
+   {"FRAME COST",info.gameplay and tostring(math.floor((info.gameplay.maxFrameMs or 0)*10+0.5)/10).." ms worst" or "No frame callback"},
+   {"SCHEDULER",info.gameplay and tostring(info.gameplay.ticks or 0).." ticks" or "Inactive"},
+   {"INPUT STATUS",info.gameplay and tostring(info.gameplay.input or "Normal") or "No injected input"},
+  }
+  local function addButton(txt,fn,index)
+   local b=new("TextButton",content,{Text=txt,LayoutOrder=index,Size=UDim2.new(1,-10,0,32),
+    BackgroundColor3=C.surface,TextColor3=C.white,Font=Enum.Font.GothamMedium,
+    TextSize=11,BorderSizePixel=0,AutoButtonColor=false})
+   corners(b,6)
+   rowConnections[#rowConnections+1]=b.MouseButton1Click:Connect(fn)
+  end
+  for i,pair in ipairs(rows) do
+   local f=new("Frame",content,{LayoutOrder=i,Size=UDim2.new(1,-10,0,43),BackgroundColor3=C.panel,BorderSizePixel=0})
+   corners(f,6)
+   label(f,pair[1],{11,5},{388,14},9,C.muted)
+   label(f,pair[2],{11,21},{389,17},11,C.white)
+  end
+  addButton("REFRESH SESSION STATUS",function() drawTab("Diagnostics") end,50)
+  addButton("COPY DIAGNOSTICS · ON DEMAND",function()
+   local fn=env.setclipboard or setclipboard
+   if type(fn)=="function" then
+    local ok,body=pcall(function()return game:GetService("HttpService"):JSONEncode(snapshot()) end)
+    if ok and type(body)=="string" and #body<8192 then pcall(fn,body) end
+   end
+  end,51)
+  addButton("APPLY BALANCED ASSISTS PRESET",function() applyPreset("Balanced");drawTab("Diagnostics") end,52)
+  addButton("APPLY MINIMAL PERFORMANCE PRESET",function() applyPreset("Minimal");drawTab("Diagnostics") end,53)
+  addButton("UNLOAD GAMEPLAY NOW",function() state.disable();drawTab("Diagnostics") end,54)
+ else
  for index,item in ipairs(chosen) do
   local key,title,description,options=item[1],item[2],item[3],item[4]
   local frame=new("Frame",content,{Name=key,Size=UDim2.new(1,-10,0,62),
@@ -198,6 +233,7 @@ local function drawTab(name)
    update()
   end)
   update()
+ end
  end
  for tab,control in pairs(tabButtons or {}) do
   control.BackgroundColor3=(tab==name) and C.mint or C.surface
