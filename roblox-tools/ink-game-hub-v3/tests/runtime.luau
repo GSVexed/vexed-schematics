@@ -43,7 +43,7 @@ legacy.env.VEXED_INK_CAPTURE={running=true,stop=function() stops+=1 end}
 local otherRecorder={running=true}
 legacy.env.OtherRecorder=otherRecorder
 local upgraded=legacy:load(BUNDLE)
-assert(upgraded and upgraded.running and upgraded.version=="3.1.2" and stops==1 and upgraded.legacyCollectorStopped)
+assert(upgraded and upgraded.running and upgraded.version=="3.2.0" and stops==1 and upgraded.legacyCollectorStopped)
 assert(otherRecorder.running,"Startup stopped an unrelated recorder")
 upgraded.unload()
 print("PASS: v3 stops only its own older collector through the existing stop method.")

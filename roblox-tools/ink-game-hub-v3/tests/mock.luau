@@ -161,7 +161,7 @@ local function fixture()
         if raw=="[\"LocalPlayer\"]" then return {"LocalPlayer"} end
         error("No fixture settings")
     end
-    function services.HttpService:JSONEncode() return "{}" end
+    function services.HttpService:JSONEncode(doc) kit.encodings=kit.encodings or {} kit.encodings[#kit.encodings+1]=doc return "{}" end
     function services.VirtualInputManager:SendKeyEvent(down,key)
         if kit.failDown and down or kit.failUp and not down then error("Transient backend failure") end
         kit.events[#kit.events+1]={key=key.Name,down=down,t=kit.clock}

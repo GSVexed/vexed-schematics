@@ -2,10 +2,12 @@ local Sender={}
 Sender.__index=Sender
 local VK={Q=81,E=69,R=82,F=70,G=71,A=65,D=68,W=87,S=83,Space=32,One=49,Two=50,Three=51,Four=52}
 local PADS={ButtonX=true,ButtonY=true,ButtonA=true,ButtonB=true,ButtonR2=true}
-local function dispatch(self,fn,...)
+local function dispatch(self,tag,fn,...)
     if self.dispatchBusy then return false end
     self.dispatchBusy=true self.injecting=true
+    local boundary=self.telemetry and type(self.telemetry.beginBoundary)=="function" and self.telemetry:beginBoundary(tag)
     local ok=pcall(fn,...)
+    if self.telemetry and type(self.telemetry.endBoundary)=="function" then self.telemetry:endBoundary(boundary,ok) end
     self.injecting=false self.dispatchBusy=false
     return ok
 end
@@ -41,20 +43,20 @@ function Sender:_event(key,down,backend)
         if not second then self.expectedButton={down=down,untilTime=os.clock()+0.15} end
         if backend=="virtual" then
             local p=self.input:GetMouseLocation()
-            return dispatch(self,function() self.manager:SendMouseButtonEvent(p.X,p.Y,second and 1 or 0,down,self.game,0) end)
+            return dispatch(self,"virtual:"..key..(down and ":down" or ":up"),function() self.manager:SendMouseButtonEvent(p.X,p.Y,second and 1 or 0,down,self.game,0) end)
         end
         local press,release
         if second then press=self.env.mouse2press or mouse2press release=self.env.mouse2release or mouse2release
         else press=self.env.mouse1press or mouse1press release=self.env.mouse1release or mouse1release end
         if down and (type(press)~="function" or type(release)~="function") then return false end
         local fn=down and press or release
-        return type(fn)=="function" and dispatch(self,fn)
+        return type(fn)=="function" and dispatch(self,"native:"..key..(down and ":down" or ":up"),fn)
     end
-    if backend=="virtual" then return dispatch(self,function() self.manager:SendKeyEvent(down,Enum.KeyCode[key],false,self.game) end) end
+    if backend=="virtual" then return dispatch(self,"virtual:"..key..(down and ":down" or ":up"),function() self.manager:SendKeyEvent(down,Enum.KeyCode[key],false,self.game) end) end
     local press,release=self.env.keypress or keypress,self.env.keyrelease or keyrelease
     if down and (type(press)~="function" or type(release)~="function") then return false end
     local fn=down and press or release
-    return type(fn)=="function" and VK[key] and dispatch(self,fn,VK[key])
+    return type(fn)=="function" and VK[key] and dispatch(self,"native:"..key..(down and ":down" or ":up"),fn,VK[key])
 end
 function Sender:release(key)
     local row=self.held[key]
@@ -141,10 +143,10 @@ function Sender:move(owner,x,y)
     if self.mouseOwner and self.mouseOwner~=owner and self.mouseUntil>os.clock() then return false end
     self.expectedPointer={x=math.floor(x),y=math.floor(y),untilTime=os.clock()+0.2}
     local ok=false
-    if self.manager then ok=dispatch(self,function() self.manager:SendMouseMoveEvent(math.floor(x),math.floor(y),self.game) end) end
+    if self.manager then ok=dispatch(self,"virtual:pointer",function() self.manager:SendMouseMoveEvent(math.floor(x),math.floor(y),self.game) end) end
     if not ok then
         local fn=self.env.mousemoveabs or mousemoveabs
-        if type(fn)=="function" and self.focusVerified then ok=dispatch(self,fn,math.floor(x),math.floor(y)) end
+        if type(fn)=="function" and self.focusVerified then ok=dispatch(self,"native:pointer",fn,math.floor(x),math.floor(y)) end
     end
     if ok then self.mouseOwner,self.mouseUntil=owner,os.clock()+0.15 else self.lastError="Pointer movement unavailable" end
     return ok

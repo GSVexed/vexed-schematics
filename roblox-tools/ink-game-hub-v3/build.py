@@ -1,7 +1,7 @@
 from pathlib import Path
 root=Path(__file__).resolve().parent
-version='3.1.2'
-names=[('U','util'),('Logic','logic'),('Index','index'),('Performance','performance'),('Glass','glass'),('Telemetry','telemetry'),('Sender','input'),('Context','context'),('QTE','qte'),
+version='3.2.0'
+names=[('U','util'),('Logic','logic'),('Index','index'),('Performance','performance'),('Glass','glass'),('Telemetry','telemetry'),('Recorder','recorder'),('Sender','input'),('Context','context'),('QTE','qte'),
        ('Cookie','cookie'),('Checks','checks'),('Assists','assists'),('Navigation','navigation'),('Visuals','visuals'),('Discovery','discovery'),('UI','ui')]
 core='\n'.join('local '+name+'=(function()\n'+(root/'src'/f'{file}.luau').read_text()+'\nend)()' for name,file in names)
 core+='\n'+(root/'src/runtime.luau').read_text()

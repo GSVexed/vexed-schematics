@@ -1,10 +1,10 @@
 -- Vexed Ink Game bootstrap v1 (owned autoexec file).
--- Protocol 1.2: fresh stable channel, minimum-version check and known-release fallback.
+-- Protocol 1.3: fresh stable channel, minimum-version check and known-release fallback.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 7008097940 then return end
 local env=type(getgenv)=="function" and getgenv() or _G
-local PROTOCOL="1.2.0"
-local MINIMUM="3.1.2"
+local PROTOCOL="1.3.0"
+local MINIMUM="3.2.0"
 local function version(value)
     if type(value)~="string" then return -1 end
     local a,b,c=value:match("^(%d+)%.(%d+)%.(%d+)")
@@ -17,6 +17,7 @@ env.VEXED_INK_BOOT=boot
 local base="https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/"
 local stable=base.."ink-game-hub.lua?v="..MINIMUM.."&t="..tostring(os.time())
 local fallback=base.."ink-game-hub-v"..MINIMUM..".lua"
+print('[VEXED INK FLIGHT] {"schema":"VEXED_INK_FLIGHT_V1","universe":7008097940,"version":"3.2.0","kind":"boot","phase":"loader_request"}')
 for attempt=1,3 do
     local ok,body=pcall(function() return game:HttpGet(stable) end)
     if ok and type(body)=="string" and #body<65536 then

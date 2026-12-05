@@ -1,63 +1,42 @@
--- Reproduce the old retry storm through the actual menu drag and frame callbacks.
-local function drag(k,h)
-    local window=h.ui.gui:FindFirstChild("Window")
-    local header
-    for _,child in ipairs(window:GetChildren()) do if child.props.Active then header=child break end end
-    assert(header,"Menu header unavailable")
-    header.InputBegan:Fire({UserInputType=k.enum.UserInputType.MouseButton1,Position=k.vector(50,50)})
-    k.services.UserInputService.InputChanged:Fire({UserInputType=k.enum.UserInputType.MouseMovement,Position=k.vector(180,100)})
-    k.services.UserInputService.InputEnded:Fire({UserInputType=k.enum.UserInputType.MouseButton1})
-end
-local function button(h,title)
-    local settings=h.ui.gui.Window:FindFirstChild("Settings")
-    for _,child in ipairs(settings:GetChildren()) do if child.props.Text==title then return child end end
-    error("Missing utility: "..title)
-end
-local old=fixture()
-local oldAttempts=0
-old.env.writefile=function() oldAttempts+=1 error("Simulated unavailable writer") end
-local previous=old:load(PREVIOUS_BUNDLE)
-drag(old,previous)
-for _=1,240 do old:frame(1/60) end
-assert(oldAttempts>100,"Previous bundle no longer reproduces the per-frame write retry")
-previous.unload()
-print("PASS: previous release reproduces "..oldAttempts.." failed preference writes in four seconds after one drag.")
-
+-- Durable storage belongs only to the independent saver.
 local k=fixture()
-local attempts,allowWrites,save=0,false,nil
-k.env.writefile=function(name,bytes)
-    attempts+=1
-    if not allowWrites then error("Simulated unavailable writer") end
-    save.MouseButton1Click:Fire()
-    k.files[name]=bytes
-end
+local reads,writes=0,0
+k.env.readfile=function() reads+=1 error("Executor reader deliberately unavailable") end
+k.env.writefile=function() writes+=1 error("Executor writer deliberately unavailable") end
 local h=k:load(BUNDLE)
-local originalX=h.settings.uiX
-drag(k,h)
-assert(h.settings.uiX~=originalX,"Manual persistence delayed the actual setting change")
+assert(h and h.running and reads==0 and writes==0,"Startup entered executor filesystem APIs")
+assert(not h.preferencesReady and not h.preferencesSaved,"Defaults were falsely presented as persisted")
+assert(not h.restorePreferences("wrong-session",{fov=100}))
+assert(h.restorePreferences(h.sessionId,{fov=95,fovEnabled=true,uiScale=0.8,uiX=300,qte=false}))
+assert(h.settings.fov==95 and h.settings.qte==false and h.preferencesReady)
+assert(not h.restorePreferences(h.sessionId,{fov=60}),"Late restore overwrote active settings")
+local calls=0
+local poll=h.context.poll
+h.context.poll=function(self,...) calls+=1 return poll(self,...) end
 for _=1,600 do k:frame(1/60) end
-assert(attempts==0,"Changing preferences caused automatic file I/O")
-save=button(h,"Save preferences (lobby)")
-save.MouseButton1Click:Fire()
-assert(attempts==1 and h.preferencesSaved==false,"Manual save did not report failure")
-for _=1,10 do save.MouseButton1Click:Fire() end
-for _=1,600 do k:frame(1/60) end
-assert(attempts==1,"A failed manual save retried without a fresh eligible click")
-k.round.Value="Dalgona" k.services.Workspace.Values.GameStarted.Value=true
-for _=1,60 do k:frame(1/60) end
-save.MouseButton1Click:Fire()
+assert(calls<=25,"Lobby continued gameplay-rate engine polling")
+local checkpoints={}
+for _,packet in ipairs(k.encodings or {}) do if packet.kind=="checkpoint" then checkpoints[#checkpoints+1]=packet end end
+assert(#checkpoints>=2 and #checkpoints<=4,"Automatic checkpoints absent or unbounded")
+assert(checkpoints[#checkpoints].settings.fov==95)
+assert(not h.confirmSaved("wrong",0,0,true))
+assert(h.confirmSaved(h.sessionId,0,h.telemetry.sequence,true) and h.preferencesSaved)
+assert(h.preferencesStatus=="Preferences autosaved on PC")
+calls=0;k.round.Value="Dalgona";k.services.Workspace.Values.GameStarted.Value=true
+for _=1,120 do k:frame(1/60) end
+assert(calls>=30 and not h.lobbyPaused,"Round transition did not wake gameplay helpers")
 k.player.OnTeleport:Fire(k.enum.TeleportState.Started)
-k.round.Value="" k.services.Workspace.Values.GameStarted.Value=false
-for _=1,2400 do k:frame(1/60) end
-assert(attempts==1,"Round, teleport or lobby return performed an automatic write")
--- Explicit retry remains available, with no overlapping native calls.
-allowWrites=true
-save.MouseButton1Click:Fire()
-assert(attempts==2 and h.preferencesSaved==true)
-assert(k.files["VEXED_INK_SETTINGS_v3.json"] and h.preferencesStatus=="Preferences saved","Successful manual save did not persist")
-save.MouseButton1Click:Fire()
-assert(attempts==2,"Unchanged preferences were written again")
+assert(k.encodings[#k.encodings].kind=="checkpoint" and k.encodings[#k.encodings].reason=="teleport")
 h.unload()
-assert(attempts==2,"Unload performed disk output")
-assert(#k.warnings==0,table.concat(k.warnings," | "))
-print("PASS: zero automatic writes after edits, failed saves, match transitions, teleport and unload; bounded explicit lobby retry; immediate changes and manual persistence retained.")
+assert(reads==0 and writes==0,"Gameplay, teleport or unload entered the filesystem")
+assert(k.encodings[#k.encodings].reason=="unload" and not k.encodings[#k.encodings].running)
+print("PASS: automatic external checkpoints, verified receipts, preference restoration, zero executor filesystem calls, lobby idle cadence and gameplay wakeup.")
+local edited=fixture();local state=edited:load(BUNDLE)
+local settings=state.ui.gui.Window.Settings
+local button
+for _,row in ipairs(settings:GetChildren()) do if row.Name=="zoom" then button=row:FindFirstChildOfClass("TextButton") end end
+assert(button);button.MouseButton1Click:Fire()
+assert(state.preferencesRevision==1 and state.preferencesReady)
+assert(not state.restorePreferences(state.sessionId,{zoom=true}),"Late restore overwrote a newer user choice")
+state.unload()
+print("PASS: delayed restoration cannot replace settings changed by the user.")

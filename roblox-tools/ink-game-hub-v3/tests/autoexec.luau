@@ -6,13 +6,13 @@ local function run(universe,failures,stale)
         calls+=1
         if calls<=(failures or 0) then error("Transient network failure") end
         if url:find("ink-game-hub.lua?",1,true) then
-            assert(url:find("v=3.1.2&t=",1,true),"Stable request was not cache-busted")
-            local declared=stale and "3.0.1" or "3.1.2"
+            assert(url:find("v=3.2.0&t=",1,true),"Stable request was not cache-busted")
+            local declared=stale and "3.0.1" or "3.2.0"
             return '-- 7008097940 GSVexed/vexed-schematics\n'..
                 'return loadstring(game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/ink-game-hub-v'..declared..'.lua"))()'
         end
-        assert(url:find('ink-game-hub-v3.1.2.lua',1,true),"A stale alias was executed before the current fallback")
-        return '-- 7008097940 GSVexed/vexed-schematics\nreturn {running=true,version="3.1.2"}'
+        assert(url:find('ink-game-hub-v3.2.0.lua',1,true),"A stale alias was executed before the current fallback")
+        return '-- 7008097940 GSVexed/vexed-schematics\nreturn {running=true,version="3.2.0"}'
     end
     env.game=game env.getgenv=function() return env end env.warn=function() end env.print=function() end
     env.task={wait=function() delays+=1 end}
@@ -21,7 +21,7 @@ local function run(universe,failures,stale)
     local f=env.loadstring(AUTOEXEC)
     local result=f()
     if universe~=7008097940 then assert(calls==0 and result==nil and not env.VEXED_INK_BOOT) return end
-    assert(result and result.running and result.version=="3.1.2" and calls==(failures or 0)+2)
+    assert(result and result.running and result.version=="3.2.0" and calls==(failures or 0)+2)
     assert(f()==result and calls==(failures or 0)+2,"Duplicate autoexec fetched another copy")
     result.running=false f()
     assert(calls==(failures or 0)+2,"Automatic invocation restarted an unloaded hub")
