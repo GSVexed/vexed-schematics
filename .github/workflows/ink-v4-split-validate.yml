@@ -10,7 +10,7 @@ permissions:
   contents: write
 concurrency:
   group: ink-v4-bundle
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   validate-and-build:
     runs-on: ubuntu-latest
@@ -50,6 +50,12 @@ jobs:
           test "$GITHUB_REF_NAME" = "feat/ink-game-v4-20261205"
           git config user.name "Ink v4 CI Bundler"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin feat/ink-game-v4-20261205
+          current="$(git rev-parse origin/feat/ink-game-v4-20261205)"
+          if [ "$current" != "$GITHUB_SHA" ]; then
+            echo "INK_V4_PUBLISH=SKIPPED_STALE_SOURCE newest CI handles it"
+            exit 0
+          fi
           git add roblox-tools/ink-game-hub-v4.0.0.lua roblox-tools/ink-game-hub-v4-features.lua
           if ! git diff --cached --quiet; then
             git commit -m "Build validated Ink v4 split-bundle outputs (SAFE and lazy)"
