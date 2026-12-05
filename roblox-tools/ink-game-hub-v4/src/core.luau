@@ -250,8 +250,37 @@ local function buildUI()
   Position=UDim2.fromOffset(44,105),BackgroundColor3=C.base,BorderSizePixel=0})
  corners(window,14)
  new("UIStroke",window,{Color=C.stroke,Thickness=1})
+ local accent=new("Frame",window,{Name="Accent",Size=UDim2.fromOffset(66,2),Position=UDim2.fromOffset(20,70),
+    BackgroundColor3=C.mint,BorderSizePixel=0})
+ corners(accent,1)
+ local viewport=(game:GetService("Workspace").CurrentCamera and game:GetService("Workspace").CurrentCamera.ViewportSize) or Vector2.new(1920,1080)
+ local scale=math.min(1,math.max(0.6,math.min((viewport.X-28)/455,(viewport.Y-28)/555)))
+ new("UIScale",window,{Scale=scale})
+ local dragging=false
+ local pointerStart,positionStart
+ on(window.InputBegan,function(event)
+  if event.UserInputType==Enum.UserInputType.MouseButton1 and window.Visible then
+   local top=window.AbsolutePosition.Y
+   if event.Position.Y>=top and event.Position.Y<=top+64*scale then
+    dragging=true
+    pointerStart=event.Position
+    positionStart=window.Position
+   end
+  end
+ end)
+ on(Input.InputChanged,function(event)
+  if not dragging or event.UserInputType~=Enum.UserInputType.MouseMovement then return end
+  local diff=event.Position-pointerStart
+  local v=(game:GetService("Workspace").CurrentCamera and game:GetService("Workspace").CurrentCamera.ViewportSize) or viewport
+  local x=math.clamp(positionStart.X.Offset+diff.X,0,math.max(0,v.X-455*scale))
+  local y=math.clamp(positionStart.Y.Offset+diff.Y,0,math.max(0,v.Y-555*scale))
+  window.Position=UDim2.fromOffset(x,y)
+ end)
+ on(Input.InputEnded,function(event)
+  if event.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
+ end)
  label(window,"VEXED / INK",{20,15},{260,18},12,C.mint).Font=Enum.Font.GothamBold
- label(window,"Version 4.0 · modular architecture",{20,37},{390,24},17,C.white).Font=Enum.Font.GothamMedium
+ label(window,"Survival toolkit · stable by design",{20,37},{390,24},17,C.white).Font=Enum.Font.GothamMedium
  local close=new("TextButton",window,{Text="×",Position=UDim2.fromOffset(414,12),
   Size=UDim2.fromOffset(27,25),TextSize=21,TextColor3=C.muted,BackgroundTransparency=1})
  on(close.MouseButton1Click,function() state.setMenu(false) end)
