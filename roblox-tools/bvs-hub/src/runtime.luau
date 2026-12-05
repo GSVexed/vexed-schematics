@@ -92,6 +92,7 @@ function ctx.report()
         steering = v and v.steeringStatus, state = v and v.status,
         assistAcceleration = v and math.floor(v.applied * 10) / 10,
         recoveries = v and v.recoveries, rebinds = v and v.rebinds,
+        handlingGuard = v and v.status == "Handling stabilising - assist paused",
         map = ctx.visuals and ctx.visuals.mapStatus, streamedTargets = ctx.visuals and ctx.visuals.count,
         policeOnTeam = ctx.visuals and ctx.visuals.policeTotal, policeContacts = ctx.visuals and ctx.visuals.policeContacts,
         colours = "Actual team colours", zoom = ctx.camera and ctx.camera.status,
@@ -159,12 +160,11 @@ local started, failure = pcall(function()
     scope:connect(services.RunService.Heartbeat, function()
         local now = ctx.now()
         if now >= ctx.saveAt then save() end
+        -- Wheel contact is sampled at its own ~8 Hz cadence, not tied to the slower UI update.
+        guarded("driving", function() ctx.vehicle:sampleGround(now) end)
         if now < updateAt then return end
         updateAt, ctx.updates = now + 0.2, ctx.updates + 1
-        guarded("driving", function()
-            ctx.vehicle:discover(now)
-            ctx.vehicle:sampleGround(now)
-        end)
+        guarded("driving", function() ctx.vehicle:discover(now) end)
         guarded("radar", function() ctx.visuals:update(now) end)
         guarded("camera", function() ctx.camera:update() end)
         guarded("menu", function() ctx.ui:update() end)
