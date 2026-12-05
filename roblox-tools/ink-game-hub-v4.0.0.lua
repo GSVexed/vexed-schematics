@@ -111,8 +111,8 @@ function state.enable()
     or not source:find("-- Vexed Ink v4 feature package",1,true) then
    state.busy=false state.publish("safe","Feature package unavailable · SAFE mode retained") return
   end
-  local chunk=loadstring(source)
-  if type(chunk)~="function" then
+  local compiledOk,chunk=pcall(loadstring,source)
+  if not compiledOk or type(chunk)~="function" then
    state.busy=false state.publish("safe","Feature package compilation failed · SAFE mode retained") return
   end
   local compiled,plugin=pcall(chunk)
@@ -253,6 +253,10 @@ local function drawTab(name)
   end
   rowConnections[#rowConnections+1]=t.MouseButton1Click:Connect(function()
    if options then config[key]=(config[key]+1)%options else config[key]=not config[key] end
+   if (key=="players" or key=="glass" or key=="mingle" or key=="hns") and
+     (config[key]==true or type(config[key])=="number" and config[key]>0) then
+    config.overlays=true
+   end
    env.VEXED_INK_V4_PREFS=table.clone(config)
    update()
   end)

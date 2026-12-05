@@ -1609,6 +1609,23 @@ function Engine.start(host)
         host.publish("safe",self.emergency or "Gameplay helpers unloaded")
     end
     local function cameraWork()
+        -- Disabling a camera option restores only our own previously applied change.
+        -- Do not disturb the game's cutscene camera or third-party preferences.
+        if not config.zoom and state.zoomApplied then
+            if player.CameraMaxZoomDistance==state.zoomApplied then
+                player.CameraMaxZoomDistance=state.zoomBefore
+            end
+            state.zoomApplied=nil
+            state.zoomBefore=nil
+        end
+        if not config.fovEnabled and state.camera and state.appliedFov then
+            if state.camera.Parent and math.abs(state.camera.FieldOfView-state.appliedFov)<0.05 then
+                state.camera.FieldOfView=state.originalFov
+            end
+            state.appliedFov=nil
+            state.originalFov=nil
+            state.camera=nil
+        end
         if not config.zoom and not config.fovEnabled then return end
         local camera=World.CurrentCamera
         if not camera or camera.CameraType~=Enum.CameraType.Custom then return end
@@ -1624,6 +1641,7 @@ function Engine.start(host)
             if state.camera~=camera then
                 state.camera=camera
                 state.originalFov=camera.FieldOfView
+                state.appliedFov=nil
             end
             if math.abs(camera.FieldOfView-config.fov)>0.05 then
                 camera.FieldOfView=config.fov
