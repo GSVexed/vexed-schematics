@@ -5,8 +5,11 @@ for i = 1, 100 do kit:target("Target" .. i, if i % 2 == 0 then "Police Officer" 
 kit:frames(120)
 local root = kit.gui:FindFirstChild("VexedBVSHub")
 local function counts()
-    local high, tags, all = 0, 0, #root:GetDescendants()
-    for _, node in root:GetDescendants() do
+    local world = kit.services.Workspace:FindFirstChild("VexedBVSTargets")
+    local high, tags, all = 0, 0, #kit.gui:GetDescendants() + #world:GetDescendants()
+    local nodes = kit.gui:GetDescendants()
+    for _, n in world:GetDescendants() do table.insert(nodes,n) end
+    for _, node in nodes do
         if node:IsA("Highlight") then high += 1 end
         if node:IsA("BillboardGui") then tags += 1 end
     end
@@ -37,7 +40,7 @@ kit:click("Target policy")
 kit:frames(30)
 assert(kit:report().streamedTargets == 1, "One car must not produce multiple targets")
 local tags = {}
-for _, node in kit.gui:FindFirstChild("VexedBVSHub"):GetDescendants() do
+for _, node in kit.gui:GetDescendants() do
     if node:IsA("BillboardGui") and node.Enabled then table.insert(tags, node:FindFirstChildOfClass("TextLabel").Text) end
 end
 assert(#tags == 1 and string.find(tags[1], "+1", 1, true) and string.find(tags[1], "3☆", 1, true))

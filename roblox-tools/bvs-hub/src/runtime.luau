@@ -79,6 +79,7 @@ end
 function ctx.changed()
     ctx.dirty, ctx.saveAt = true, ctx.now() + 0.7
     if ctx.vehicle then ctx.vehicle:refresh() end
+    if ctx.camera then ctx.camera:update() end
 end
 function ctx.report()
     local v = ctx.vehicle
@@ -86,10 +87,14 @@ function ctx.report()
         place = game.PlaceId, placeVersion = game.PlaceVersion, seconds = math.floor(ctx.now() - ctx.started),
         profile = v and v.key, vehicle = v and v.name, driver = v and v:isDriver(),
         speed = v and math.floor(v.speed * 10) / 10, grounded = v and v.ground,
+        peakMph = v and v.peak, nativeWheelCapMph = v and v.nativeSpeed, speedTargetMph = v and v.targetSpeed,
+        wheelTargetsAdjusted = v and v.motorAdjusted,
         steering = v and v.steeringStatus, state = v and v.status,
         assistAcceleration = v and math.floor(v.applied * 10) / 10,
         recoveries = v and v.recoveries, rebinds = v and v.rebinds,
         map = ctx.visuals and ctx.visuals.mapStatus, streamedTargets = ctx.visuals and ctx.visuals.count,
+        policeOnTeam = ctx.visuals and ctx.visuals.policeTotal, policeContacts = ctx.visuals and ctx.visuals.policeContacts,
+        colours = "Actual team colours", zoom = ctx.camera and ctx.camera.status,
         profileSettings = v and Core.profile(v:profile()), faults = ctx.faults, errors = ctx.errors,
         updates = ctx.updates, physicsSteps = ctx.physics, saving = ctx.persistenceStatus,
         serverAcceptance = "unmeasured"})
@@ -122,6 +127,8 @@ end
 local started, failure = pcall(function()
     ctx.vehicle = Vehicle.new(ctx)
     ctx.visuals = Visuals.new(ctx)
+    ctx.camera = Camera.new(ctx)
+    ctx.camera:update()
     ctx.ui = UI.new(ctx)
     control.OnInvoke = function(command)
         if command == "status" then return {owner = Core.OWNER, version = Core.VERSION, running = ctx.running, schema = 1}
@@ -159,6 +166,7 @@ local started, failure = pcall(function()
             ctx.vehicle:sampleGround(now)
         end)
         guarded("radar", function() ctx.visuals:update(now) end)
+        guarded("camera", function() ctx.camera:update() end)
         guarded("menu", function() ctx.ui:update() end)
     end)
     scope:connect(services.RunService.PreSimulation, function(dt)

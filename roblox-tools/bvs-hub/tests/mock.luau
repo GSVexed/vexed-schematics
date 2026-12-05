@@ -52,6 +52,15 @@ local function fixture()
     object = function(class, name, parent, props)
         local o = {props = props or {}, children = {}, attributes = {}, signals = {}}
         o.props.ClassName, o.props.Name = class, name or class
+        if class == "Team" then
+            local palette = {['Police Officer']={0.15,0.35,0.8},Civilian={0.85,0.65,0.1},Paramedic={0.1,0.7,0.3}}
+            local c = palette[name] or {0.5,0.5,0.5}
+            o.props.TeamColor = {Color = {R=c[1],G=c[2],B=c[3],kind="Color3"}}
+        elseif class == "Player" then
+            o.props.CameraMinZoomDistance, o.props.CameraMaxZoomDistance = 0.5, 50
+        elseif class == "BodyAngularVelocity" then
+            o.props.AngularVelocity, o.props.MaxTorque = o.props.AngularVelocity or vec(0,0,103.4), o.props.MaxTorque or vec(100,100,100)
+        end
         if baseParts[class] then
             o.props.Size, o.props.Position = o.props.Size or vec(2, 2, 2), o.props.Position or vec()
             o.props.CFrame, o.props.AssemblyLinearVelocity = o.props.CFrame or cf(o.props.Position), o.props.AssemblyLinearVelocity or vec()
@@ -143,9 +152,10 @@ local function fixture()
     local services = {}
     for _, name in {"Players", "RunService", "UserInputService", "Workspace", "HttpService", "TextChatService", "VirtualUser"} do services[name] = object(name, name, game) end
     function game:GetService(name) return assert(services[name], "Unexpected service " .. name) end
-    local camera = object("Camera", "Camera", services.Workspace, {CFrame = cf(), FieldOfView = 70, ViewportSize = vec(1920, 1080)})
+    local camera = object("Camera", "Camera", services.Workspace, {CFrame = cf(), CameraType = enum.CameraType.Custom, FieldOfView = 70, ViewportSize = vec(1920, 1080)})
     services.Workspace.CurrentCamera = camera
     local player = object("Player", "Joel", services.Players)
+    player.CameraMode = enum.CameraMode.Classic
     local gui = object("PlayerGui", "PlayerGui", player)
     object("PlayerScripts", "PlayerScripts", player)
     local character = object("Model", "Character", services.Workspace)
@@ -175,7 +185,7 @@ local function fixture()
     end
     local env = setmetatable({game = game, workspace = services.Workspace, Enum = enum,
         Instance = {new = function(class) return object(class) end},
-        Color3 = {fromRGB = function(r, g, b) return {R = r / 255, G = g / 255, B = b / 255} end},
+        Color3 = {fromRGB = function(r, g, b) return {R = r / 255, G = g / 255, B = b / 255,kind="Color3"} end},
         Vector3 = {new = vec, zero = vec()}, Vector2 = {new = vec, zero = vec()},
         UDim = {new = function(a, b) return {Scale = a, Offset = b, kind = "UDim"} end},
         UDim2 = {new = dim, fromOffset = function(x, y) return dim(0, x, 0, y) end, fromScale = function(x, y) return dim(x, 0, y, 0) end},
@@ -230,7 +240,8 @@ local function fixture()
         local seat = object("VehicleSeat", "DriveSeat", car, {Position = vec(0, 1, 0), Occupant = humanoid})
         local wheels = object("Folder", "Wheels", car)
         for i, wheel in {"FL", "FR", "RL", "RR"} do
-            object("Part", wheel, wheels, {Position = vec(if i % 2 == 0 then 3 else -3, 0, if i < 3 then -4 else 4)})
+            local part = object("Part", wheel, wheels, {Size=vec(4.12,2,2),Position = vec(if i % 2 == 0 then 3 else -3, 0, if i < 3 then -4 else 4)})
+            object("BodyAngularVelocity", "#AV", part)
         end
         humanoid.SeatPart = seat
         local interface = object("ScreenGui", "A-Chassis Interface", gui)

@@ -1,5 +1,5 @@
 local Core = {}
-Core.VERSION = "1.0.0-rc1"
+Core.VERSION = "1.0.0-rc2"
 Core.PLACE = 136884392693398
 Core.UNIVERSE = 10780119387
 Core.OWNER = "VexedBirminghamHub"
@@ -22,12 +22,13 @@ end
 
 local profileDefault = {
     preset = "Stock", steering = false, acceleration = false, braking = false,
-    grip = false, curb = false, topSpeed = 145, strength = 1, response = 1.35,
+    grip = false, curb = false, speedGain = 6, strength = 1, response = 1.1, handlingRevision = 2,
 }
 local defaults = {
     schema = 1, radar = true, policy = "Sides", enemyMode = "Tag", allyMode = "Aura",
     neutralMode = "Off", range = 3000, tagScale = 1, hud = true, pursuit = true,
-    antiIdle = true, profileChoice = "Auto", profiles = {volt = profileDefault, estate = profileDefault, other = profileDefault},
+    antiIdle = true, zoom = true, zoomDistance = 750, policeMode = "Tag", policePriority = true,
+    policeFinder = true, policeRange = 6000, profileChoice = "Auto", profiles = {volt = profileDefault, estate = profileDefault, other = profileDefault},
 }
 local modes = {Off = true, Aura = true, Tag = true}
 
@@ -37,9 +38,13 @@ function Core.profile(raw)
     for _, k in {"steering", "acceleration", "braking", "grip", "curb"} do
         if type(raw[k]) == "boolean" then p[k] = raw[k] end
     end
-    p.topSpeed = Core.number(raw.topSpeed, p.topSpeed, 70, 165)
-    p.strength = Core.number(raw.strength, p.strength, 0.5, 1.5)
-    p.response = Core.number(raw.response, p.response, 0.8, 2)
+    p.speedGain = Core.number(raw.speedGain, if raw.preset == "Pursuit" then 10 else p.speedGain, 0, 12)
+    p.strength = Core.number(raw.strength, p.strength, 0.5, 1.25)
+    p.response = Core.number(raw.response, p.response, 0.8, 1.25)
+    if raw.handlingRevision ~= 2 then
+        p.curb = false
+        p.response = if raw.preset == "Pursuit" then 1.15 else 1.1
+    end
     if raw.preset == "Stock" or raw.preset == "Road" or raw.preset == "Pursuit" or raw.preset == "Custom" then
         p.preset = raw.preset
     end
@@ -49,18 +54,20 @@ end
 function Core.config(raw)
     local c = Core.copy(defaults)
     if type(raw) ~= "table" or raw.schema ~= 1 then return c end
-    for _, k in {"radar", "hud", "pursuit", "antiIdle"} do
+    for _, k in {"radar", "hud", "pursuit", "antiIdle", "zoom", "policePriority", "policeFinder"} do
         if type(raw[k]) == "boolean" then c[k] = raw[k] end
     end
     if raw.policy == "Sides" or raw.policy == "Wanted" then c.policy = raw.policy end
     if raw.profileChoice == "Auto" or raw.profileChoice == "volt" or raw.profileChoice == "estate" or raw.profileChoice == "other" then
         c.profileChoice = raw.profileChoice
     end
-    for _, k in {"enemyMode", "allyMode", "neutralMode"} do
+    for _, k in {"enemyMode", "allyMode", "neutralMode", "policeMode"} do
         if modes[raw[k]] then c[k] = raw[k] end
     end
     c.range = Core.number(raw.range, c.range, 250, 6000)
     c.tagScale = Core.number(raw.tagScale, c.tagScale, 0.75, 1.5)
+    c.zoomDistance = Core.number(raw.zoomDistance, c.zoomDistance, 100, 1500)
+    c.policeRange = Core.number(raw.policeRange, c.policeRange, 500, 12000)
     if type(raw.profiles) == "table" then
         for _, k in {"volt", "estate", "other"} do c.profiles[k] = Core.profile(raw.profiles[k]) end
     end
@@ -72,13 +79,26 @@ function Core.preset(name)
     if name == "Road" or name == "Pursuit" then
         p.preset = name
         p.steering, p.acceleration, p.braking, p.grip = true, true, true, true
-        if name == "Pursuit" then p.strength, p.response, p.topSpeed = 1.25, 1.55, 160 end
+        if name == "Pursuit" then p.strength, p.response, p.speedGain = 1.15, 1.15, 10 end
     end
     return p
 end
 
+function Core.isPolice(team)
+    return type(team) == "string" and string.find(string.lower(team), "police", 1, true) ~= nil
+end
+
+function Core.approach(current, target, step)
+    return current + math.clamp(target - current, -step, step)
+end
+
+function Core.speedTarget(nativeMph, p)
+    if not Core.finite(nativeMph) or nativeMph <= 0 then return nil end
+    return math.min(nativeMph * (1 + p.speedGain / 100), 165)
+end
+
 local function emergency(team)
-    return team == "Police Officer" or team == "Paramedic"
+    return Core.isPolice(team) or team == "Paramedic"
 end
 
 function Core.relation(localTeam, targetTeam, wanted, policy)
@@ -86,13 +106,13 @@ function Core.relation(localTeam, targetTeam, wanted, policy)
     if policy == "Sides" then
         return if emergency(localTeam) == emergency(targetTeam) then "ally" else "enemy"
     end
-    if localTeam == "Police Officer" then
+    if Core.isPolice(localTeam) then
         if emergency(targetTeam) then return "ally" end
         return if Core.finite(wanted) and wanted > 0 then "enemy" else "neutral"
     elseif localTeam == "Paramedic" then
         return if emergency(targetTeam) then "ally" else "neutral"
     end
-    if targetTeam == "Police Officer" then return "enemy" end
+    if Core.isPolice(targetTeam) then return "enemy" end
     return if targetTeam == "Paramedic" then "neutral" else "ally"
 end
 
@@ -149,24 +169,25 @@ function Core.acceleration(sample, p, dt)
     local forward, lateral = sample.forward, sample.lateral
     local ax, ay = 0, 0
     local speed = math.sqrt(forward * forward + lateral * lateral)
-    local cap = p.topSpeed * Core.SPEED_DIVISOR
-    if p.acceleration and sample.gear > 0 and sample.throttle > 0.05 and sample.brake < 0.05
+    local target = Core.speedTarget(sample.nativeCap, p)
+    local cap = target and target * Core.SPEED_DIVISOR
+    if p.acceleration and cap and sample.gear > 0 and sample.throttle > 0.05 and sample.brake < 0.05
         and forward > -3 and cap > speed then
         local corner = 1 - math.clamp(math.abs(sample.steer) * speed / 280, 0, 0.7)
         local slip = 1 - math.clamp(math.abs(lateral) / math.max(speed, 15), 0, 0.8)
-        ax = 18 * p.strength * sample.throttle * math.clamp((cap - speed) / 55, 0, 1) * corner * slip
+        ax = 4 * p.strength * sample.throttle * math.clamp((cap - speed) / 25, 0, 1) * corner * slip
     end
     if p.braking and speed > 4 then
         local amount = if sample.gear < 0 then sample.throttle else sample.brake
-        local decel = math.min(34 * p.strength * amount, math.abs(forward) / step)
+        local decel = math.min(8 * p.strength * amount, math.abs(forward) / step)
         ax -= math.sign(forward) * decel
     end
     -- A soft ceiling leaves margin below the native respawn request. It does not disable that check.
-    if p.acceleration and forward > cap then
-        ax -= math.min((forward - cap) * 2, 45 * p.strength, forward / step)
+    if p.acceleration and cap and forward > cap then
+        ax -= math.min((forward - cap) * 0.75, 12 * p.strength, forward / step)
     end
     if p.grip and speed > 6 then
-        ay = -math.sign(lateral) * math.min(math.abs(lateral) * 2.2 * p.strength, 40, math.abs(lateral) / step)
+        ay = -math.sign(lateral) * math.min(math.abs(lateral) * 0.65 * p.strength, 12, math.abs(lateral) / step)
     end
     return ax, ay
 end

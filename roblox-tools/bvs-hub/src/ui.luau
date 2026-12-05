@@ -52,9 +52,9 @@ function UI.new(ctx)
     local footer = text(window, "Right Shift · session settings", 10, C.muted)
     footer.Position, footer.Size = UDim2.new(0, 20, 1, -26), UDim2.new(1, -40, 0, 17)
 
-    for i, name in {"Drive", "Radar", "Settings"} do
+    for i, name in {"Drive", "Radar", "Camera", "Settings"} do
         local tab = button(tabs, name)
-        tab.Position, tab.Size = UDim2.new((i - 1) / 3, 3, 0, 0), UDim2.new(1 / 3, -6, 1, 0)
+        tab.Position, tab.Size = UDim2.new((i - 1) / 4, 3, 0, 0), UDim2.new(1 / 4, -6, 1, 0)
         tabButtons[name] = tab
         local page = make("ScrollingFrame", {Name = name, Position = UDim2.fromOffset(18, 115),
             Size = UDim2.new(1, -36, 1, -149), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -145,12 +145,14 @@ function UI.new(ctx)
             local p = ctx.vehicle:profile(); p[key], p.preset = value, "Custom"
         end)
     end
-    local status = row(pages.Drive, 59)
+    local status = row(pages.Drive, 80)
     status.BackgroundColor3, status.BackgroundTransparency = C.panel, 0
     round(status)
     local vehicleName, vehicleDetail = text(status, "On foot", 14), text(status, "Enter the driver's seat", 10, C.muted)
     vehicleName.Position, vehicleName.Size = UDim2.fromOffset(11, 8), UDim2.new(1, -22, 0, 20)
     vehicleDetail.Position, vehicleDetail.Size = UDim2.fromOffset(11, 31), UDim2.new(1, -22, 0, 18)
+    local speedDetail = text(status, "Measured speed appears while driving", 10, C.accent)
+    speedDetail.Position, speedDetail.Size = UDim2.fromOffset(11, 52), UDim2.new(1, -22, 0, 18)
     local presetRow = row(pages.Drive, 32)
     for i, name in {"Stock", "Road", "Pursuit"} do
         local control = button(presetRow, name)
@@ -169,15 +171,20 @@ function UI.new(ctx)
     profileToggle("Stronger service braking", "braking")
     profileToggle("Lateral grip assistance", "grip")
     profileToggle("Low curb recovery", "curb")
-    slider(pages.Drive, "Speed ceiling · game scale", 70, 165, 5, function() return ctx.vehicle:profile().topSpeed end,
-        function(v) local p = ctx.vehicle:profile(); p.topSpeed, p.preset = v, "Custom" end, "%.0f")
-    slider(pages.Drive, "Assist strength", 0.5, 1.5, 0.05, function() return ctx.vehicle:profile().strength end,
+    slider(pages.Drive, "Top-speed increase", 0, 12, 1, function() return ctx.vehicle:profile().speedGain end,
+        function(v) local p = ctx.vehicle:profile(); p.speedGain, p.preset = v, "Custom" end, "+%.0f%%")
+    slider(pages.Drive, "Assist strength", 0.5, 1.25, 0.05, function() return ctx.vehicle:profile().strength end,
         function(v) local p = ctx.vehicle:profile(); p.strength, p.preset = v, "Custom" end, "%.2f×")
-    slider(pages.Drive, "Steering response", 0.8, 2, 0.05, function() return ctx.vehicle:profile().response end,
+    slider(pages.Drive, "Steering response", 0.8, 1.25, 0.05, function() return ctx.vehicle:profile().response end,
         function(v) local p = ctx.vehicle:profile(); p.response, p.preset = v, "Custom" end, "%.2f×")
-    note(pages.Drive, "Road and Pursuit need driving tests. Curb recovery is optional and has a five-second cooldown.", 35)
+    note(pages.Drive, "Road targets +6%; Pursuit +10%. A 78 mph baseline gives about 83 / 86 mph. Targets need driving verification. Curb recovery stays off unless enabled.", 50)
 
-    toggle(pages.Radar, "Red / blue minimap dots", function() return ctx.config.radar end, function(v) ctx.config.radar = v end)
+    toggle(pages.Radar, "Team-colour minimap markers", function() return ctx.config.radar end, function(v) ctx.config.radar = v end)
+    toggle(pages.Radar, "Police finder", function() return ctx.config.policeFinder end, function(v) ctx.config.policeFinder = v end)
+    toggle(pages.Radar, "Prioritise police outlines", function() return ctx.config.policePriority end, function(v) ctx.config.policePriority = v end)
+    cycle(pages.Radar, "Police world visuals", {"Off", "Aura", "Tag"}, {Off = "OFF", Aura = "Outline", Tag = "Outline + tag"},
+        function() return ctx.config.policeMode end, function(v) ctx.config.policeMode = v end)
+    slider(pages.Radar, "Police range · studs", 500, 12000, 500, function() return ctx.config.policeRange end, function(v) ctx.config.policeRange = v end, "%.0f")
     cycle(pages.Radar, "Target policy", {"Sides", "Wanted"}, {Sides = "Opposing sides", Wanted = "Roles + wanted"},
         function() return ctx.config.policy end, function(v) ctx.config.policy = v end)
     for _, spec in {{"Enemy world visuals", "enemyMode"}, {"Ally world visuals", "allyMode"}, {"Neutral world visuals", "neutralMode"}} do
@@ -189,7 +196,13 @@ function UI.new(ctx)
     slider(pages.Radar, "Tag size", 0.75, 1.5, 0.05, function() return ctx.config.tagScale end, function(v) ctx.config.tagScale = v end, "%.2f×")
     toggle(pages.Radar, "Pursuit direction & closing cue", function() return ctx.config.pursuit end, function(v) ctx.config.pursuit = v end)
     local radarStatus = note(pages.Radar, "Waiting for minimap", 24)
-    note(pages.Radar, "Blue = same side, red = opposing side. Roles + wanted marks wanted civilians for police. W? means wanted state is unavailable. Only streamed targets are shown.", 64)
+    note(pages.Radar, "Actual team colours are used throughout. P marks police on the minimap; POLICE labels and the finder help locate officers. Only available positions are shown.", 64)
+
+    toggle(pages.Camera, "Zoom unlocker", function() return ctx.config.zoom end, function(v) ctx.config.zoom = v end)
+    slider(pages.Camera, "Maximum zoom · studs", 100, 1500, 50, function() return ctx.config.zoomDistance end,
+        function(v) ctx.config.zoomDistance = v end, "%.0f")
+    local cameraStatus = note(pages.Camera, "Zoom ready", 38)
+    note(pages.Camera, "Use the mouse wheel to zoom. Cockpit cameras and cutscenes keep their own controls. Disable zoom unlocker to restore the game's zoom range.", 58)
 
     toggle(pages.Settings, "Compact driving HUD", function() return ctx.config.hud end, function(v) ctx.config.hud = v end)
     toggle(pages.Settings, "Anti-AFK", function() return ctx.config.antiIdle end, function(v) ctx.config.antiIdle = v end)
@@ -259,11 +272,15 @@ function UI.new(ctx)
         end
         vehicleName.Text = ctx.vehicle.name
         vehicleDetail.Text = ctx.vehicle.steeringStatus
+        speedDetail.Text = string.format("Actual %.0f mph · peak %.0f · target %s", ctx.vehicle.speed, ctx.vehicle.peak,
+            if ctx.vehicle.targetSpeed then string.format("~%.0f mph", ctx.vehicle.targetSpeed) else "unavailable / stock")
         radarStatus.Text = ctx.visuals.mapStatus .. " · " .. tostring(ctx.visuals.count) .. " targets"
+        cameraStatus.Text = ctx.camera.status
         footer.Text = if ctx.notice and ctx.now() < ctx.noticeUntil then ctx.notice else "Right Shift · " .. ctx.persistenceStatus
         hud.Visible = ctx.config.hud
-        hudTop.Text = string.format("%.0f  ·  %s  ·  %s", ctx.vehicle.speed, ctx.vehicle.name, ctx.vehicle.status)
-        hudBottom.Text = if ctx.config.pursuit then ctx.visuals.threat else ctx.vehicle.steeringStatus
+        hudTop.Text = string.format("%.0f mph  ·  %s  ·  %s", ctx.vehicle.speed, ctx.vehicle.name, ctx.vehicle.status)
+        hudBottom.Text = if ctx.config.policeFinder then ctx.visuals.policeCue
+            elseif ctx.config.pursuit then ctx.visuals.threat else ctx.vehicle.steeringStatus
         local camera = ctx.services.Workspace.CurrentCamera
         local viewport = camera and camera.ViewportSize
         if viewport and viewport ~= lastViewport then

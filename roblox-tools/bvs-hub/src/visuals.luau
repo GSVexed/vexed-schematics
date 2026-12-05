@@ -1,9 +1,17 @@
 local Visuals = {}
-local colors = {
-    enemy = Color3.fromRGB(249, 93, 111), ally = Color3.fromRGB(96, 165, 250),
-    neutral = Color3.fromRGB(166, 184, 196),
-}
+local fallbackColor = Color3.fromRGB(166, 184, 196)
 local priority = {enemy = 3, ally = 2, neutral = 1}
+
+local function teamColor(player)
+    local ok, color = pcall(function() return player.Team and player.Team.TeamColor.Color end)
+    return if ok and typeof(color) == "Color3" then color else fallbackColor
+end
+
+local function direction(frame, vector)
+    local localVector = frame:VectorToObjectSpace(vector)
+    local sector = math.floor(math.atan2(localVector.X, -localVector.Z) / (math.pi / 4) + 0.5) % 8
+    return ({"ahead", "ahead-right", "right", "behind-right", "behind", "behind-left", "left", "ahead-left"})[sector + 1]
+end
 
 local function wanted(player, character)
     local junk = player:FindFirstChild("PlayerJunk")
@@ -28,10 +36,12 @@ end
 
 function Visuals.new(ctx)
     local s, scope = ctx.services, ctx.scope
-    local api = {groups = {}, count = 0, threat = "No streamed opponents nearby", mapStatus = "Waiting for minimap"}
+    local api = {groups = {}, count = 0, threat = "No streamed opponents nearby", mapStatus = "Waiting for minimap",
+        policeTotal = 0, policeContacts = 0, policeCue = "Checking police positions"}
     local roster, mapCandidates, worldPool, mapPool = {}, {}, {}, {}
     local poolRoot = scope:own(Instance.new("Folder"))
-    poolRoot.Name, poolRoot.Parent = "VexedBVSTargets", ctx.gui
+    poolRoot.Name, poolRoot.Parent = "VexedBVSTargets", s.Workspace
+    poolRoot:SetAttribute("Owner", Core.OWNER)
     local map, host, layer, settings, nextSettings = nil, nil, nil, nil, 0
     local function addPlayer(p) if p ~= ctx.player then roster[p] = true end end
     for _, p in s.Players:GetPlayers() do addPlayer(p) end
@@ -53,19 +63,24 @@ function Visuals.new(ctx)
         local highlight = Instance.new("Highlight")
         highlight.Name = "Outline"
         highlight.FillTransparency = 1
-        highlight.OutlineTransparency = 0.05
+        highlight.OutlineTransparency = 0
         highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
         highlight.Enabled, highlight.Parent = false, poolRoot
         local tag = Instance.new("BillboardGui")
         tag.Name, tag.AlwaysOnTop, tag.LightInfluence = "Name", true, 0
-        tag.Size, tag.StudsOffsetWorldSpace = UDim2.fromOffset(220, 28), Vector3.new(0, 4, 0)
-        tag.Enabled, tag.Parent = false, ctx.gui
+        tag.Size, tag.StudsOffsetWorldSpace = UDim2.fromOffset(250, 37), Vector3.new(0, 4, 0)
+        tag.Enabled, tag.Parent = false, ctx.guiParent
+        tag:SetAttribute("Owner", Core.OWNER)
         scope:own(tag)
         local label = Instance.new("TextLabel")
-        label.Size, label.BackgroundTransparency = UDim2.fromScale(1, 1), 1
+        label.Size, label.Position, label.BackgroundTransparency = UDim2.new(1, 0, 0, 19), UDim2.fromOffset(0, 15), 1
         label.Font, label.TextSize = Enum.Font.GothamMedium, 12
-        label.TextStrokeTransparency, label.Parent = 0.35, tag
-        local item = {highlight = highlight, tag = tag, label = label}
+        label.TextStrokeTransparency, label.Parent = 0, tag
+        local role = Instance.new("TextLabel")
+        role.Name, role.Size, role.BackgroundTransparency = "Role", UDim2.new(1, 0, 0, 15), 1
+        role.Font, role.TextSize, role.TextColor3 = Enum.Font.GothamBold, 10, Color3.fromRGB(245, 248, 252)
+        role.TextStrokeTransparency, role.Parent = 0, tag
+        local item = {highlight = highlight, tag = tag, label = label, role = role}
         worldPool[index] = item
         return item
     end
@@ -113,10 +128,14 @@ function Visuals.new(ctx)
         local myHumanoid = ctx.player.Character and ctx.player.Character:FindFirstChildOfClass("Humanoid")
         local myCar = myHumanoid and myHumanoid.SeatPart and Vehicle.find(myHumanoid.SeatPart)
         local groups, count = {}, 0
+        self.policeTotal, self.policeContacts = 0, 0
         local localTeam = ctx.player.Team and ctx.player.Team.Name
         for player in pairs(roster) do
             if count >= 128 then break end
             count += 1
+            local teamName = player.Team and player.Team.Name
+            local police = Core.isPolice(teamName)
+            if police then self.policeTotal += 1 end
             local character = player.Character
             local root = character and character:FindFirstChild("HumanoidRootPart")
             local hum = character and character:FindFirstChildOfClass("Humanoid")
@@ -127,22 +146,24 @@ function Visuals.new(ctx)
                 local part = if car then car:FindFirstChild("DriveSeat") else root
                 if part and part:IsA("BasePart") and (not car or car ~= myCar) then
                     local distance = (part.Position - selfPosition).Magnitude
-                    if distance <= ctx.config.range then
+                    if ctx.config.radar or distance <= (if police then ctx.config.policeRange else ctx.config.range) then
                         local level = wanted(player, character)
-                        local relation = Core.relation(localTeam, player.Team and player.Team.Name, level, ctx.config.policy)
+                        local relation = Core.relation(localTeam, teamName, level, ctx.config.policy)
                         local group = groups[target]
                         if not group then
                             group = {target = target, part = part, relation = relation, distance = distance,
-                                name = player.Name, wanted = level, unknownWanted = level == nil, occupants = 0, driver = false}
+                                name = player.Name, wanted = level, unknownWanted = level == nil, occupants = 0,
+                                police = police, team = teamName, color = teamColor(player), primaryScore = -1}
                             groups[target] = group
                         end
                         group.occupants += 1
+                        group.police = group.police or police
                         group.unknownWanted = group.unknownWanted or level == nil
                         if level ~= nil then group.wanted = math.max(group.wanted or 0, level) end
                         if priority[relation] > priority[group.relation] then group.relation = relation end
-                        if seat and seat.Name == "DriveSeat" or not group.driver and group.occupants == 1 then
-                            group.name = player.Name
-                            group.driver = seat ~= nil and seat.Name == "DriveSeat"
+                        local score = (if police then 100 else 0) + (if seat and seat.Name == "DriveSeat" then 10 else 0)
+                        if score > group.primaryScore then
+                            group.name, group.color, group.team, group.primaryScore, group.mapPart = player.Name, teamColor(player), teamName, score, root
                         end
                     end
                 end
@@ -150,21 +171,38 @@ function Visuals.new(ctx)
         end
         local ordered = {}
         for _, group in pairs(groups) do table.insert(ordered, group) end
-        table.sort(ordered, function(a, b) return a.distance < b.distance end)
+        local function worldRank(group)
+            if ctx.config.policePriority and not Core.isPolice(localTeam) and group.police then return 0 end
+            return if group.relation == "enemy" then 1 else 2
+        end
+        table.sort(ordered, function(a, b)
+            local ra, rb = worldRank(a), worldRank(b)
+            return if ra == rb then a.distance < b.distance else ra < rb
+        end)
         self.groups, self.count, self.threat = ordered, #ordered, "No streamed opponents nearby"
-        local worldIndex, nearest = 0, nil
+        local worldIndex, nearest, nearestPolice = 0, nil, nil
         for _, group in ordered do
             if (group.wanted or 0) == 0 and group.unknownWanted then group.wanted = nil end
-            if not nearest and group.relation == "enemy" then nearest = group end
-            local mode = ctx.config[group.relation .. "Mode"]
-            if mode ~= "Off" and worldIndex < Core.MAX_TARGETS then
+            if group.relation == "enemy" and (not nearest or group.distance < nearest.distance) then nearest = group end
+            if group.police then
+                self.policeContacts += 1
+                if not nearestPolice or group.distance < nearestPolice.distance then nearestPolice = group end
+            end
+            local mode = if group.police then ctx.config.policeMode else ctx.config[group.relation .. "Mode"]
+            local worldRange = if group.police then ctx.config.policeRange else ctx.config.range
+            if mode ~= "Off" and group.distance <= worldRange and worldIndex < Core.MAX_TARGETS then
                 worldIndex += 1
                 local item = worldItem(worldIndex)
                 item.group = group
-                item.highlight.Adornee, item.highlight.OutlineColor, item.highlight.Enabled = group.target, colors[group.relation], true
-                item.tag.Adornee, item.tag.MaxDistance, item.tag.Enabled = group.part, ctx.config.range, mode == "Tag"
-                item.label.TextColor3, item.label.TextSize = colors[group.relation], 12 * ctx.config.tagScale
-                local stars = if group.wanted == nil then " · W?" elseif group.wanted > 0 then " · " .. tostring(group.wanted) .. "☆" else ""
+                item.highlight.Adornee, item.highlight.OutlineColor, item.highlight.Enabled = group.target, group.color, true
+                item.tag.Adornee, item.tag.MaxDistance, item.tag.Enabled = group.part,
+                    if group.police then ctx.config.policeRange else ctx.config.range, mode == "Tag"
+                item.label.TextColor3, item.label.TextSize = group.color, 12 * ctx.config.tagScale
+                item.role.TextSize = 10 * ctx.config.tagScale
+                item.role.Text = (if group.police then "POLICE" else group.team or "TEAM UNKNOWN") .. string.format(" · %.0f studs", group.distance)
+                local showUnknown = Core.isPolice(localTeam) and not group.police
+                local stars = if group.wanted == nil then (if showUnknown then " · W?" else "")
+                    elseif group.wanted > 0 then " · " .. tostring(group.wanted) .. "☆" else ""
                 local passengers = if group.occupants > 1 then " +" .. tostring(group.occupants - 1) else ""
                 item.label.Text = group.name .. passengers .. stars
             end
@@ -178,12 +216,16 @@ function Visuals.new(ctx)
             local relative = nearest.part.Position - selfPosition
             local relativeVelocity = nearest.part.AssemblyLinearVelocity - selfVelocity
             local distance, closing = Core.closing(relative.X, relative.Z, relativeVelocity.X, relativeVelocity.Z)
-            local localDirection = selfRoot.CFrame:VectorToObjectSpace(relative)
-            local direction = if math.abs(localDirection.X) > math.abs(localDirection.Z) then (if localDirection.X > 0 then "right" else "left")
-                else (if localDirection.Z < 0 then "ahead" else "behind")
-            self.threat = string.format("Opponent %s · %.0f studs · %s %.0f", direction, distance,
+            local frame = ctx.vehicle.current and ctx.vehicle.current.seat.CFrame or selfRoot.CFrame
+            self.threat = string.format("Opponent %s · %.0f studs · %s %.0f", direction(frame, relative), distance,
                 if closing >= 0 then "closing" else "opening", math.abs(closing) / Core.SPEED_DIVISOR)
         end
+        if nearestPolice and selfRoot then
+            local frame = ctx.vehicle.current and ctx.vehicle.current.seat.CFrame or selfRoot.CFrame
+            self.policeCue = string.format("POLICE %s · %.0f studs · %d contacts", direction(frame, nearestPolice.part.Position - selfPosition), nearestPolice.distance, self.policeContacts)
+        elseif self.policeTotal > 0 then
+            self.policeCue = string.format("POLICE · %d on team · locations not streamed or outside range", self.policeTotal)
+        else self.policeCue = "POLICE · none currently on the police team" end
     end
 
     function api:render()
@@ -205,7 +247,7 @@ function Visuals.new(ctx)
         local gradient = map:FindFirstChildOfClass("UIGradient")
         local index = 0
         for _, group in self.groups do
-            if group.relation ~= "neutral" and group.part.Parent then
+            if group.part.Parent then
                 index += 1
                 local item = mapPool[index]
                 if not item then
@@ -216,17 +258,30 @@ function Visuals.new(ctx)
                     round.CornerRadius, round.Parent = UDim.new(1, 0), dot
                     local stroke = Instance.new("UIStroke")
                     stroke.Color, stroke.Thickness, stroke.Parent = Color3.fromRGB(15, 23, 42), 1.5, dot
-                    item = {dot = dot, stroke = stroke}
+                    local glyph = Instance.new("TextLabel")
+                    glyph.Size, glyph.BackgroundTransparency, glyph.Text = UDim2.fromScale(1, 1), 1, "P"
+                    glyph.Font, glyph.TextSize, glyph.TextColor3 = Enum.Font.GothamBold, 10, Color3.fromRGB(255, 255, 255)
+                    glyph.TextStrokeTransparency, glyph.ZIndex, glyph.Parent = 0, 36, dot
+                    item = {dot = dot, stroke = stroke, round = round, glyph = glyph}
                     mapPool[index] = item
                 end
-                local position = group.part.Position
+                local mapPart = if group.mapPart and group.mapPart.Parent then group.mapPart else group.part
+                local position = mapPart.Position
                 local localPosition = camera.CFrame:PointToObjectSpace(Vector3.new(position.X, 0, position.Z) / divide)
                 local x, y = Core.project(localPosition.X, localPosition.Y, localPosition.Z, camera.FieldOfView, size.X, size.Y, radius)
                 item.dot.Visible = x ~= nil
                 if x then
-                    item.dot.Position, item.dot.BackgroundColor3 = UDim2.fromOffset(x, y), colors[group.relation]
+                    local viewport = s.Workspace.CurrentCamera and s.Workspace.CurrentCamera.ViewportSize
+                    local scale = if viewport then math.clamp(viewport.X / 1920, 0.65, 2) else 1
+                    local pixels = (if group.police then 16 else 14) * scale
+                    item.dot.Size, item.dot.ZIndex = UDim2.fromOffset(pixels, pixels), if group.police then 35 else 32
+                    item.dot.Position, item.dot.BackgroundColor3 = UDim2.fromOffset(x, y), group.color
+                    item.round.CornerRadius = if group.police then UDim.new(0, 3) else UDim.new(1, 0)
+                    item.stroke.Color, item.stroke.Thickness = if group.police then Color3.fromRGB(245, 248, 252) else Color3.fromRGB(15, 23, 42), if group.police then 2 else 1.5
+                    item.glyph.Visible, item.glyph.TextSize = group.police, 10 * scale
                     local alpha = if gradient and size.Y > 0 then math.clamp((1 - sequenceAt(gradient.Transparency, y / size.Y) - 0.25) / 0.75, 0, 1) else 1
                     item.dot.BackgroundTransparency, item.stroke.Transparency = 1 - alpha, 1 - alpha
+                    item.glyph.TextTransparency = 1 - alpha
                 end
             end
         end

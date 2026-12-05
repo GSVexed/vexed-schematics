@@ -2,10 +2,15 @@ local kit = fixture()
 local m = kit:load(MODULES)
 local C = m.Core
 local config = C.config({schema = 1, range = math.huge, tagScale = -99, policy = "bogus", profiles = {
-    volt = {topSpeed = 9999, strength = 0 / 0, response = 999, acceleration = "true"}, estate = {topSpeed = 120}}, unexpected = true})
+    volt = {speedGain = 9999, strength = 0 / 0, response = 999, acceleration = "true", handlingRevision = 2}, estate = {speedGain = 8}}, unexpected = true})
 assert(config.range == 3000 and config.tagScale == 0.75 and config.policy == "Sides")
-assert(config.profiles.volt.topSpeed == 165 and config.profiles.volt.strength == 1 and config.profiles.volt.response == 2)
-assert(config.profiles.volt.acceleration == false and config.profiles.estate.topSpeed == 120 and config.unexpected == nil)
+assert(config.profiles.volt.speedGain == 12 and config.profiles.volt.strength == 1 and config.profiles.volt.response == 1.25)
+assert(config.profiles.volt.acceleration == false and config.profiles.estate.speedGain == 8 and config.unexpected == nil)
+assert(math.abs(C.speedTarget(78, C.preset("Road")) - 82.68) < 1e-8)
+assert(math.abs(C.speedTarget(78, C.preset("Pursuit")) - 85.8) < 1e-8)
+assert(C.speedTarget(nil, C.preset("Road")) == nil)
+local migrated = C.profile({preset="Pursuit",topSpeed=160,curb=true,response=1.55})
+assert(migrated.speedGain == 10 and migrated.curb == false and migrated.response == 1.15 and migrated.topSpeed == nil)
 config.profiles.volt.steering = true
 assert(config.profiles.estate.steering == false and C.config(nil).profiles.volt.steering == false)
 assert(C.config({schema = 100, radar = false}).radar == true)
@@ -27,9 +32,9 @@ assert(not C.isTune(invalid))
 
 local p = C.preset("Pursuit")
 local sample = {driver = true, grounded = true, engine = true, blocked = false, park = false, up = 1,
-    forward = 20, lateral = 5, gear = 1, throttle = 1, brake = 0, steer = 0}
+    forward = 20, lateral = 5, gear = 1, throttle = 1, brake = 0, steer = 0, nativeCap = 78}
 local ax, ay = C.acceleration(sample, p, 1 / 60)
-assert(ax > 0 and ay < 0 and math.abs(ay) <= 40)
+assert(ax > 0 and ax <= 5 and ay < 0 and math.abs(ay) <= 12)
 for _, gate in {"driver", "grounded", "engine"} do
     local blocked = C.copy(sample); blocked[gate] = false
     local x, y = C.acceleration(blocked, p, 1 / 60); assert(x == 0 and y == 0, gate)

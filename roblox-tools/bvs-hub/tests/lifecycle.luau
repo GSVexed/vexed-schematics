@@ -12,7 +12,7 @@ do
     assert(not voltSeat:FindFirstChild("VexedBVSForce"))
     assert(kit:report().profile == "estate" and not kit:report().profileSettings.acceleration)
     kit:click("Pursuit"); kit:frames(30)
-    assert(kit:report().profileSettings.topSpeed == 160 and kit.seat:FindFirstChild("VexedBVSForce").Force.Magnitude > 0)
+    assert(kit:report().profileSettings.speedGain == 10 and kit.seat:FindFirstChild("VexedBVSForce").Force.Magnitude > 0)
     kit.seat.Anchored = true; kit:frames(2)
     assert(kit.seat:FindFirstChild("VexedBVSForce").Force.Magnitude == 0)
     kit.seat.Anchored = false

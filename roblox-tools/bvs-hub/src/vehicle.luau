@@ -23,10 +23,12 @@ function Vehicle.new(ctx)
     local profileNames = {volt = "Chancellor Volt", estate = "Police Valkora Estate", other = "Other vehicle"}
     local api = {current = nil, key = if ctx.config.profileChoice == "Auto" then "volt" else ctx.config.profileChoice,
         name = "On foot", status = "Enter the driver's seat", speed = 0,
-        ground = false, applied = 0, recoveries = 0, rebinds = 0, steeringStatus = "Not driving"}
+        ground = false, applied = 0, peak = 0, targetSpeed = nil, nativeSpeed = nil, motorAdjusted = 0,
+        recoveries = 0, rebinds = 0, steeringStatus = "Not driving"}
     local current, carScope, humanoid
     local discoverAt, groundAt, retryAt = 0, 0, 0
     local lastCurb, stuckSince, groundPoint = -10, nil, nil
+    local smoothForward, smoothLateral = 0, 0
     local ray = RaycastParams.new()
     ray.FilterType = Enum.RaycastFilterType.Exclude
     ray.RespectCanCollide = true
@@ -44,6 +46,8 @@ function Vehicle.new(ctx)
         if carScope then carScope:close() end
         carScope, current, self.current = nil, nil, nil
         self.speed, self.ground, self.applied = 0, false, 0
+        self.targetSpeed, self.nativeSpeed, self.motorAdjusted = nil, nil, 0
+        smoothForward, smoothLateral = 0, 0
         if ctx.config.profileChoice ~= "Auto" then self.key = ctx.config.profileChoice end
         self.name, self.status, self.steeringStatus = "On foot · " .. profileNames[self.key], "Enter the driver's seat", "Not driving"
         groundPoint, stuckSince = nil, nil
@@ -93,6 +97,26 @@ function Vehicle.new(ctx)
         selectProfile()
     end
 
+    local function refreshWheels()
+        if not current then return end
+        local container = current.car:FindFirstChild("Wheels")
+        local fresh = {}
+        if container then
+            for _, wheel in container:GetChildren() do
+                if wheel:IsA("BasePart") and #fresh < 8 then table.insert(fresh, wheel) end
+            end
+        end
+        local tune = current.binding and current.binding.tune or current.detectedTune
+        local layout = tune and tune.Config
+        local changed = #fresh ~= #current.wheels or layout ~= current.layout or not current.drivetrain
+        for i, wheel in fresh do if current.wheels[i] ~= wheel then changed = true end end
+        if changed then
+            if current.drivetrain then current.drivetrain:restore() end
+            current.wheels, current.layout = fresh, layout
+            current.drivetrain = Drivetrain.new(fresh, layout)
+        end
+    end
+
     local function bind(seat, car)
         api:clear()
         carScope = Scope.new()
@@ -100,12 +124,7 @@ function Vehicle.new(ctx)
         api.current = current
         api.rebinds += 1
         ray.FilterDescendantsInstances = {car, player.Character}
-        local wheels = car:FindFirstChild("Wheels")
-        if wheels then
-            for _, wheel in wheels:GetChildren() do
-                if wheel:IsA("BasePart") and #current.wheels < 8 then table.insert(current.wheels, wheel) end
-            end
-        end
+        carScope:add(function() if current and current.drivetrain then current.drivetrain:restore() end end)
         local attachment = carScope:own(Instance.new("Attachment"))
         attachment.Name, attachment.Parent = "VexedBVSAssist", seat
         local force = carScope:own(Instance.new("VectorForce"))
@@ -121,11 +140,13 @@ function Vehicle.new(ctx)
         end
         selectProfile()
         bindSteering()
+        refreshWheels()
     end
 
     function api:refresh()
         selectProfile()
         if current and current.steering then current.steering:refresh() end
+        if current and not self:profile().acceleration and current.drivetrain then current.drivetrain:restore() end
     end
 
     function api:discover(now)
@@ -147,6 +168,7 @@ function Vehicle.new(ctx)
             retryAt = now + 3
             bindSteering()
         end
+        refreshWheels()
         if current.steering then
             current.steering:refresh()
             self.steeringStatus = if current.steering.conflict then "Steering changed by another controller"
@@ -177,11 +199,12 @@ function Vehicle.new(ctx)
         self.applied = 0
         if not self:isDriver() then self:clear(); return end
         local seat, p = current.seat, self:profile()
-        if seat.Anchored then self.status = "Vehicle anchored"; return end
+        if seat.Anchored then self:halt(); self.status = "Vehicle anchored"; return end
         local velocity = seat.AssemblyLinearVelocity
         self.speed = velocity.Magnitude / Core.SPEED_DIVISOR
+        self.peak = math.max(self.peak, self.speed)
         local look = seat.CFrame.LookVector * Vector3.new(1, 0, 1)
-        if look.Magnitude < 0.2 then return end
+        if look.Magnitude < 0.2 then self:halt(); return end
         local forward = look.Unit
         local right = Vector3.new(-forward.Z, 0, forward.X)
         local values = current.values
@@ -194,11 +217,25 @@ function Vehicle.new(ctx)
             blocked = ctx.inputBlocked() or value(current.interface, "ControlsOpen", true) == true,
             park = park, up = seat.CFrame.UpVector.Y, forward = velocity:Dot(forward), lateral = velocity:Dot(right),
             throttle = throttle, brake = brake, gear = gear, steer = Core.number(value(values, "SteerT", seat.SteerFloat), 0, -1, 1)}
+        self.nativeSpeed = current.drivetrain and current.drivetrain:read()
+        self.targetSpeed = if p.acceleration then Core.speedTarget(self.nativeSpeed, p) else nil
+        sample.nativeCap = self.nativeSpeed
+        if current.drivetrain then
+            current.drivetrain:step(p, sample, dt)
+            self.motorAdjusted = current.drivetrain.changed
+        end
         local ax, ay = Core.acceleration(sample, p, dt)
+        if sample.blocked or sample.park or not sample.engine or not sample.grounded or sample.up < 0.65 then
+            smoothForward, smoothLateral = 0, 0
+        else
+            smoothForward = Core.approach(smoothForward, ax, 12 * dt)
+            smoothLateral = Core.approach(smoothLateral, ay, 18 * dt)
+            if brake > 0.05 and gear > 0 then smoothForward = math.min(0, smoothForward) end
+        end
         local mass = seat.AssemblyMass
         if Core.finite(mass) and mass > 0 and not seat.Anchored then
-            current.force.Force = (forward * ax + right * ay) * mass
-            self.applied = math.sqrt(ax * ax + ay * ay)
+            current.force.Force = (forward * smoothForward + right * smoothLateral) * mass
+            self.applied = math.sqrt(smoothForward * smoothForward + smoothLateral * smoothLateral)
         end
         self.status = if sample.blocked then "Paused while typing or controls are open"
             elseif not sample.engine then "Engine off"
@@ -226,6 +263,8 @@ function Vehicle.new(ctx)
 
     function api:halt()
         if current and current.force then current.force.Force = Vector3.zero end
+        if current and current.drivetrain then current.drivetrain:restore() end
+        smoothForward, smoothLateral = 0, 0
         self.applied = 0
     end
     selectProfile()
