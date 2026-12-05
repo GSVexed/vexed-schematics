@@ -64,6 +64,7 @@ local function fixture()
         if baseParts[class] then
             o.props.Size, o.props.Position = o.props.Size or vec(2, 2, 2), o.props.Position or vec()
             o.props.CFrame, o.props.AssemblyLinearVelocity = o.props.CFrame or cf(o.props.Position), o.props.AssemblyLinearVelocity or vec()
+            o.props.AssemblyAngularVelocity = o.props.AssemblyAngularVelocity or vec()
             o.props.AssemblyMass, o.props.Anchored = o.props.AssemblyMass or 35, o.props.Anchored == true
             o.props.ThrottleFloat, o.props.SteerFloat = 0, 0
         end
