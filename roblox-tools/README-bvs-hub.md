@@ -39,7 +39,7 @@ luau-compile roblox-tools/bvs-hub-v1.0.0-rc1.lua >/dev/null
 python roblox-tools/bvs-hub/tests/run_tests.py --luau /path/to/luau
 ```
 
-The official Luau compiler accepts the bundled script. Seven local suites check configuration validation, role/wanted classification, force gates, 30–240 Hz steering response, restoration with other writers, separate vehicle profiles, missing executor capabilities, save failures/recovery, partial-startup cleanup, duplicate launches, a 100-player mock, occupied-car consolidation, curb/wall discrimination, cooldowns and passenger-seat isolation. These are code and mocked-lifecycle checks, not live physics or replication tests.
+The official Luau compiler accepts the bundled script and auto-execute export. Eight local suites check configuration validation, role/wanted classification, force gates, 30–240 Hz steering response, restoration with other writers, separate vehicle profiles, missing executor capabilities, save failures/recovery, partial-startup cleanup, duplicate launches, a 100-player mock, occupied-car consolidation, curb/wall discrimination, cooldowns and passenger-seat isolation. The auto-execute suite also checks early loading, wrong-game isolation and operation without a join-time download. These are code and mocked-lifecycle checks, not live physics or replication tests.
 
 The source is modular under `bvs-hub/src`; the builder produces one standalone script and a SHA256 manifest. Runtime work uses cached rosters and bounded pools, with at most 24 world outlines, up to 128 sampled players, 5 Hz registry updates and a 30 Hz marker pass. There is no whole-world scan, bytecode capture, in-game decompilation, camera/FOV change or collector in the hub.
 
@@ -49,4 +49,10 @@ Use the Volt normally, select Road, and compare acceleration, turning and brakin
 
 Use the police Estate's separate profile when it is next spawned. Live driving, visual alignment and observed replication remain the acceptance work. The existing capture had no useful high-speed segment and could not establish network ownership, so its analysis cannot certify those outcomes.
 
-**Unload & restore vehicle** removes the hub. Re-execute after unloading to reset a subsystem paused by repeated errors. This candidate does not install an auto-execute file.
+**Unload & restore vehicle** removes the hub. Re-execute after unloading to reset a subsystem paused by repeated errors.
+
+## Automatic execution
+
+`bvs-autoexec-v1.0.0-rc1.lua` contains the complete tested hub, preceded by an early game-loading wait. It checks both the current Birmingham universe and place before starting the hub, and needs no network download at join time. The scoped PC installer installs it as `%LOCALAPPDATA%\Potassium\autoexec\VexedBirminghamHub.lua` only when requested, verifying the pinned publication and installed SHA256. An existing owned Birmingham file is backed up before replacement. Other auto-execute files are preserved.
+
+Executing the normal hub does not install files into auto-execute. The auto-execute file starts the hub with saved preferences; a fresh profile remains Stock until Road/Pursuit or individual assistance is selected.

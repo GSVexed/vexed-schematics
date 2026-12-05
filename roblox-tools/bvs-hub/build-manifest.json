@@ -3,5 +3,7 @@
   "place": 136884392693398,
   "universe": 10780119387,
   "sha256": "792c35425e0d87c482ba1ead63ebbfea470876ddc147d69e6afaa8b2d1081c44",
-  "bytes": 65146
+  "bytes": 65146,
+  "autoexec_sha256": "7d5e17d9a99cb20d0da6ba61d0a34c2586dd071d025c32c6299cb57d47eb0a5c",
+  "autoexec_bytes": 65327
 }

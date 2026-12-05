@@ -19,6 +19,7 @@ module_source += '\nreturn {' + ','.join(name + '=' + name for name, _ in module
 prefix = 'local fixture=assert(loadstring(' + literal((root / 'tests' / 'mock.luau').read_text()) + '))()\n'
 prefix += 'local MODULES=' + literal(module_source) + '\n'
 prefix += 'local BUNDLE=' + literal((root.parent / 'bvs-hub-v1.0.0-rc1.lua').read_text()) + '\n'
+prefix += 'local AUTOEXEC=' + literal((root.parent / 'bvs-autoexec-v1.0.0-rc1.lua').read_text()) + '\n'
 tests = [x for x in sorted((root / 'tests').glob('*.luau')) if x.name != 'mock.luau']
 with tempfile.TemporaryDirectory(prefix='bvs-tests-') as directory:
     for test in tests:
