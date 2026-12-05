@@ -170,14 +170,14 @@ function UI.new(ctx)
     profileToggle("Acceleration & higher speed", "acceleration")
     profileToggle("Stronger service braking", "braking")
     profileToggle("Lateral grip assistance", "grip")
-    profileToggle("Low curb recovery", "curb")
+    profileToggle("Gentle launch boost", "launch")
     slider(pages.Drive, "Top-speed increase", 0, 12, 1, function() return ctx.vehicle:profile().speedGain end,
         function(v) local p = ctx.vehicle:profile(); p.speedGain, p.preset = v, "Custom" end, "+%.0f%%")
     slider(pages.Drive, "Assist strength", 0.5, 1.25, 0.05, function() return ctx.vehicle:profile().strength end,
         function(v) local p = ctx.vehicle:profile(); p.strength, p.preset = v, "Custom" end, "%.2f×")
     slider(pages.Drive, "Steering response", 0.8, 1.25, 0.05, function() return ctx.vehicle:profile().response end,
         function(v) local p = ctx.vehicle:profile(); p.response, p.preset = v, "Custom" end, "%.2f×")
-    note(pages.Drive, "Road targets +6%; Pursuit +10%. A 78 mph baseline gives about 83 / 86 mph. Targets need driving verification. Curb recovery stays off unless enabled.", 50)
+    note(pages.Drive, "Road +6%; Pursuit +10% wheel targets (~83/86 mph from 78). Gentle launch fades by 18 mph. No curb hops; handling pauses on spins.", 58)
 
     toggle(pages.Radar, "Team-colour minimap markers", function() return ctx.config.radar end, function(v) ctx.config.radar = v end)
     toggle(pages.Radar, "Police finder", function() return ctx.config.policeFinder end, function(v) ctx.config.policeFinder = v end)
