@@ -253,7 +253,7 @@ local function buildUI()
  if not parent then return end
  gui=new("ScreenGui",parent,{Name="VexedInkV4Safe",ResetOnSpawn=false,
   IgnoreGuiInset=true,DisplayOrder=124,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
- window=new("Frame",gui,{Size=UDim2.fromOffset(455,555),
+ window=new("Frame",gui,{Name="Window",Size=UDim2.fromOffset(455,555),
   Position=UDim2.fromOffset(44,105),BackgroundColor3=C.base,BorderSizePixel=0})
  corners(window,14)
  new("UIStroke",window,{Color=C.stroke,Thickness=1})
