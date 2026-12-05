@@ -111,7 +111,7 @@ function Navigation:update(context,config)
         while #self.hns>12 do table.remove(self.hns) end
         self.status.hns=context.hider and "Hider · matching keys and doors" or context.hunter and "Hunter · exits and role outlines" or "Reading current role"
     end
-    if config.threats and context.alive and ({LightsOut=true,Dinner=true,HideAndSeek=true,SkySquidGame=true,SquidGame=true,Rebel=true})[context.round] then
+    if config.threats and context.alive and context.root and ({LightsOut=true,Dinner=true,HideAndSeek=true,SkySquidGame=true,SquidGame=true,Rebel=true})[context.round] then
         local nearest
         for _,person in ipairs(context:people()) do
             local guard=person:GetAttribute("IsGuard")==true
@@ -125,7 +125,7 @@ function Navigation:update(context,config)
         end
         self.threat=nearest
     end
-    if config.threats and context.serverNow then
+    if config.threats and context.serverNow and context.character then
         for _,tool in ipairs(context.character:GetChildren()) do
             local duration,start=tool:GetAttribute("CDTimer"),tool:GetAttribute("CDTimeTick")
             if U.finite(duration) and U.finite(start) then
