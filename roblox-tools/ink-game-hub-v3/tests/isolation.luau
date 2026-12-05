@@ -16,9 +16,10 @@ assert(passive.player.CameraMaxZoomDistance==40 and passive.camera.FieldOfView==
     "Passive mode modified the camera")
 local visuals=passive.services.Workspace:FindFirstChild("VexedInkVisualsV3")
 assert(visuals and #visuals:GetChildren()==0,"Passive diagnostic mode created overlays")
-assert(hub.ui and hub.ui.open,"Passive mode must retain a toggleable menu")
+assert(hub.ui and hub.ui.gui,"Passive mode must retain a toggleable menu")
+local originallyOpen=hub.ui.open
 passive.services.UserInputService.InputBegan:Fire({KeyCode=passive.enum.KeyCode.RightShift})
-assert(not hub.ui.open,"Right Shift must still toggle the diagnostic menu")
+assert(hub.ui.open~=originallyOpen,"Right Shift must still toggle the diagnostic menu")
 hub.unload()
 assert(not hub.running and not next(hub.sender.held))
 print("PASS: isolation mode has no input, world overlays, active helper loops, teleport restart, or camera changes.")
