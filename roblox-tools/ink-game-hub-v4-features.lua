@@ -1661,39 +1661,50 @@ function Engine.start(host)
             return
         end
         sender:tick()
-        if now-lastQte>=1/40 then
-            lastQte=now
-            call("qte",qte.poll,qte,context,config.qte and not host.menuOpen)
-        end
-        if context.round=="Dalgona" then
-            if now-lastCookie>=1/30 then
-                lastCookie=now
-                call("cookie",cookie.step,cookie,context,config.cookie,host.menuOpen,qte.busy)
+        local interactionBlocked=host.menuOpen or UserInput:GetFocusedTextBox()~=nil
+        if interactionBlocked then
+            if not state.inputPaused then state:pauseInput() end
+        else
+            state.inputPaused=false
+            -- Fast native checks take priority; lower-priority work is shed when
+            -- this tick has already spent the configured CPU budget.
+            if now-lastQte>=1/40 then
+                lastQte=now
+                call("qte",qte.poll,qte,context,config.qte)
             end
-        else cookie:stop("Waiting for Dalgona") end
-        if now-lastChecks>=1/30 then
-            lastChecks=now
-            call("checks",checks.step,checks,context,config,qte.busy,host.menuOpen)
+            if context.round=="Dalgona" then
+                if now-lastCookie>=1/30 and budgetAvailable() then
+                    lastCookie=now
+                    call("cookie",cookie.step,cookie,context,config.cookie,false,qte.busy)
+                end
+            else cookie:stop("Waiting for Dalgona") end
+            if now-lastChecks>=1/30 and budgetAvailable() then
+                lastChecks=now
+                call("checks",checks.step,checks,context,config,qte.busy,false)
+            end
+            if now-lastAssist>=1/30 and budgetAvailable() then
+                lastAssist=now
+                call("assists",assists.step,assists,context,config,qte.busy,cookie,checks)
+            end
         end
-        if now-lastAssist>=1/30 then
-            lastAssist=now
-            call("assists",assists.step,assists,context,config,qte.busy,cookie,checks)
-        end
-        if now-lastPrepare>=0.4 then
+        if now-lastPrepare>=0.4 and budgetAvailable() then
             lastPrepare=now
             call("prepare",function() navigation:prepare(context,config);glass:prepare(context,config) end)
         end
-        if now-lastIndex>=0.04 and now>=pauseUntil then
+        if now-lastIndex>=0.04 and now>=pauseUntil and budgetAvailable() then
             lastIndex=now call("index",indexWork)
         end
-        if now-lastWorld>=0.75 and now>=pauseUntil then
+        if now-lastWorld>=0.75 and now>=pauseUntil and budgetAvailable() then
             lastWorld=now
             call("world",function() navigation:update(context,config); glass:update(context,config) end)
-            call("visuals",visualWork)
+            if budgetAvailable() then call("visuals",visualWork) end
         end
-        if now-lastCamera>=1 then
+        if now-lastCamera>=1 and budgetAvailable() then
             lastCamera=now call("camera",cameraWork)
         end
+        local cycleCost=os.clock()-cycleStarted
+        state.maxCycleMs=math.max(state.maxCycleMs,cycleCost*1000)
+        if cycleCost>cycleBudget then state.slowCycles+=1 end
         if now-lastPublish>=1 then
             lastPublish=now
             state.mode=now<pauseUntil and "recovering" or "active"
@@ -1705,9 +1716,13 @@ function Engine.start(host)
     end)
     -- Public in-memory diagnostics; no network or disk transport.
     function state:diagnostics()
+        local held=0
+        for _ in pairs(sender.held) do held+=1 end
         return {status=self.mode,round=self.round,maxFrameMs=self.maxFrameMs,
-            lastCostMs=self.lastCost,errors=self.errors,quarantined=self.quarantined,
-            events=self.counts,ticks=self.tickCount}
+            maxCycleMs=self.maxCycleMs,slowCycles=self.slowCycles,
+            peakAdapterMs=self.peakAdapterMs,lastCostMs=self.lastCost,
+            errors=self.errors,quarantined=self.quarantined,
+            events=self.counts,ticks=self.tickCount,input=held.." held key(s)"}
     end
     host.publish("active","Helpers activated · waiting for current round")
     return state
