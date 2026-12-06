@@ -1120,7 +1120,15 @@ function Navigation.new(world,telemetry)
     local self=setmetatable({world=world,telemetry=telemetry,roofs=U.weak(),doors=U.weak(),running=true,
         mingle={},hns={},cooldowns={},status={},connections={},last=-10},Navigation)
     self.index=Index.new(function(object)
-        return object.Name=="InsideRoomRayCheck" and object:IsA("BasePart") or object.Name=="FullDoorAnimated" and object:IsA("Model")
+        if object.Name=="InsideRoomRayCheck" and object:IsA("BasePart") then return true end
+        if not object:IsA("Model") then return false end
+        if object.Name=="FullDoorAnimated" then return true end
+        -- The randomized Hide and Seek map can spawn differently named door models.
+        -- Require native key/exit attributes rather than guessing from appearances.
+        local name=string.lower(object.Name)
+        return name:find("door",1,true)~=nil and (
+            object:GetAttribute("KeyNeeded")~=nil or object:GetAttribute("CANESCAPE")~=nil
+            or object:GetAttribute("UNLOCKED")~=nil or object:GetAttribute("ActuallyWorks")~=nil)
     end,512)
     return self
 end
@@ -1135,17 +1143,30 @@ local function belowRoof(roof,position)
     return math.abs(p.X)<=roof.Size.X/2 and math.abs(p.Z)<=roof.Size.Z/2 and p.Y<=4 and p.Y>=-24
 end
 function Navigation:prepare(context,config)
-    local visible=config.overlays~=false
-    local map=visible and config.mingle and context.round=="Mingle" and U.find(self.world,"MingleMap")
-        or visible and config.hns and context.round=="HideAndSeek" and U.find(self.world,"HideAndSeekMap") or nil
-    local root=map and (context.round=="Mingle" and (U.find(map,"AllMingleDoors") or map) or U.find(map,"NEWFIXEDDOORS") or map)
+    local isMingle=config.mingle and context.round=="Mingle"
+    local isHns=config.hns and context.round=="HideAndSeek"
+    local map=isMingle and U.find(self.world,"MingleMap") or isHns and U.find(self.world,"HideAndSeekMap") or nil
+    if isHns and not map then
+        -- Search only direct Workspace children, at the slow preparation cadence.
+        -- Never scan the whole Workspace when the server randomizes its HNS map.
+        for _,candidate in ipairs(U.children(self.world)) do
+            local n=string.lower(candidate.Name)
+            if (n:find("hide",1,true) and n:find("seek",1,true) or n:find("hns",1,true))
+                and (candidate:IsA("Model") or candidate:IsA("Folder")) then
+                map=candidate break
+            end
+        end
+    end
+    self.mapName=map and map.Name or nil
+    local root=map and (isMingle and (U.find(map,"AllMingleDoors") or map)
+        or isHns and (U.find(map,"NEWFIXEDDOORS") or U.find(map,"Doors") or map)) or nil
     self.index:setRoots(root and {root} or {})
     if not self.externalPump then self.index:step(64,0.0004) end
     -- Discovery changes can arrive in small batches. Rebuild only when the
     -- index revision changes; do not walk all 512 entries on every poll.
     if self.cacheRevision~=self.index.revision then
         self.cacheRevision=self.index.revision
-        self.roofs={} self.doors={}
+        self.roofs=U.weak() self.doors=U.weak()
         for object in pairs(self.index.items) do
             if object.Name=="InsideRoomRayCheck" then self.roofs[object]=true else self.doors[object]=true end
         end
@@ -1215,8 +1236,8 @@ function Navigation:update(context,config)
             if row.localInside or row.score and selected<2 then
                 if not row.localInside then selected+=1 end
                 row.recommended=not row.localInside and selected==1
-                row.text=("%s %d/%s"):format(row.localInside and "HERE" or row.recommended and "ROOM" or "BACKUP",row.count,tostring(required or "?"))
-                row.good=required and row.count==required and row.localInside or row.recommended
+                row.text=("%s %d/%s"):format(row.localInside and "HERE" or row.recommended and "ESTIMATE" or "BACKUP",row.count,tostring(required or "?"))
+                row.good=required~=nil and row.count==required and (row.localInside or row.recommended)
                 self.mingle[#self.mingle+1]=row
                 if row.localInside and required then
                     local delta=required-row.count
@@ -1250,7 +1271,10 @@ function Navigation:update(context,config)
             return a.distance<b.distance
         end)
         while #self.hns>12 do table.remove(self.hns) end
-        self.status.hns=context.hider and "Hider · matching keys and doors" or context.hunter and "Hunter · exits and role outlines" or "Reading current role"
+        self.status.hns=not self.mapName and "Current HNS map not yet streamed" or
+            context.hider and ("Hider · %d nearby doors (live map)"):format(#self.hns)
+            or context.hunter and ("Hunter · %d nearby doors (live map)"):format(#self.hns)
+            or "Reading current role"
     end
     if config.threats and context.alive and context.root and ({LightsOut=true,Dinner=true,HideAndSeek=true,SkySquidGame=true,SquidGame=true,Rebel=true})[context.round] then
         local nearest
