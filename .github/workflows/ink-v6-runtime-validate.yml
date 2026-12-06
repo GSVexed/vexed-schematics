@@ -1,0 +1,54 @@
+name: Ink Game v6 runtime verification
+on:
+  push:
+    branches: [feat/ink-game-v4-20261205]
+    paths:
+      - 'roblox-tools/ink-game-hub-v6/**'
+      - 'roblox-tools/ink-game-v6-components/**'
+      - 'roblox-tools/ink-game-autoexec-v6.0.0.lua'
+      - 'roblox-tools/ink-game-hub-v6.0.0.lua'
+      - '.github/workflows/ink-v6-runtime-validate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned official Luau compiler and interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --retry 3 --max-time 90 https://github.com/luau-lang/luau/releases/download/0.747/luau-ubuntu.zip -o /tmp/ink-v6-luau.zip
+          mkdir -p /tmp/ink-v6-luau
+          unzip -q /tmp/ink-v6-luau.zip -d /tmp/ink-v6-luau
+          find /tmp/ink-v6-luau -type f \( -name luau -o -name luau-compile \) -exec chmod +x {} \;
+          echo "INK_LUAU=$(find /tmp/ink-v6-luau -type f -name luau | head -1)" >> "$GITHUB_ENV"
+          echo "INK_COMPILE=$(find /tmp/ink-v6-luau -type f -name luau-compile | head -1)" >> "$GITHUB_ENV"
+      - name: Rebuild and verify published component identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/ink-game-hub-v6/build.py
+          git diff --exit-code -- roblox-tools/ink-game-v6-components roblox-tools/ink-game-hub-v6.0.0.lua roblox-tools/ink-game-autoexec-v6.0.0.lua
+          pin="$(cat roblox-tools/ink-game-hub-v6/src/COMPONENTS_COMMIT)"
+          git fetch --no-tags --depth=1 origin "$pin"
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          pin=Path('roblox-tools/ink-game-hub-v6/src/COMPONENTS_COMMIT').read_text().strip()
+          for path in Path('roblox-tools/ink-game-v6-components').glob('*.lua'):
+              assert subprocess.check_output(['git','show',f'{pin}:{path}'])==path.read_bytes(), str(path)
+          print('INK_V6_PINNED_COMPONENTS=VERIFIED_14')
+          PY
+      - name: Compile release and execute runtime and mechanic regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$INK_COMPILE" --null roblox-tools/ink-game-hub-v6.0.0.lua
+          "$INK_COMPILE" --null roblox-tools/ink-game-autoexec-v6.0.0.lua
+          for file in roblox-tools/ink-game-v6-components/*.lua; do "$INK_COMPILE" --null "$file"; done
+          python3 roblox-tools/ink-game-hub-v6/tests/run_tests.py --luau "$INK_LUAU"
+          python3 roblox-tools/ink-game-hub-v6/tests/compat_tests.py --luau "$INK_LUAU"
