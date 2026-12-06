@@ -43,6 +43,6 @@ local tags = {}
 for _, node in kit.gui:GetDescendants() do
     if node:IsA("BillboardGui") and node.Enabled then table.insert(tags, node:FindFirstChildOfClass("TextLabel").Text) end
 end
-assert(#tags == 1 and string.find(tags[1], "+1", 1, true) and string.find(tags[1], "3☆", 1, true))
+assert(#tags == 1 and string.find(tags[1], "+1", 1, true) and string.find(tags[1], "★★★", 1, true))
 kit:control():Invoke("unload")
 print("PASS pressure: bounded marker/outline pools, stable connection counts and occupied-car consolidation")
