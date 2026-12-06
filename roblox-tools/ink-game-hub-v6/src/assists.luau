@@ -13,7 +13,7 @@ function Assists:effect(packet)
     end
     if typeof(packet.Rope)=="Instance" and U.find(packet.Rope,"Yowut") then self.rope=packet.Rope self.previousRope=nil end
 end
--- Red Light Brake v6.0.0: reversible local humanoid movement latch.
+-- Red Light Brake v6.1.0: reversible local humanoid movement latch with exact native-operation boundaries.
 -- Never bind to ContextActionService, swallow shift lock, or call Move
 -- continuously at 30 Hz. The prior high-priority CAS input sink was a
 -- plausible source of the user's Red Light freeze, not a confirmed cause.
@@ -29,9 +29,14 @@ function Assists:brake(value,humanoid)
     local recorder=self.recorder
     local function mark(step,phase)
         if recorder and type(recorder.checkpoint)=="function" then
-            -- Only called on actual red/green transitions, not each frame.
             pcall(recorder.checkpoint,"RedLightBrake",step,phase,"RedLightGreenLight")
         end
+    end
+    local function native(step,fn)
+        mark(step,"enter")
+        local ok=pcall(fn)
+        mark(step,ok and "ok" or "error")
+        return ok
     end
     if value then
         local speed=U.get(humanoid,"WalkSpeed")
@@ -40,18 +45,20 @@ function Assists:brake(value,humanoid)
             return false
         end
         mark("engage","enter")
-        local ok=pcall(function()
-            humanoid.WalkSpeed=0
-            self.brakeHumanoid=humanoid
-            self.originalSpeed=speed
-            self.braking=true
-            humanoid:Move(Vector3.zero,false)
-        end)
-        if not ok then
-            -- Roll back a partial assignment; never leave a corrupted movement latch.
-            if self.braking then self:brake(false) end
+        local speedOK=native("WalkSpeed_zero",function() humanoid.WalkSpeed=0 end)
+        if not speedOK then
             mark("engage","error")
-            self.status.redlight="Brake unavailable · native movement retained"
+            self.status.redlight="Brake speed latch failed · native movement retained"
+            return false
+        end
+        self.brakeHumanoid=humanoid
+        self.originalSpeed=speed
+        self.braking=true
+        local moveOK=native("Humanoid_Move_zero",function() humanoid:Move(Vector3.zero,false) end)
+        if not moveOK then
+            self:brake(false)
+            mark("engage","error")
+            self.status.redlight="Brake movement clear failed · native movement retained"
             return false
         end
         if self.destroyed or self.sender.running==false or self.sender.paused or
@@ -69,7 +76,7 @@ function Assists:brake(value,humanoid)
     if not self.releasePending then mark("release","enter") end
     local ok=true
     if previous and previous.Parent and U.get(previous,"WalkSpeed")==0 and U.finite(restore) then
-        ok=pcall(function() previous.WalkSpeed=restore end)
+        ok=native("WalkSpeed_restore",function() previous.WalkSpeed=restore end)
     end
     if not ok then
         local first=not self.releasePending
@@ -78,8 +85,6 @@ function Assists:brake(value,humanoid)
         self.releaseRetryAt=os.clock()+0.12
         self.status.redlight="Restoring native movement · retry pending"
         if first then mark("release","error") end
-        -- Retain ownership across a transient error, including after End
-        -- removes Heartbeat. Retries are bounded and never run in a tight loop.
         if self.releaseAttempts<=6 and not self.releaseQueued then
             self.releaseQueued=true
             task.delay(0.12,function()
