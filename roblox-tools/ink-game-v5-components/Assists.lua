@@ -1,4 +1,4 @@
--- Vexed Ink V5 module Assists / 5.1.0.
+-- Vexed Ink V5 module Assists / 5.1.1.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
@@ -15,9 +15,10 @@ local Visuals=deps.Visuals
 local Engine=deps.Engine
 local Assists={}
 Assists.__index=Assists
-function Assists.new(world,rep,sender,telemetry,actions)
+function Assists.new(world,rep,sender,telemetry,actions,recorder)
     return setmetatable({world=world,rep=rep,sender=sender,telemetry=telemetry,actions=actions,
-        balance=U.weak(),lastBreath=-10,red=nil,redAt=-10,braking=false,status={},lastJump=-10},Assists)
+        balance=U.weak(),lastBreath=-10,red=nil,redAt=-10,braking=false,
+        brakeHumanoid=nil,originalSpeed=nil,recorder=recorder,status={},lastJump=-10},Assists)
 end
 function Assists:effect(packet)
     if type(packet)~="table" then return end
@@ -27,13 +28,63 @@ function Assists:effect(packet)
     end
     if typeof(packet.Rope)=="Instance" and U.find(packet.Rope,"Yowut") then self.rope=packet.Rope self.previousRope=nil end
 end
-function Assists:brake(value)
-    if self.braking==value then return end self.braking=value
+-- Red Light Brake v5.1.1: reversible local humanoid movement latch.
+-- Never bind to ContextActionService, swallow shift lock, or call Move
+-- continuously at 30 Hz. The prior high-priority CAS input sink was a
+-- plausible source of the user's Red Light freeze, not a confirmed cause.
+function Assists:brake(value,humanoid)
+    if value and (not humanoid or U.get(humanoid,"Health")==nil or humanoid.Health<=0) then value=false end
+    if self.braking and humanoid and self.brakeHumanoid~=humanoid then
+        self:brake(false)
+    end
+    if self.braking==value then return self.braking end
+    local recorder=self.recorder
+    local function mark(step,phase)
+        if recorder and type(recorder.checkpoint)=="function" then
+            -- Only called on actual red/green transitions, not each frame.
+            pcall(recorder.checkpoint,"RedLightBrake",step,phase,"RedLightGreenLight")
+        end
+    end
     if value then
-        self.actions:BindActionAtPriority("VexedInkBrakeV2",function() return Enum.ContextActionResult.Sink end,false,5000,
-            Enum.PlayerActions.CharacterForward,Enum.PlayerActions.CharacterBackward,Enum.PlayerActions.CharacterLeft,
-            Enum.PlayerActions.CharacterRight,Enum.PlayerActions.CharacterJump,Enum.KeyCode.Q,Enum.KeyCode.LeftShift)
-    else self.actions:UnbindAction("VexedInkBrakeV2") end
+        local speed=U.get(humanoid,"WalkSpeed")
+        if not U.finite(speed) or speed<=0 then
+            self.status.redlight="Native movement already stopped · no override"
+            return false
+        end
+        mark("engage","enter")
+        local ok=pcall(function()
+            humanoid.WalkSpeed=0
+            humanoid:Move(Vector3.zero,false)
+        end)
+        if not ok then
+            -- Roll back a partial assignment; never leave a corrupted movement latch.
+            if humanoid.Parent and U.get(humanoid,"WalkSpeed")==0 then
+                pcall(function() humanoid.WalkSpeed=speed end)
+            end
+            mark("engage","error")
+            self.status.redlight="Brake unavailable · native movement retained"
+            return false
+        end
+        self.brakeHumanoid=humanoid
+        self.originalSpeed=speed
+        self.braking=true
+        mark("engage","ok")
+        self.telemetry:record("redlight","local_brake_engaged",{})
+        return true
+    end
+    local previous=self.brakeHumanoid
+    local restore=self.originalSpeed
+    self.braking=false
+    self.brakeHumanoid=nil
+    self.originalSpeed=nil
+    mark("release","enter")
+    local ok=true
+    if previous and previous.Parent and U.get(previous,"WalkSpeed")==0 and U.finite(restore) then
+        ok=pcall(function() previous.WalkSpeed=restore end)
+    end
+    mark("release",ok and "ok" or "error")
+    self.telemetry:record("redlight","local_brake_released",{})
+    return false
 end
 function Assists:manual(key)
     if key==Enum.KeyCode.Q then self.manualBreath=os.clock() end
@@ -58,11 +109,15 @@ function Assists:step(context,config,qteBusy,cookie,checks)
         end
     end
     local stop=config.redlight and context.round=="RedLightGreenLight" and context.alive and context.started and self.red==true and os.clock()-self.redAt<12
-    self:brake(stop)
+    self:brake(stop,context.humanoid)
     if stop then
-        context.humanoid:Move(Vector3.zero,false)
         local velocity=context.root and context.root.AssemblyLinearVelocity
-        self.status.redlight=velocity and Vector3.new(velocity.X,0,velocity.Z).Magnitude>0.5 and "Input held · motion still detected" or "Red · movement input held"
+        local moving=velocity and Vector3.new(velocity.X,0,velocity.Z).Magnitude>0.5
+        if self.braking then
+            self.status.redlight=moving and "Red · locally paused, still coasting" or "Red · movement paused locally"
+        elseif not self.status.redlight or not self.status.redlight:find("Native movement",1,true) then
+            self.status.redlight="Red · native movement control unavailable"
+        end
     end
     if not context.alive or qteBusy then return end
     if context.round=="Dalgona" and config.breathing then
