@@ -17,7 +17,13 @@ function Engine.start(host)
     if not player then return nil,"Local player unavailable" end
     local config=host.settings
     local recorder=type(host.faultRecorder)=="table" and host.faultRecorder or nil
+    local constructed=0
     local function stage(name,fn)
+        -- Roblox can choke on initializing all adapters in one scheduler
+        -- slice. Spread their construction over multiple frames instead.
+        -- Called only inside the task.defer startup coroutine.
+        if constructed>0 then task.wait(0.015) end
+        constructed+=1
         if recorder and recorder.checkpoint then
             recorder.checkpoint("Engine",name,"enter")
         end
