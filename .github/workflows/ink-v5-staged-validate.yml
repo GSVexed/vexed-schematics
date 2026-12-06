@@ -35,8 +35,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$INK_COMPILE" --null roblox-tools/ink-game-hub-v5.0.0.lua
-          "$INK_COMPILE" --null roblox-tools/ink-game-autoexec-v5.0.0.lua
+          "$INK_COMPILE" --null roblox-tools/ink-game-hub-v5.1.0.lua
+          "$INK_COMPILE" --null roblox-tools/ink-game-autoexec-v5.1.0.lua
           count=0
           for file in roblox-tools/ink-game-v5-components/*.lua; do
             "$INK_COMPILE" --null "$file"
@@ -70,7 +70,7 @@ jobs:
             echo "INK_V5_PUBLISH=SKIPPED_STALE_SOURCE"
             exit 0
           fi
-          git add roblox-tools/ink-game-hub-v5.0.0.lua roblox-tools/ink-game-autoexec-v5.0.0.lua roblox-tools/ink-game-v5-components/
+          git add roblox-tools/ink-game-hub-v5.1.0.lua roblox-tools/ink-game-autoexec-v5.1.0.lua roblox-tools/ink-game-v5-components/
           if ! git diff --cached --quiet; then
             git commit -m "Publish Luau-validated staged Ink v5 gameplay components and automatic loader"
             git push origin HEAD:feat/ink-game-v4-20261205
