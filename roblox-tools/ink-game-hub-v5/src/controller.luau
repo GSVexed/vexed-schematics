@@ -96,6 +96,12 @@ local function restoreTrace()
   end
  end
 end
+local traceFlushQueued=false
+local function flushTrace()
+ local saved=writeSmall(TRACE_PATH,table.concat(traceRows,"\n"))
+ state.traceStorage=saved and "Local trace saved" or "File API unavailable · session only"
+ return saved
+end
 local function checkpoint(section,step,phase,round)
  local item={phase=phase,section=safePart(section,40),step=safePart(step,40),
   round=safePart(round or roundName,40),time=os.time()}
@@ -103,15 +109,27 @@ local function checkpoint(section,step,phase,round)
  traceRows[#traceRows+1]=row
  while #traceRows>18 do table.remove(traceRows,1) end
  state.freezeTrace=item
- local journal=table.concat(traceRows,"\n")
- local saved=writeSmall(TRACE_PATH,journal)
- state.traceStorage=saved and "Local trace saved" or "File API unavailable · session only"
+ -- Persist "enter" before potentially risky work, or an actual error
+ -- immediately. Batch normal completions into one delayed journal write:
+ -- constructor startup used to perform >15 synchronous disk writes in one
+ -- scheduler pass, which is unacceptable when investigating hard freezes.
+ local saved=true
+ if phase=="ok" then
+  if not traceFlushQueued then
+   traceFlushQueued=true
+   task.delay(0.3,function()
+    traceFlushQueued=false
+    if state.alive then flushTrace() end
+   end)
+  end
+ else
+  saved=flushTrace()
+ end
  if phase=="error" then
   state.freezeLastError="Recorded "..item.section.." / "..item.step
   state.freezeReport="Raised error: "..item.section.." / "..item.step
   state.freezeSuspect=item.section
-  -- Keep the evidence even if later components load successfully.
-  writeSmall(FAULT_PATH,journal)
+  writeSmall(FAULT_PATH,table.concat(traceRows,"\n"))
  end
  return saved
 end
@@ -228,6 +246,8 @@ end
 function state.stopAuto()
  generation+=1
  clearEngine()
+ -- One last persisted summary on clean unload; no background timer needed.
+ if #traceRows>0 then flushTrace() end
  if runCon then pcall(function() runCon:Disconnect() end) runCon=nil end
 end
 local function nativeRound()
