@@ -4,6 +4,13 @@ Updated: 6 December 2026. Scoped exclusively to Ink Game universe `7008097940`.
 This is the complete maintained client-side project, not a guarantee of server victories
 or a promise that every current mechanic can be automated.
 
+**Release identity (immutable):**
+- SAFE autoexec: `0d3af0cf2983d432da61204f24847bb692698973/roblox-tools/ink-game-autoexec-v4.1.0-safe.lua`
+- Gameplay feature package: `2e5e7525e87d462315258ef784b185c6c844940b/roblox-tools/ink-game-hub-v4-features.lua`
+- Autoexec SHA-256: `47def2f230e7473a9c45c73976037c4e251716ce00e12facc62f852cb4e185ea`
+- [Luau CI verification](https://github.com/GSVexed/vexed-schematics/actions/runs/47621074130) — all 10 dedicated and 8 historical suites passed
+- [Windows Potassium installation](https://github.com/GSVexed/chatgpt-minecraft-testlab/actions/runs/47621168798) — byte-verified, two other loaders unchanged
+
 ## Operational baseline
 
 - Local SAFE autoexec built from `roblox-tools/ink-game-hub-v4/src/core.luau` opens the
