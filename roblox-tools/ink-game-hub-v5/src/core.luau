@@ -556,7 +556,8 @@ local function buildUI()
  end)
  content=new("ScrollingFrame",window,{Name="Settings",
   Position=UDim2.fromOffset(18,232),Size=UDim2.fromOffset(534,327),
-  CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,
+  CanvasSize=UDim2.fromOffset(0,0),CanvasPosition=Vector2.new(0,0),
+  AutomaticCanvasSize=Enum.AutomaticSize.Y,
   ScrollBarThickness=3,ScrollBarImageColor3=C.stroke,
   BackgroundTransparency=1,BorderSizePixel=0})
  new("UIListLayout",content,{SortOrder=Enum.SortOrder.LayoutOrder,
