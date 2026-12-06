@@ -414,7 +414,9 @@ end)()
 local Context=(function()
 local Context={}
 Context.__index=Context
-local ALIAS={SkySquidGames="SkySquidGame",RedLightGreenLightHalloween="RedLightGreenLight",RedLightGreenLightChristmas="RedLightGreenLight"}
+local ALIAS={SkySquidGames="SkySquidGame",RedLightGreenLightHalloween="RedLightGreenLight",
+    RedLightGreenLightChristmas="RedLightGreenLight",GlassSteppingStones="GlassBridge",
+    HideNSeek="HideAndSeek",HideAndSeekHalloween="HideAndSeek"}
 function Context.new(world,rep,players,player,http)
     return setmetatable({world=world,rep=rep,players=players,player=player,http=http,roster={},rosterRaw=nil},Context)
 end
@@ -623,7 +625,7 @@ end
 function Cookie:step(context,enabled,menuOpen,qteBusy)
     if not enabled then self:stop("Off") self.stalls=0 self.blockedCount=nil return end
     if context.round~="Dalgona" or not context.alive or context.guard then self:stop("Waiting for Dalgona") self.outline=nil self.index:setRoots({}) return end
-    if menuOpen then self:stop("Close menu to trace · Right Shift") return end
+    if menuOpen then self:stop("Close menu to trace · Right Ctrl") return end
     if qteBusy then self:stop("Paused for duel") return end
     local playing=U.find(context.player,"PlayingDalgonaCurrently") or context.character and context.character:GetAttribute("HasDalgonaFolders")
     local camera=self.world.CurrentCamera
@@ -1135,7 +1137,8 @@ end
 function Navigation:effect(packet)
     if type(packet)=="table" and packet.EffectName=="MingleGUI" and U.finite(packet.RoomAmountRequired) then
         self.required=packet.RoomAmountRequired
-        self.mingleUntil=os.clock()+(tonumber(packet.CountdownTime) or 0)
+        local time=tonumber(packet.CountdownTime)
+        self.mingleUntil=U.finite(time) and time>0 and (os.clock()+time) or nil
     end
 end
 local function belowRoof(roof,position)
