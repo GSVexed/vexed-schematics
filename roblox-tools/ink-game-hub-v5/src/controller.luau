@@ -4,7 +4,7 @@
 local VERSION_COMPONENT="5.0.0"
 local SETTINGS_PATH="VEXED_INK_SETTINGS_V5.json"
 local SAFETY_PATH="VEXED_INK_V5_LAST_START.flag"
-local Run=game:GetService("RunService")
+-- No RunService hook is created by the always-on supervisor.
 local Http=game:GetService("HttpService")
 local World=game:GetService("Workspace")
 local moduleCommit="__PIN_COMPONENT_COMMIT__"
@@ -22,7 +22,7 @@ local autoAttempts=0
 local lastPoll=-20
 local matched=false
 local roundName=""
-local runCon=nil
+local runCon=nil -- legacy cleanup no-op; supervisor uses self-cancelling timers
 local stageFails=0
 state.loadedParts=0
 state.ready=false
@@ -261,7 +261,14 @@ end
 -- native-round detection, and it stops as part of End/unload.
 restoreSaved()
 checkCrashMarker()
-runCon=Run.Heartbeat:Connect(monitor)
+-- No RunService/render connection exists until a real match starts.
+-- A slow self-scheduling timer checks only the native round values.
+local function pollAgain()
+ if not state.alive then return end
+ monitor(0.55)
+ task.delay(0.6,pollAgain)
+end
+task.delay(0.6,pollAgain)
 task.delay(2.2,loadPart)
 state.publish(state.recoveryBlock and "recovering" or "preparing",
  state.recoveryBlock and "Recovered from possible prior freeze · helpers paused" or "Auto ON · preparing optional components")
