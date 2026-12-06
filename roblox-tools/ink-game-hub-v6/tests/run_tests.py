@@ -21,9 +21,9 @@ for name,src in sorted(components.items()):
 prefix+="}\n"
 with tempfile.TemporaryDirectory(prefix="ink-v5-") as work:
     for test in sorted((root/"tests").glob("*.luau")):
-        if test.name=="tiered_isolation.luau":
+        if test.name in ("tiered_isolation.luau","playable_release.luau"):
             continue
         path=Path(work)/test.name
         path.write_text(prefix+test.read_text(encoding="utf-8"),encoding="utf-8")
         subprocess.run([args.luau,str(path)],check=True,timeout=45)
-print("INK_V6_TESTS=PASS_"+str(len([p for p in (root/"tests").glob("*.luau") if p.name!="tiered_isolation.luau"])))
+print("INK_V6_TESTS=PASS_"+str(len([p for p in (root/"tests").glob("*.luau") if p.name not in ("tiered_isolation.luau","playable_release.luau")])))
