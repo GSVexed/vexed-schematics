@@ -1,5 +1,5 @@
 -- Ink Game v4 lazy engine. This module is not downloaded or compiled in SAFE mode.
--- All gameplay connections, indexes, simulated input and world visuals are opt-in and fully disposable.
+-- All gameplay connections, indexes, simulated input and world visuals are scoped to the active round and fully disposable.
 local Engine={}
 function Engine.start(host)
     if type(host)~="table" or type(host.settings)~="table" or type(host.publish)~="function" then
@@ -49,7 +49,7 @@ function Engine.start(host)
     local cookie=stage("cookie",function() return Cookie.new(World,Rep,game:GetService("GuiService"),sender,telemetry) end)
     local checks=stage("checks",function() return Checks.new(sender,telemetry) end)
     checks.externalPump=true
-    local assists=stage("assists",function() return Assists.new(World,Rep,sender,telemetry,Actions) end)
+    local assists=stage("assists",function() return Assists.new(World,Rep,sender,telemetry,Actions,recorder) end)
     local navigation=stage("navigation",function() return Navigation.new(World,telemetry) end)
     navigation.externalPump=true
     local glass=stage("glass",function() return Glass.new(World) end)
@@ -216,12 +216,17 @@ function Engine.start(host)
                         subscribed[remote]=true
                         on(signal,function(packet)
                             if not state.running or not host.alive then return end
-                            call("feedback",function()
-                                assists:effect(packet)
-                                navigation:effect(packet)
-                                glass:effect(packet)
-                                checks:feedback(name,packet)
-                            end)
+                            if state.round=="RedLightGreenLight" then
+                                -- Traffic-light events do not need Mingle/Glass/Pentathlon handlers.
+                                call("feedback",function() assists:effect(packet) end)
+                            else
+                                call("feedback",function()
+                                    assists:effect(packet)
+                                    navigation:effect(packet)
+                                    glass:effect(packet)
+                                    checks:feedback(name,packet)
+                                end)
+                            end
                         end)
                     end
                 end
@@ -337,6 +342,8 @@ function Engine.start(host)
             return
         end
         sender:tick()
+        local lightRound=context.round=="RedLightGreenLight"
+        state.lightweightRound=lightRound
         local interactionBlocked=host.menuOpen or UserInput:GetFocusedTextBox()~=nil
         if interactionBlocked then
             if not state.inputPaused then state:pauseInput() end
@@ -344,7 +351,7 @@ function Engine.start(host)
             state.inputPaused=false
             -- Fast native checks take priority; lower-priority work is shed when
             -- this tick has already spent the configured CPU budget.
-            if now-lastQte>=1/40 then
+            if not lightRound and now-lastQte>=1/40 then
                 lastQte=now
                 call("qte",qte.poll,qte,context,config.qte)
             end
@@ -353,8 +360,12 @@ function Engine.start(host)
                     lastCookie=now
                     call("cookie",cookie.step,cookie,context,config.cookie,false,qte.busy)
                 end
-            else cookie:stop("Waiting for Dalgona") end
-            if now-lastChecks>=1/30 and budgetAvailable() then
+            end
+            -- The recovery prompt can be active across rounds. No need to scan
+            -- Tug/Pentathlon/Jump indexes during Red Light unless it is visible.
+            local recoveryGUI=lightRound and U.find(context.pg,"LunchboxRecoveryCheck")
+            local needsChecks=not lightRound or (config.recovery and recoveryGUI and U.visible(recoveryGUI,context.pg))
+            if needsChecks and now-lastChecks>=1/30 and budgetAvailable() then
                 lastChecks=now
                 call("checks",checks.step,checks,context,config,qte.busy,false)
             end
@@ -363,17 +374,25 @@ function Engine.start(host)
                 call("assists",assists.step,assists,context,config,qte.busy,cookie,checks)
             end
         end
-        if not interactionBlocked and now-lastPrepare>=0.4 and budgetAvailable() then
+        if not interactionBlocked and not lightRound and now-lastPrepare>=0.4 and budgetAvailable() then
             lastPrepare=now
             call("prepare",function() navigation:prepare(context,config);glass:prepare(context,config) end)
         end
-        if not interactionBlocked and now-lastIndex>=0.04 and now>=pauseUntil and budgetAvailable() then
+        if not interactionBlocked and not lightRound and now-lastIndex>=0.04 and now>=pauseUntil and budgetAvailable() then
             lastIndex=now call("index",indexWork)
         end
         if not interactionBlocked and now-lastWorld>=0.75 and now>=pauseUntil and budgetAvailable() then
             lastWorld=now
-            call("world",function() navigation:update(context,config); glass:update(context,config) end)
-            if budgetAvailable() then call("visuals",visualWork) end
+            if lightRound then
+                -- Keep player outlines if the user enabled them, but do not
+                -- index/scan doors, glass panels, Mingle rooms or their labels.
+                if config.overlays and config.players>0 and budgetAvailable() then
+                    call("visuals",visualWork)
+                else dropVisuals() end
+            else
+                call("world",function() navigation:update(context,config); glass:update(context,config) end)
+                if budgetAvailable() then call("visuals",visualWork) end
+            end
         end
         if now-lastCamera>=1 and budgetAvailable() then
             lastCamera=now call("camera",cameraWork)
@@ -421,6 +440,7 @@ function Engine.start(host)
             maxCycleMs=self.maxCycleMs,slowCycles=self.slowCycles,
             peakAdapterMs=self.peakAdapterMs,lastCostMs=self.lastCost,
             errors=self.errors,quarantined=self.quarantined,
+            lightweightRound=self.lightweightRound==true,
             lastAdapterFailure=self.lastAdapterFailure,
             events=self.counts,ticks=self.tickCount,input=held.." held key(s)",
             qte={status=clean(qte.status),detected=qte.inputs,passes=qte.passes,
