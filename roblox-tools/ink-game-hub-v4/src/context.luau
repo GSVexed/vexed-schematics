@@ -1,6 +1,8 @@
 local Context={}
 Context.__index=Context
-local ALIAS={SkySquidGames="SkySquidGame",RedLightGreenLightHalloween="RedLightGreenLight",RedLightGreenLightChristmas="RedLightGreenLight"}
+local ALIAS={SkySquidGames="SkySquidGame",RedLightGreenLightHalloween="RedLightGreenLight",
+    RedLightGreenLightChristmas="RedLightGreenLight",GlassSteppingStones="GlassBridge",
+    HideNSeek="HideAndSeek",HideAndSeekHalloween="HideAndSeek"}
 function Context.new(world,rep,players,player,http)
     return setmetatable({world=world,rep=rep,players=players,player=player,http=http,roster={},rosterRaw=nil},Context)
 end
