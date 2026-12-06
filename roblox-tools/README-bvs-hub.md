@@ -1,22 +1,22 @@
-# Birmingham Vehicle Simulator hub — 1.0.0-rc3
+# Birmingham Vehicle Simulator hub — 1.0.0-rc5
 
-For Birmingham Vehicle Simulator place **136884392693398**, universe **10780119387**. Right Shift toggles the compact draggable menu. RC3 replaces RC2's lateral and curb behaviour with a stability-first driving pass and adds a **gentle launch boost**.
+For Birmingham Vehicle Simulator place **136884392693398**, universe **10780119387**. Right Shift toggles the compact draggable menu. RC5 strengthens bounded acceleration, launch and braking, improves steering presets, target updates and reliability, and adds saved menu sizing. See [the release notes](bvs-hub/RELEASE-rc5.md).
 
 ## Suggested profile
 
 | Mode | Native wheel target | Illustrative value from a measured 78 mph baseline |
 |---|---|---|
 | Stock | Native | 78 mph |
-| Road | +6% | ~83 mph |
-| Pursuit | +10% | ~86 mph |
+| Road | +8% | ~84 mph |
+| Pursuit | +12% | ~87 mph |
 
 These are wheel-target multipliers, **not guaranteed real-world speed, replicated velocity, or another player's recording**. The game's minimap already reads measured velocity, which should change if the vehicle actually moves faster. An unchanged speedometer means the boost has not delivered additional actual speed. The HUD distinguishes actual, peak, and estimated wheel target.
 
-RC3 keeps independent **Chancellor Volt**, **Police Valkora Estate**, and other-car profiles. Settings migrate from earlier RCs. Both Road and Pursuit enable the native steering wrapper, bounded forward assistance, optional braking, conservative grip, and optional gentle launch assistance. A launch-only +2.2 studs/s² term is tapered by measured speed and fully disappears by roughly **18 mph**; steering, slipping, braking, reverse and spin conditions suppress it. The absolute in-game improvement is not verified.
+RC5 keeps independent **Chancellor Volt**, **Police Valkora Estate**, and other-car profiles. Settings migrate from earlier RCs. Both Road and Pursuit enable the native steering wrapper, bounded forward assistance, optional braking, conservative grip, and optional gentle launch assistance. A launch-only +2.5 studs/s² term is tapered by measured speed and fully disappears by roughly **18 mph**; steering, slipping, braking, reverse and spin conditions suppress it. The absolute in-game improvement is not verified.
 
 ## Handling stability
 
-- **Curb recovery is removed**, not just turned off. Existing saved `curb=true` cannot re-enable it. RC3 contains **no `ApplyImpulse` call**.
+- **Curb recovery is removed**, not just turned off. Existing saved `curb=true` cannot re-enable it. RC5 contains **no `ApplyImpulse` call**.
 - Preserves the native **MinSteer** and **SteerDecay** values rather than increasing them, removing a potential source of abrupt turns.
 - Lateral damping only works during a small, stable straight-line slip, and is capped at **2.2 studs/s²**. A stale force is cancelled immediately when lateral direction reverses.
 - Forward force is cancelled immediately when throttle stops, reverse/neutral engages, or braking begins. Native reverse behaviour is preserved.
@@ -30,13 +30,14 @@ Radar/minimap with native team colours, opposing-side and wanted filters, world 
 
 ## Installation and validation
 
-The portable [hub source](bvs-hub-v1.0.0-rc3.lua) and [self-contained autoexec](bvs-autoexec-v1.0.0-rc3.lua) are available on this branch. The **autoexec is not silently installed** on the PC by pushing this repository commit; installing it requires copying the Birmingham-only file into Potassium's owned autoexec location. It checks both place and universe IDs.
+The portable [hub source](bvs-hub-v1.0.0-rc5.lua) and [self-contained autoexec](bvs-autoexec-v1.0.0-rc5.lua) are available on this branch. The **autoexec is not silently installed** on the PC by pushing this repository commit; installing it requires copying the Birmingham-only file into Potassium's owned autoexec location. It checks both place and universe IDs.
 
 ```sh
 python roblox-tools/bvs-hub/build.py
-luau-compile --null roblox-tools/bvs-hub-v1.0.0-rc3.lua
-luau-compile --null roblox-tools/bvs-autoexec-v1.0.0-rc3.lua
+luau-compile --null roblox-tools/bvs-hub-v1.0.0-rc5.lua
+luau-compile --null roblox-tools/bvs-autoexec-v1.0.0-rc5.lua
 python roblox-tools/bvs-hub/tests/run_tests.py --luau /path/to/luau
 ```
 
-The [Birmingham RC3 CI workflow](../.github/workflows/bvs-rc3-validate.yml) runs reproducible-build, compiler and mocked tests. These are **offline checks**, not proof of live physics, server replication or visually imperceptible modifications. Until a normal driving session confirms stable road performance, treat RC3 as a release candidate rather than a fully live-verified final.
+The [Birmingham RC5 CI workflow](../.github/workflows/bvs-rc3-validate.yml) runs reproducible-build, compiler and mocked tests. These are **offline checks**, not proof of live physics, server replication or visually imperceptible modifications. Until a normal driving session confirms stable road performance, treat RC5 as a release candidate rather than a fully live-verified final.
+

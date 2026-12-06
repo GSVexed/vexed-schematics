@@ -46,7 +46,7 @@ local function fixture()
     local eventNames = {Activated = true, InputBegan = true, InputEnded = true, InputChanged = true, WindowFocusReleased = true,
         WindowFocused = true, Idled = true, CharacterRemoving = true, CharacterAdded = true, PlayerAdded = true,
         PlayerRemoving = true, Heartbeat = true, PreSimulation = true, RenderStepped = true, DescendantAdded = true,
-        Destroying = true, Loaded = true}
+        DescendantRemoving = true, Destroying = true, Loaded = true}
     local methods = {}
     local object
     object = function(class, name, parent, props)
@@ -93,7 +93,14 @@ local function fixture()
         end, __newindex = function(_, key, value)
             if key == "Parent" then
                 local old = o.props.Parent
-                if old then local i = table.find(old.children, o); if i then table.remove(old.children, i) end end
+                if old then
+                    local ancestor = old
+                    while ancestor do
+                        if ancestor.signals.DescendantRemoving then ancestor.signals.DescendantRemoving:Fire(o) end
+                        ancestor = ancestor.Parent
+                    end
+                    local i = table.find(old.children, o); if i then table.remove(old.children, i) end
+                end
                 o.props.Parent = value
                 if value then table.insert(value.children, o) end
                 local ancestor = value
@@ -289,3 +296,4 @@ local function fixture()
     return kit
 end
 return fixture
+

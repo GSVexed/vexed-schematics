@@ -110,11 +110,17 @@ function Vehicle.new(ctx)
         local layout = tune and tune.Config
         local changed = #fresh ~= #current.wheels or layout ~= current.layout or not current.drivetrain
         for i, wheel in fresh do if current.wheels[i] ~= wheel then changed = true end end
+        local motors = {}
+        for _, wheel in fresh do
+            motors[wheel] = wheel:FindFirstChild("#AV")
+            if not current.motors or current.motors[wheel] ~= motors[wheel] then changed = true end
+        end
         if changed then
             if current.drivetrain then current.drivetrain:restore() end
             current.wheels, current.layout = fresh, layout
             current.drivetrain = Drivetrain.new(fresh, layout)
         end
+        current.motors = motors
     end
 
     local function bind(seat, car)
@@ -145,6 +151,7 @@ function Vehicle.new(ctx)
 
     function api:refresh()
         selectProfile()
+        self:halt()
         if current and current.steering then current.steering:refresh() end
         if current and not self:profile().acceleration and current.drivetrain then current.drivetrain:restore() end
     end
@@ -235,7 +242,7 @@ function Vehicle.new(ctx)
         else
             -- Never let the previous throttle/brake force push in the wrong direction.
             if ax == 0 then smoothForward = 0
-            else smoothForward = Core.approach(smoothForward, ax, 12 * dt) end
+            else smoothForward = Core.approach(smoothForward, ax, 15 * math.min(dt, 0.05)) end
             if smoothForward * ax < 0 then smoothForward = 0 end
             if brake > 0.05 then smoothForward = math.min(0, smoothForward) end
             -- Discard stale lateral damping immediately on a sign change.
@@ -269,3 +276,4 @@ function Vehicle.new(ctx)
 end
 
 return Vehicle
+

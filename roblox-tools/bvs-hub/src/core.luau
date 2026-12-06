@@ -1,5 +1,5 @@
 local Core = {}
-Core.VERSION = "1.0.0-rc4"
+Core.VERSION = "1.0.0-rc5"
 Core.PLACE = 136884392693398
 Core.UNIVERSE = 10780119387
 Core.OWNER = "VexedBirminghamHub"
@@ -25,7 +25,7 @@ local profileDefault = {
     grip = false, curb = false, launch = true, speedGain = 6, strength = 1, response = 1.08, handlingRevision = 3,
 }
 local defaults = {
-    schema = 1, radar = true, policy = "Sides", enemyMode = "Tag", allyMode = "Aura",
+    schema = 1, menuScale = 1, radar = true, policy = "Sides", enemyMode = "Tag", allyMode = "Aura",
     neutralMode = "Off", range = 3000, tagScale = 1, hud = true, pursuit = true,
     antiIdle = true, zoom = true, zoomDistance = 750, policeMode = "Tag", policePriority = true,
     policeFinder = true, policeRange = 6000, wantedFinder = true, wantedOnly = true,
@@ -68,6 +68,7 @@ function Core.config(raw)
         if modes[raw[k]] then c[k] = raw[k] end
     end
     c.range = Core.number(raw.range, c.range, 250, 6000)
+    c.menuScale = Core.number(raw.menuScale, c.menuScale, 0.75, 1.15)
     c.tagScale = Core.number(raw.tagScale, c.tagScale, 0.75, 1.5)
     c.zoomDistance = Core.number(raw.zoomDistance, c.zoomDistance, 100, 1500)
     c.policeRange = Core.number(raw.policeRange, c.policeRange, 500, 12000)
@@ -83,7 +84,8 @@ function Core.preset(name)
     if name == "Road" or name == "Pursuit" then
         p.preset = name
         p.steering, p.acceleration, p.braking, p.grip = true, true, true, true
-        if name == "Pursuit" then p.strength, p.response, p.speedGain = 1.10, 1.12, 10 end
+        p.response, p.speedGain = 1.12, 8
+        if name == "Pursuit" then p.strength, p.response, p.speedGain = 1.10, 1.16, 12 end
     end
     return p
 end
@@ -192,17 +194,17 @@ function Core.acceleration(sample, p, dt)
         and sample.brake < 0.05 and forward >= -0.5 and speed < cap then
         local corner = 1 - math.clamp(steer * speed / 210, 0, 0.8)
         local slip = 1 - math.clamp(math.abs(lateral) / math.max(speed, 15), 0, 0.85)
-        ax = 3.6 * p.strength * sample.throttle * math.clamp((cap - speed) / 25, 0, 1) * corner * slip
+        ax = 4.1 * p.strength * sample.throttle * math.clamp((cap - speed) / 25, 0, 1) * corner * slip
         -- A small launch-only benefit, tapering smoothly to zero by 18 measured mph.
         if p.launch and speed < 18 * Core.SPEED_DIVISOR and sample.throttle > 0.25
             and math.abs(lateral) < 3.5 and steer < 0.22 and yaw < 0.3 then
             local fade = 1 - speed / (18 * Core.SPEED_DIVISOR)
-            ax += 2.2 * p.strength * sample.throttle * fade * fade
+            ax += 2.5 * p.strength * sample.throttle * fade * fade
         end
     end
     -- Brake only when actually braking while rolling forward. Leave reverse/neutral native.
     if p.braking and sample.gear > 0 and sample.brake > 0.05 and forward > 3 then
-        ax = -math.min(5 * p.strength * sample.brake, forward / step)
+        ax = -math.min(5.8 * p.strength * sample.brake, forward / step)
     end
     -- Never brake merely for crossing a calculated top-speed target.
     if p.grip and forward > 12 and speed > 15 and steer < 0.15 and yaw < 0.22
@@ -246,3 +248,4 @@ function Core.closing(dx, dz, vx, vz)
 end
 
 return Core
+

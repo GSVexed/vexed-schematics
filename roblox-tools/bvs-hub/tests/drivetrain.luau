@@ -14,7 +14,7 @@ end
 for _, wheel in wheels do
     local motor=wheel:FindFirstChild("#AV")
     if wheel.Name=="FL" or wheel.Name=="FR" then
-        assert(math.abs(motor.AngularVelocity.Magnitude/native.Magnitude-1.06)<1e-8)
+        assert(math.abs(motor.AngularVelocity.Magnitude/native.Magnitude-1.08)<1e-8)
     else assert(motor.AngularVelocity==native,"FWD must retain its actual driven wheels") end
 end
 local base = adapter.nativeMph
@@ -38,8 +38,9 @@ kit:load(BUNDLE);kit:frames(30);kit:click("Road")
 local before = kit.seat.AssemblyLinearVelocity
 kit:frames(30)
 local r=kit:report()
-assert(r.speedTargetMph and r.speedTargetMph/r.nativeWheelCapMph<=1.060001)
+assert(r.speedTargetMph and r.speedTargetMph/r.nativeWheelCapMph<=1.080001)
 assert(kit.seat.AssemblyLinearVelocity==before,"Assistance must not assign vehicle velocity")
-assert(r.assistAcceleration<=5 and (not kit.impulses or #kit.impulses==0))
+assert(r.assistAcceleration<=6.60001 and (not kit.impulses or #kit.impulses==0))
 kit:control():Invoke("unload")
 print("PASS drivetrain: relative top-speed targets, native brake/gear preservation, non-compounding restoration and bounded smooth assistance")
+

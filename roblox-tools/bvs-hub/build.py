@@ -3,7 +3,7 @@ import hashlib
 import json
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '1.0.0-rc4'
+VERSION = '1.0.0-rc5'
 MODULES = [('Core', 'core'), ('Scope', 'scope'), ('Steering', 'steering'), ('Drivetrain', 'drivetrain'), ('Camera', 'camera'),
            ('Vehicle', 'vehicle'), ('Visuals', 'visuals'), ('UI', 'ui')]
 
@@ -37,3 +37,4 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 
 if __name__ == '__main__':
     build()
+

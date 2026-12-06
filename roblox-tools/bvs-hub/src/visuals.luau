@@ -58,6 +58,7 @@ function Visuals.new(ctx)
     end
     for _, node in ctx.guiParent:GetDescendants() do consider(node) end
     scope:connect(ctx.guiParent.DescendantAdded, consider)
+    scope:connect(ctx.guiParent.DescendantRemoving, function(node) mapCandidates[node] = nil end)
     scope:add(function()
         if layer then layer:Destroy() end
         table.clear(roster)
@@ -360,3 +361,4 @@ function Visuals.new(ctx)
 end
 
 return Visuals
+

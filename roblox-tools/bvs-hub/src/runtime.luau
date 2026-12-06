@@ -62,7 +62,9 @@ local function save()
     if not ctx.dirty or not capabilities.writefile then return end
     if capabilities.makefolder then pcall(capabilities.makefolder, "VexedBVS") end
     local ok = pcall(function()
-        capabilities.writefile(settingsFile, services.HttpService:JSONEncode(Core.config(ctx.config)))
+        local encoded = services.HttpService:JSONEncode(Core.config(ctx.config))
+        capabilities.writefile(settingsFile, encoded)
+        if capabilities.readfile and capabilities.readfile(settingsFile) ~= encoded then error("Settings readback failed") end
     end)
     ctx.persistenceStatus = if ok then "settings saved" else "settings could not save"
     -- A failed write is retried only after another user change.
@@ -113,6 +115,7 @@ local function guarded(name, callback)
     if ctx.faults[name] then return end
     local ok, message = pcall(callback)
     if not ok then
+        if name == "driving" and ctx.vehicle then pcall(function() ctx.vehicle:halt() end) end
         ctx.errors[name] = (ctx.errors[name] or 0) + 1
         if ctx.errors[name] >= 3 then
             ctx.faults[name] = true
@@ -158,18 +161,21 @@ local started, failure = pcall(function()
             virtual:ClickButton2(Vector2.new(0, 0))
         end)
     end)
-    local updateAt, renderAt = 0, 0
+    local updateAt, menuAt, renderAt = 0, 0, 0
     scope:connect(services.RunService.Heartbeat, function()
         local now = ctx.now()
         if now >= ctx.saveAt then save() end
         -- Wheel contact is sampled at its own ~8 Hz cadence, not tied to the slower UI update.
         guarded("driving", function() ctx.vehicle:sampleGround(now) end)
         if now < updateAt then return end
-        updateAt, ctx.updates = now + 0.2, ctx.updates + 1
+        updateAt, ctx.updates = now + 0.1, ctx.updates + 1
         guarded("driving", function() ctx.vehicle:discover(now) end)
         guarded("radar", function() ctx.visuals:update(now) end)
-        guarded("camera", function() ctx.camera:update() end)
-        guarded("menu", function() ctx.ui:update() end)
+        if now >= menuAt then
+            menuAt = now + 0.2
+            guarded("camera", function() ctx.camera:update() end)
+            guarded("menu", function() ctx.ui:update() end)
+        end
     end)
     scope:connect(services.RunService.PreSimulation, function(dt)
         ctx.physics += 1
@@ -192,3 +198,4 @@ if not started then
 end
 print("[VEXED BVS] " .. Core.VERSION .. " ready. Right Shift opens the menu. Choose Road or Pursuit in Drive.")
 return {owner = Core.OWNER, version = Core.VERSION, running = true, schema = 1}
+

@@ -47,7 +47,7 @@ function UI.new(ctx)
     local pages, tabButtons, refreshers = {}, {}, {}
     local currentTab = "Drive"
     local activeSlider, drag, dragInput
-    local lastViewport
+    local lastViewport, lastScale
 
     local footer = text(window, "Right Shift · session settings", 10, C.muted)
     footer.Position, footer.Size = UDim2.new(0, 20, 1, -26), UDim2.new(1, -40, 0, 17)
@@ -177,7 +177,7 @@ function UI.new(ctx)
         function(v) local p = ctx.vehicle:profile(); p.strength, p.preset = v, "Custom" end, "%.2f×")
     slider(pages.Drive, "Steering response", 0.8, 1.25, 0.05, function() return ctx.vehicle:profile().response end,
         function(v) local p = ctx.vehicle:profile(); p.response, p.preset = v, "Custom" end, "%.2f×")
-    note(pages.Drive, "Road +6%; Pursuit +10% wheel targets (~83/86 mph from 78). Gentle launch fades by 18 mph. No curb hops; handling pauses on spins.", 58)
+    note(pages.Drive, "Road +8%; Pursuit +12% wheel targets (~84/87 mph from 78). Saved tuning is preserved. Launch fades by 18 mph; spins pause assistance.", 58)
 
     toggle(pages.Radar, "Wanted finder · police team", function() return ctx.config.wantedFinder end, function(v) ctx.config.wantedFinder = v end)
     toggle(pages.Radar, "Hide non-wanted civilians", function() return ctx.config.wantedOnly end, function(v) ctx.config.wantedOnly = v end)
@@ -232,6 +232,8 @@ function UI.new(ctx)
         ctx.noticeUntil = ctx.now() + 4
         api:update()
     end)
+    slider(pages.Settings, "Menu size", 0.75, 1.15, 0.05, function() return ctx.config.menuScale end,
+        function(v) ctx.config.menuScale = v end, "%.2f×")
     action("Reset current driving profile", function()
         ctx.config.profiles[ctx.vehicle.key] = Core.preset("Stock"); ctx.changed(); api:update()
     end)
@@ -272,6 +274,7 @@ function UI.new(ctx)
     scope:connect(input.InputEnded, function(event)
         if event.UserInputType == Enum.UserInputType.MouseButton1 or event == dragInput then activeSlider, drag, dragInput = nil, nil, nil end
     end)
+    scope:connect(input.WindowFocusReleased, function() activeSlider, drag, dragInput = nil, nil, nil end)
     function api:update()
         if scope.closed then return end
         for _, f in refreshers do f() end
@@ -279,7 +282,7 @@ function UI.new(ctx)
             tab.BackgroundColor3, tab.TextColor3 = if name == currentTab then C.accentBg else C.panel, if name == currentTab then C.accent else C.muted
         end
         vehicleName.Text = ctx.vehicle.name
-        vehicleDetail.Text = ctx.vehicle.steeringStatus
+        vehicleDetail.Text = ctx.vehicle.status .. " · " .. ctx.vehicle.steeringStatus
         speedDetail.Text = string.format("Actual %.0f mph · peak %.0f · target %s", ctx.vehicle.speed, ctx.vehicle.peak,
             if ctx.vehicle.targetSpeed then string.format("~%.0f mph", ctx.vehicle.targetSpeed) else "unavailable / stock")
         radarStatus.Text = ctx.visuals.mapStatus .. " · " .. tostring(ctx.visuals.count) .. " targets"
@@ -294,10 +297,11 @@ function UI.new(ctx)
             elseif ctx.config.pursuit then ctx.visuals.threat else ctx.vehicle.steeringStatus
         local camera = ctx.services.Workspace.CurrentCamera
         local viewport = camera and camera.ViewportSize
-        if viewport and viewport ~= lastViewport then
+        if viewport and (viewport ~= lastViewport or lastScale ~= ctx.config.menuScale) then
             local first = lastViewport == nil
             lastViewport = viewport
-            scale.Scale = math.clamp(math.min((viewport.X - 30) / 448, (viewport.Y - 35) / 530), 0.5, 1)
+            lastScale = ctx.config.menuScale
+            scale.Scale = math.clamp(math.min((viewport.X - 30) / 448, (viewport.Y - 35) / 530, lastScale), 0.5, 1.15)
             hudScale.Scale = math.clamp((viewport.X - 24) / 530, 0.5, 1)
             if first then place(viewport.X - 448 * scale.Scale - 24, math.max(12, (viewport.Y - 530 * scale.Scale) / 2))
             else place(window.AbsolutePosition.X, window.AbsolutePosition.Y) end
@@ -308,3 +312,4 @@ function UI.new(ctx)
 end
 
 return UI
+
