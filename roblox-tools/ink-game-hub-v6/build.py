@@ -27,6 +27,15 @@ dependencies = [n for n, _ in packages]
 for symbol, filename in packages:
     source_file = (root / f"src/{filename}.luau") if symbol in ("Engine","Assists","Index","Sender","Runtime","Context") else (source_v4 / f"{filename}.luau")
     source = source_file.read_text(encoding="utf-8").rstrip()
+    if symbol=="Engine":
+        # Keep the downloaded bytecode-sized Lua chunk below the 32 KB safety
+        # ceiling without making the editable source difficult to maintain.
+        # Remove comment-only lines and one common indentation level; never
+        # rewrite expressions, strings or actual executable code.
+        source="\n".join(
+            line[4:] if line.startswith("    ") else line
+            for line in source.splitlines() if not line.lstrip().startswith("--")
+        )
     # All dependencies are lexically provided by the factory: never write
     # mutable shared globals or depend on loadstring's caller environment.
     lines = [f"local {n}=deps.{n}" for n in dependencies if n != symbol]
