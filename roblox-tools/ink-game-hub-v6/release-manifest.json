@@ -1,15 +1,15 @@
 {
   "version": "6.3.0",
-  "components_commit": "1b601911e91f730a9655c674e75b5dcf4a1f2fbe",
+  "components_commit": "546bcef04297020cdd9a9639c8720c54cd88861c",
   "feature_settings": 26,
   "files": {
     "ink-game-hub-v6.3.0.lua": {
       "bytes": 54233,
-      "sha256": "97785533fa6b360111beccf0747c7c9153ea780586a0847d465641646e110918"
+      "sha256": "9422ee259b1a869adb1d6df45d90e6e25f99df30be07510f99f8c4d206e63d5b"
     },
     "ink-game-autoexec-v6.3.0.lua": {
       "bytes": 54464,
-      "sha256": "3a96b256431fa88e3aed561c3218beabf32f0b19ce30cb7428bbee3ccaea72f0"
+      "sha256": "db11c1abe2678418b921a1cb6ef6af4462c439fd1541ac06c8f50080e038c418"
     },
     "ink-game-v6-components/Assists.lua": {
       "bytes": 11582,
