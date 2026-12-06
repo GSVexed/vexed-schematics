@@ -193,6 +193,12 @@ local function monitor(dt)
 end
 local function loadPart()
  if not state.alive then return end
+ -- If the user has paused everything, or a previous startup froze, do not
+ -- download or compile any components in the lobby.
+ if not config.autoRun or state.recoveryBlock then
+  task.delay(2,loadPart)
+  return
+ end
  local nextIndex=moduleIndex+1
  local symbol=loadNames[nextIndex]
  if not symbol then
