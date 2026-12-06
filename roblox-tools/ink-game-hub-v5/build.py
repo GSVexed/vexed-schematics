@@ -11,7 +11,7 @@ import re
 root = Path(__file__).resolve().parent
 tools = root.parent
 source_v4 = tools / "ink-game-hub-v4" / "src"
-name = "5.1.1"
+name = "5.2.0"
 commit = (root / "src" / "COMPONENTS_COMMIT").read_text(encoding="ascii").strip()
 assert re.fullmatch(r"[a-f0-9]{40}", commit)
 packages = [
@@ -49,7 +49,7 @@ joined = ("-- Vexed Ink V5 automatic lightweight UI and supervisor.\n"
 core_path = tools / f"ink-game-hub-v{name}.lua"
 core_path.write_text(joined,encoding="utf-8",newline="\n")
 auto = (
-    "-- Vexed Ink v5.1.1 AUTO autoexec (owned Ink-only bootstrap).\n"
+    "-- Vexed Ink v5.2.0 AUTO autoexec (owned Ink-only bootstrap).\n"
     "-- Small staged modules, durable per-feature preferences, no ACTIVATE.\n"
     "if not game:IsLoaded() then game.Loaded:Wait() end\n"
     "if game.GameId~=7008097940 then return end\n" + joined
