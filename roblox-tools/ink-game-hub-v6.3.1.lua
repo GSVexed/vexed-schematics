@@ -715,7 +715,7 @@ local FAULT_PATH="VEXED_INK_V5_LAST_FAULT.txt"
 -- No RunService hook is created by the always-on supervisor.
 local Http=game:GetService("HttpService")
 local World=game:GetService("Workspace")
-local moduleCommit="546bcef04297020cdd9a9639c8720c54cd88861c"
+local moduleCommit="e6b6517e4128919c6b1afa4844120d98c133ff9f"
 local moduleRoot="https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..moduleCommit.."/roblox-tools/ink-game-v6-components/"
 local loadNames={"U","Logic","Runtime","Index","Sender","Context","QTE","Cookie","Checks","Assists","Navigation","Glass","Visuals","Engine"}
 local modules={}
@@ -1272,7 +1272,8 @@ local function incidentPulse()
   round=roundName,mode=state.mode,active=gameplay and gameplay.activeAdapter or "idle",trace=state.freezeTrace,
   worker=gameplay and gameplay.runtime or nil,adapters=gameplay and gameplay.adapters or {},
   error=gameplay and (gameplay.lastAdapterError or gameplay.lastNativeFailure and
-   ("Native input "..gameplay.lastNativeFailure.call..": "..gameplay.lastNativeFailure.error)) or nil,
+   ("Native input "..gameplay.lastNativeFailure.call.." at "..
+    string.format("%.3f",gameplay.lastNativeFailure.at).."s: "..gameplay.lastNativeFailure.error)) or nil,
   moduleCommit=moduleCommit,coverage="sampled_1Hz_not_instruction_trace"}
  local ok,encoded=pcall(Http.JSONEncode,Http,packet)
  if ok and type(encoded)=="string" and #encoded<=4096 then

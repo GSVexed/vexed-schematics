@@ -566,7 +566,8 @@ local function incidentPulse()
   round=roundName,mode=state.mode,active=gameplay and gameplay.activeAdapter or "idle",trace=state.freezeTrace,
   worker=gameplay and gameplay.runtime or nil,adapters=gameplay and gameplay.adapters or {},
   error=gameplay and (gameplay.lastAdapterError or gameplay.lastNativeFailure and
-   ("Native input "..gameplay.lastNativeFailure.call..": "..gameplay.lastNativeFailure.error)) or nil,
+   ("Native input "..gameplay.lastNativeFailure.call.." at "..
+    string.format("%.3f",gameplay.lastNativeFailure.at).."s: "..gameplay.lastNativeFailure.error)) or nil,
   moduleCommit=moduleCommit,coverage="sampled_1Hz_not_instruction_trace"}
  local ok,encoded=pcall(Http.JSONEncode,Http,packet)
  if ok and type(encoded)=="string" and #encoded<=4096 then
