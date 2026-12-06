@@ -1,4 +1,4 @@
--- Vexed Ink V6 module Engine / 6.3.0.
+-- Vexed Ink V6 module Engine / 6.3.1.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
@@ -63,7 +63,9 @@ type(stillCurrent)=="function" and not stillCurrent() then abort("Ink startup ca
 return value
 end
 local events,byName={},{}
+local lastNativeFailure
 local telemetry={enabled=true}
+function telemetry:nativeFailure(failure) lastNativeFailure=table.clone(failure) end
 function telemetry:record(name,event,details)
 local label=tostring(name)..":"..tostring(event)
 byName[label]=(byName[label] or 0)+1
@@ -650,6 +652,7 @@ end
 local cycleCost=os.clock()-cycleStarted
 state.maxCycleMs=math.max(state.maxCycleMs,cycleCost*1000)
 if cycleCost>cycleBudget then state.slowCycles+=1 end
+if not state.running or not host.alive then return end
 if now-lastPublish>=1 then
 lastPublish=now
 state.mode=now<pauseUntil and "recovering" or "active"
@@ -706,6 +709,7 @@ stalledAdapter=self.stalledAdapter,
 lightweightRound=self.lightweightRound==true,
 lastAdapterFailure=self.lastAdapterFailure,
 lastAdapterError=self.lastAdapterError,
+lastNativeFailure=lastNativeFailure and table.clone(lastNativeFailure) or nil,
 events=self.counts,ticks=self.tickCount,input=held.." held key(s)",
 qte={status=clean(qte.status),detected=qte.inputs,passes=qte.passes,
 failures=qte.failures,busy=qte.busy==true},

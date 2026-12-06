@@ -56,7 +56,9 @@ function Engine.start(host,stillCurrent)
     -- infrequent bounded checkpoints and captures constructor boundaries.
     -- Small bounded in-memory event counts for after-the-fact diagnosis.
     local events,byName={},{}
+    local lastNativeFailure
     local telemetry={enabled=true}
+    function telemetry:nativeFailure(failure) lastNativeFailure=table.clone(failure) end
     function telemetry:record(name,event,details)
         local label=tostring(name)..":"..tostring(event)
         byName[label]=(byName[label] or 0)+1
@@ -676,6 +678,7 @@ function Engine.start(host,stillCurrent)
         local cycleCost=os.clock()-cycleStarted
         state.maxCycleMs=math.max(state.maxCycleMs,cycleCost*1000)
         if cycleCost>cycleBudget then state.slowCycles+=1 end
+        if not state.running or not host.alive then return end
         if now-lastPublish>=1 then
             lastPublish=now
             state.mode=now<pauseUntil and "recovering" or "active"
@@ -736,6 +739,7 @@ function Engine.start(host,stillCurrent)
             lightweightRound=self.lightweightRound==true,
             lastAdapterFailure=self.lastAdapterFailure,
             lastAdapterError=self.lastAdapterError,
+            lastNativeFailure=lastNativeFailure and table.clone(lastNativeFailure) or nil,
             events=self.counts,ticks=self.tickCount,input=held.." held key(s)",
             qte={status=clean(qte.status),detected=qte.inputs,passes=qte.passes,
                  failures=qte.failures,busy=qte.busy==true},

@@ -10,7 +10,14 @@ local function dispatch(self,tag,fn,...)
         local marked,value=pcall(self.telemetry.beginBoundary,self.telemetry,tag)
         if marked then boundary=value end
     end
-    local ok=pcall(fn,...)
+    local ok,reason=pcall(fn,...)
+    if not ok then
+        local failure={call=tag,error=tostring(reason):sub(1,700),at=os.clock()}
+        self.lastNativeFailure=failure
+        if self.telemetry and type(self.telemetry.nativeFailure)=="function" then
+            pcall(self.telemetry.nativeFailure,self.telemetry,failure)
+        end
+    end
     if self.telemetry and type(self.telemetry.endBoundary)=="function" then
         pcall(self.telemetry.endBoundary,self.telemetry,boundary,ok)
     end

@@ -1,7 +1,7 @@
 -- VEXED / INK 5 automatic supervisor. Imported at the end of SAFE UI source.
 -- One slow Heartbeat monitor and bounded staggered module loading. No all-at-once
 -- compilation or gameplay input in the lobby. No user ACTIVATE action.
-local VERSION_COMPONENT="6.3.0"
+local VERSION_COMPONENT="6.3.1"
 local SETTINGS_PATH="VEXED_INK_SETTINGS_V5.json"
 local SAFETY_PATH="VEXED_INK_V5_LAST_START.flag"
 local TRACE_PATH="VEXED_INK_V5_TRACE.txt"
@@ -563,9 +563,10 @@ local function incidentPulse()
  end
  local packet={schema="VEXED_INK_FLIGHT_V1",universe=7008097940,version=VERSION_COMPONENT,
   kind="pulse",session=session,clock=os.clock(),at=os.time(),sequence=pulseSequence,
-  round=roundName,mode=state.mode,active=state.liveAdapter,trace=state.freezeTrace,
+  round=roundName,mode=state.mode,active=gameplay and gameplay.activeAdapter or "idle",trace=state.freezeTrace,
   worker=gameplay and gameplay.runtime or nil,adapters=gameplay and gameplay.adapters or {},
-  error=gameplay and gameplay.lastAdapterError or nil,
+  error=gameplay and (gameplay.lastAdapterError or gameplay.lastNativeFailure and
+   ("Native input "..gameplay.lastNativeFailure.call..": "..gameplay.lastNativeFailure.error)) or nil,
   moduleCommit=moduleCommit,coverage="sampled_1Hz_not_instruction_trace"}
  local ok,encoded=pcall(Http.JSONEncode,Http,packet)
  if ok and type(encoded)=="string" and #encoded<=4096 then

@@ -1,4 +1,4 @@
--- Vexed Ink V6 module U / 6.3.0.
+-- Vexed Ink V6 module U / 6.3.1.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local Logic=deps.Logic

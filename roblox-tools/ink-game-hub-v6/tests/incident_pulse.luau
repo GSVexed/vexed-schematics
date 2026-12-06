@@ -18,6 +18,7 @@ assert(#captures>0)
 for i=2,#captures do assert(captures[i].at-captures[i-1].at>=.99,"Telemetry exceeded 1 Hz") end
 local packet=captures[#captures].packet
 assert(packet.version==RELEASE_VERSION and packet.moduleCommit==COMPONENTS_PIN)
+assert(packet.active=="idle","Last completed adapter was incorrectly reported as currently executing")
 assert(packet.coverage=="sampled_1Hz_not_instruction_trace" and packet.worker,
  "Report misrepresented evidence coverage or omitted the worker")
 local count=#captures

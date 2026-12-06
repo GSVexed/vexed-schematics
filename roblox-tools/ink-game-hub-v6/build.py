@@ -11,7 +11,7 @@ import json
 
 root = Path(__file__).resolve().parent
 tools = root.parent
-name = "6.3.0"
+name = "6.3.1"
 commit = (root / "src" / "COMPONENTS_COMMIT").read_text(encoding="ascii").strip()
 assert re.fullmatch(r"[a-f0-9]{40}", commit)
 packages = [
