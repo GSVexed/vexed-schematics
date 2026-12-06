@@ -240,13 +240,22 @@ function Engine.start(host)
     on(player.CharacterAdded,function()
         task.defer(function() if state.running then subscribe() end end)
     end)
+    local function needsPointerOwnership()
+        return state.running and (state.round=="Dalgona" and config.cookie or
+            state.round=="Pentathlon" and config.pentathlon)
+    end
     on(UserInput.InputBegan,function(event)
         if not state.running then return end
-        sender:observe(event,"begin")
-        if not sender.injecting and event.KeyCode==Enum.KeyCode.Q then assists:manual(event.KeyCode) end
+        if needsPointerOwnership() then sender:observe(event,"begin") end
+        if state.round=="Dalgona" and not sender.injecting and
+            event.KeyCode==Enum.KeyCode.Q then assists:manual(event.KeyCode) end
     end)
-    on(UserInput.InputChanged,function(event) if state.running then sender:observe(event,"change") end end)
-    on(UserInput.InputEnded,function(event) if state.running then sender:observe(event,"end") end end)
+    on(UserInput.InputChanged,function(event)
+        if needsPointerOwnership() then sender:observe(event,"change") end
+    end)
+    on(UserInput.InputEnded,function(event)
+        if needsPointerOwnership() then sender:observe(event,"end") end
+    end)
     on(UserInput.WindowFocusReleased,function()
         sender:setFocused(false)
         cookie:stop("Unfocused")
@@ -315,7 +324,8 @@ function Engine.start(host)
         state.tickCount+=1
         -- Retry pending releases at frame cadence while there is anything held;
         -- this is constant-time on the usual zero-input path.
-        if next(sender.held) then sender:tick() end
+        local hadOwnedInputs=next(sender.held)~=nil
+        if hadOwnedInputs then sender:tick() end
         if type(dt)=="number" and dt>0 then
             state.lastFrameMs=dt*1000
             state.maxFrameMs=math.max(state.maxFrameMs,state.lastFrameMs)
@@ -358,7 +368,7 @@ function Engine.start(host)
             end
             return
         end
-        sender:tick()
+        if not hadOwnedInputs then sender:tick() end
         local lightRound=context.round=="RedLightGreenLight"
         state.lightweightRound=lightRound
         local interactionBlocked=host.menuOpen or UserInput:GetFocusedTextBox()~=nil
