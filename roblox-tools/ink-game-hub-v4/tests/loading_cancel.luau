@@ -13,7 +13,6 @@ assert(not safe.busy and safe.loadGeneration>pending and not safe.engine,"Cancel
 queued()
 assert(downloaded==0 and safe.engine==nil and safe.mode=="SAFE",
     "Previously cancelled download continued loading after disable")
-k.services.UserInputService.InputBegan:Fire({KeyCode=k.enum.KeyCode.RightShift},false)
 local window=k.pg:FindFirstChild("VexedInkV4Safe"):FindFirstChild("Window")
 assert(window,"Premium UI was not created")
 local docsButton
