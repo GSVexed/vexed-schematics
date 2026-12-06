@@ -241,7 +241,13 @@ function Engine.start(host)
             characterConnections={}
             characterRemoteRoot=liveCharacterRoot
         end
-        for _,root in ipairs({U.find(Rep,"Remotes"),liveCharacterRoot}) do
+        local sharedRoot=U.find(Rep,"Remotes")
+        local roots={}
+        if sharedRoot then roots[#roots+1]=sharedRoot end
+        if liveCharacterRoot and liveCharacterRoot~=sharedRoot then
+            roots[#roots+1]=liveCharacterRoot
+        end
+        for _,root in ipairs(roots) do
             for _,name in ipairs({"Effects","EffectsUnreliable","LunchboxRecovery","JumpRopeRating"}) do
                 local remote=U.find(root,name)
                 if remote and not subscribed[remote] then
