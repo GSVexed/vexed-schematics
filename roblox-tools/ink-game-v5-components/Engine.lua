@@ -85,6 +85,7 @@ function Engine.start(host)
     local pauseUntil=0
     local lastFrame=0
     local slowCounts,blocked={},{}
+    local adapterProfile={}
     local severeTimes={}
     local cycleBudget=0.0036
     local function rememberSevere()
@@ -104,7 +105,16 @@ function Engine.start(host)
         local ok,value=pcall(callback,...)
         if recorder and recorder.leave then recorder.leave(name,ok,os.clock()-before) end
         local elapsed=os.clock()-before
-        state.lastCost=elapsed*1000
+        -- Constant-time timing profile: identify genuine hot adapters without
+        -- writing an event log every frame.
+        local row=adapterProfile[name]
+        if not row then row={calls=0,errors=0,totalMs=0,maxMs=0} adapterProfile[name]=row end
+        local ms=elapsed*1000
+        row.calls+=1
+        row.totalMs+=ms
+        row.maxMs=math.max(row.maxMs,ms)
+        if not ok then row.errors+=1 end
+        state.lastCost=ms
         state.peakAdapterMs=math.max(state.peakAdapterMs,state.lastCost)
         if elapsed>(workBudget[name] or 0.014) then
             slowCounts[name]=(slowCounts[name] or 0)+1
@@ -116,6 +126,15 @@ function Engine.start(host)
                 state.quarantined[name]=blocked[name]
                 slowCounts[name]=0
                 telemetry:record("scheduler","module_paused",{name=name})
+            elseif not noncritical[name] and name~="context" and
+               slowCounts[name]>=4 then
+                -- Short, automatic backpressure for unexpectedly heavy input
+                -- adapters. No saved toggle is changed or feature removed.
+                blocked[name]=os.clock()+0.5
+                state.quarantined[name]=blocked[name]
+                slowCounts[name]=0
+                if name=="assists" then assists:brake(false) end
+                telemetry:record("scheduler","adapter_cooled",{name=name})
             end
         else slowCounts[name]=math.max(0,(slowCounts[name] or 0)-1) end
         if not ok then
@@ -507,6 +526,7 @@ function Engine.start(host)
             maxCycleMs=self.maxCycleMs,slowCycles=self.slowCycles,
             peakAdapterMs=self.peakAdapterMs,lastCostMs=self.lastCost,
             errors=self.errors,quarantined=self.quarantined,
+            adapterProfile=adapterProfile,
             lightweightRound=self.lightweightRound==true,
             lastAdapterFailure=self.lastAdapterFailure,
             events=self.counts,ticks=self.tickCount,input=held.." held key(s)",
