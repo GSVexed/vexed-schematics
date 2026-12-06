@@ -95,6 +95,8 @@ function ctx.report()
         handlingGuard = v and v.status == "Handling stabilising - assist paused",
         map = ctx.visuals and ctx.visuals.mapStatus, streamedTargets = ctx.visuals and ctx.visuals.count,
         policeOnTeam = ctx.visuals and ctx.visuals.policeTotal, policeContacts = ctx.visuals and ctx.visuals.policeContacts,
+        wantedConfirmed = ctx.visuals and ctx.visuals.wantedTotal, wantedLocated = ctx.visuals and ctx.visuals.wantedContacts,
+        wantedCue = ctx.visuals and ctx.visuals.wantedCue,
         colours = "Actual team colours", zoom = ctx.camera and ctx.camera.status,
         profileSettings = v and Core.profile(v:profile()), faults = ctx.faults, errors = ctx.errors,
         updates = ctx.updates, physicsSteps = ctx.physics, saving = ctx.persistenceStatus,
