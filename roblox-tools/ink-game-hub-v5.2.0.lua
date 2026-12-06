@@ -909,10 +909,13 @@ local function nativeRound()
  local normalized=type(raw)=="string" and (aliases[raw] or raw) or ""
  return active and active.Value==true and normalized~="" and normalized~="Lobby", normalized
 end
+local startingEngine=false
 local function beginEngine()
+ if startingEngine then return end
  if not state.alive or not config.autoRun or state.recoveryBlock or not state.ready or state.engine or not matched then return end
  if autoAttempts>=3 then state.moduleError="Retry limit reached · stay in SAFE";return end
  autoAttempts+=1
+ startingEngine=true
  local token=generation
  -- A pending crash marker lets the *next* launch fall back to safe mode if Roblox
  -- dies or freezes immediately after starting the optional engine.
@@ -920,8 +923,11 @@ local function beginEngine()
  checkpoint("Engine","start","enter",roundName)
  state.publish("starting","Starting lightweight round assists · monitored")
  task.defer(function()
-  if not state.alive or token~=generation or state.engine or not config.autoRun or not matched then return end
+  if not state.alive or token~=generation or state.engine or not config.autoRun or not matched then
+   startingEngine=false return
+  end
   local ok,instance=pcall(modules.Engine.start,state)
+  startingEngine=false
   if not ok or type(instance)~="table" or not instance.running then
    state.moduleError="Native gameplay startup failed"
    state.freezeLastError="Engine initialization raised an error"
