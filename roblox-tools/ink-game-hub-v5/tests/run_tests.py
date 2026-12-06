@@ -7,7 +7,7 @@ args=parser.parse_args()
 root=Path(__file__).resolve().parents[1]
 tools=root.parent
 mock=(tools/"ink-game-hub-v3/tests/mock.luau").read_text(encoding="utf-8")
-auto=(tools/"ink-game-autoexec-v5.0.0.lua").read_text(encoding="utf-8")
+auto=(tools/"ink-game-autoexec-v5.1.0.lua").read_text(encoding="utf-8")
 components={p.stem:p.read_text(encoding="utf-8") for p in (tools/"ink-game-v5-components").glob("*.lua")}
 assert len(components)==13
 def literal(s):
