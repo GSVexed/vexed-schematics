@@ -1,7 +1,7 @@
 -- Vexed Ink v4 lightweight SAFE core. No RunService listeners, world indexes or simulated input at startup.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="4.0.1"
+local VERSION="4.0.2"
 local env=type(getgenv)=="function" and getgenv() or _G
 local existing=env.VEXED_INK_V4
 if type(existing)=="table" and existing.alive and existing.version==VERSION and existing.job==game.JobId then return existing end
@@ -345,7 +345,7 @@ local function buildUI()
   ScrollBarThickness=3,ScrollBarImageColor3=C.stroke,AutomaticCanvasSize=Enum.AutomaticSize.Y,
   CanvasSize=UDim2.fromOffset(0,0)})
  new("UIListLayout",content,{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
- label(window,"RIGHT SHIFT · MENU     END · UNLOAD",{20,520},{390,21},10,C.muted)
+ label(window,"RIGHT CTRL · MENU     END · UNLOAD",{20,520},{390,21},10,C.muted)
  drawTab(activeTab)
  state.publish(state.mode,state.message)
 end
@@ -380,7 +380,7 @@ function state.shutdown()
 end
 on(Input.InputBegan,function(event,processed)
  if not state.alive or processed or Input:GetFocusedTextBox() then return end
- if event.KeyCode==Enum.KeyCode.RightShift then
+ if event.KeyCode==Enum.KeyCode.RightControl then
   userToggledMenu=true
   state.setMenu(not open)
  elseif event.KeyCode==Enum.KeyCode.End then state.shutdown() end
@@ -399,5 +399,5 @@ task.defer(function()
   warn("[VEXED INK V4] Menu startup failed: "..tostring(err):sub(1,120))
  end
 end)
-print("[VEXED INK V4] SAFE core active. Menu opens on join, Right Shift toggles. Gameplay helpers remain OFF.")
+print("[VEXED INK V4] SAFE core active. Menu opens on join, Right Ctrl toggles. Gameplay helpers remain OFF.")
 return state
