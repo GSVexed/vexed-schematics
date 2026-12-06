@@ -234,21 +234,36 @@ function Engine.start(host)
                     if signal then
                         subscribed[remote]=true
                         on(signal,function(packet)
-                            if not state.running or not host.alive then return end
-                            if state.round=="RedLightGreenLight" then
-                                -- Never pass unrelated event packets through the
-                                -- Red Light path. This callback is extremely hot
-                                -- in some busy servers.
-                                if type(packet)=="table" and packet.EffectName=="TrafficLight" then
+                            if not state.running or not host.alive or type(packet)~="table" then return end
+                            local r=state.round
+                            -- Dispatch only native feedback relevant to the
+                            -- active round and requested feature, not four
+                            -- unrelated adapters for every replicated effect.
+                            if name=="LunchboxRecovery" then
+                                if config.recovery then
+                                    call("feedback",function() checks:feedback(name,packet) end)
+                                end
+                            elseif name=="JumpRopeRating" then
+                                if r=="JumpRope" and (config.balance or config.jump) then
+                                    call("feedback",function() checks:feedback(name,packet) end)
+                                end
+                            elseif packet.EffectName=="TrafficLight" then
+                                if r=="RedLightGreenLight" and config.redlight then
                                     call("feedback",function() assists:effect(packet) end)
                                 end
-                            elseif type(packet)=="table" then
-                                call("feedback",function()
-                                    assists:effect(packet)
-                                    navigation:effect(packet)
-                                    glass:effect(packet)
-                                    checks:feedback(name,packet)
-                                end)
+                            elseif packet.EffectName=="MingleGUI" then
+                                if r=="Mingle" and config.mingle then
+                                    call("feedback",function() navigation:effect(packet) end)
+                                end
+                            elseif packet.EffectName=="GlassShatter" then
+                                if r=="GlassBridge" and config.glass>0 then
+                                    call("feedback",function() glass:effect(packet) end)
+                                end
+                            elseif r=="JumpRope" and (config.balance or config.jump) then
+                                -- Rope references arrive through Effects.
+                                if typeof(packet.Rope)=="Instance" then
+                                    call("feedback",function() assists:effect(packet) end)
+                                end
                             end
                         end)
                     end
@@ -460,8 +475,11 @@ function Engine.start(host)
                 r=="SkySquidGame" or r=="SquidGame" or r=="Rebel") then
                 call("world",function() navigation:update(context,config) end)
             end
-            if config.overlays and (config.players>0 or config.glass>0 or
-                 config.mingle or config.hns) then
+            local relevantVisuals=config.players>0 or
+                r=="GlassBridge" and config.glass>0 or
+                r=="Mingle" and config.mingle or
+                r=="HideAndSeek" and config.hns
+            if config.overlays and relevantVisuals then
                 if budgetAvailable() then call("visuals",visualWork) end
             else dropVisuals() end
         end
