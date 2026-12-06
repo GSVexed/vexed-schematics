@@ -17,9 +17,9 @@ assert(state.settings.qte and state.settings.autoRun,
  "Diagnostic failure changed the user's saved ON switches")
 local stored=k.files["VEXED_INK_V5_TRACE.txt"] or ""
 local failed=k.files["VEXED_INK_V5_LAST_FAULT.txt"] or ""
-assert(stored:find("Module_Engine|initialize|ok",1,true),
+assert(stored:find("INK5|ok|Module_Engine|initialize",1,true),
  "Final module completion was not committed to disk")
-assert(failed:find("Module_QTE|download|error",1,true),
+assert(failed:find("INK5|error|Module_QTE|download",1,true),
  "Actual raised module error was not archived for later investigation")
 assert(state.freezeLastError:find("Module_QTE",1,true),
  "Raised module error was not distinguished from an unreturned call")
@@ -30,7 +30,7 @@ for _=1,8 do k:frame(0.4) end
 assert(state.engine and state.engine.running,"Auto runtime did not start")
 state.faultRecorder.enter("qte")
 state.faultRecorder.leave("qte",false,0.006)
-assert((k.files["VEXED_INK_V5_LAST_FAULT.txt"] or ""):find("Adapter_qte|callback|error",1,true),
+assert((k.files["VEXED_INK_V5_LAST_FAULT.txt"] or ""):find("INK5|error|Adapter_qte|callback",1,true),
  "Actual gameplay callback error was not preserved separately")
 local live=state.diagnostics()
 assert(live.auto and live.auto.trace and live.auto.trace.section=="Adapter_qte"
