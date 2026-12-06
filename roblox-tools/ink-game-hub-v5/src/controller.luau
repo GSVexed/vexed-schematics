@@ -103,8 +103,16 @@ local function checkpoint(section,step,phase,round)
  traceRows[#traceRows+1]=row
  while #traceRows>18 do table.remove(traceRows,1) end
  state.freezeTrace=item
- local saved=writeSmall(TRACE_PATH,table.concat(traceRows,"\n"))
+ local journal=table.concat(traceRows,"\n")
+ local saved=writeSmall(TRACE_PATH,journal)
  state.traceStorage=saved and "Local trace saved" or "File API unavailable · session only"
+ if phase=="error" then
+  state.freezeLastError="Recorded "..item.section.." / "..item.step
+  state.freezeReport="Raised error: "..item.section.." / "..item.step
+  state.freezeSuspect=item.section
+  -- Keep the evidence even if later components load successfully.
+  writeSmall(FAULT_PATH,journal)
+ end
  return saved
 end
 local function adapterEnter(name)
