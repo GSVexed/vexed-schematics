@@ -24,16 +24,21 @@ assert(a.braking and k.humanoid.WalkSpeed==0,"Red light did not stop local speed
 assert(k.humanoid.props.lastMove and k.humanoid.props.lastMove.Magnitude==0,
  "Red brake did not clear the original movement input once")
 assert(next(k.bound)==nil,"Red brake must not bind high-priority controls or shift lock")
-assert(#checkpoints==2 and checkpoints[1].section=="RedLightBrake"
- and checkpoints[1].phase=="enter" and checkpoints[2].phase=="ok",
- "Red brake transition must leave crash-surviving begin/complete checkpoint")
+assert(#checkpoints==6
+ and checkpoints[1].step=="engage" and checkpoints[1].phase=="enter"
+ and checkpoints[2].step=="WalkSpeed_zero" and checkpoints[2].phase=="enter"
+ and checkpoints[3].step=="WalkSpeed_zero" and checkpoints[3].phase=="ok"
+ and checkpoints[4].step=="Humanoid_Move_zero" and checkpoints[4].phase=="enter"
+ and checkpoints[5].step=="Humanoid_Move_zero" and checkpoints[5].phase=="ok"
+ and checkpoints[6].step=="engage" and checkpoints[6].phase=="ok",
+ "Deep Red Light trace must isolate WalkSpeed and Humanoid Move boundaries")
 local expected=#checkpoints
 for _=1,90 do a:step(context,config,false,cookie,checks) end
 assert(#checkpoints==expected,"Red brake repeatedly wrote to disk on every frame")
 a:effect({EffectName="TrafficLight",GreenLight=true})
 a:step(context,config,false,cookie,checks)
 assert(not a.braking and k.humanoid.WalkSpeed==before,"Green signal did not restore original walking speed")
-assert(#checkpoints==expected+2,"Green release did not write its bounded trace")
+assert(#checkpoints==expected+4 and checkpoints[expected+2].step=="WalkSpeed_restore" and checkpoints[expected+3].phase=="ok","Green release did not isolate native speed restoration")
 -- Respect user OFF, even with a replicated red signal.
 config.redlight=false
 a:effect({EffectName="TrafficLight",RedLight=true})
