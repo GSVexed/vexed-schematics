@@ -25,7 +25,7 @@ module_dest = tools / "ink-game-v5-components"
 module_dest.mkdir(parents=True, exist_ok=True)
 dependencies = [n for n, _ in packages]
 for symbol, filename in packages:
-    source_file = (root / f"src/{filename}.luau") if symbol in ("Engine","Assists") else (source_v4 / f"{filename}.luau")
+    source_file = (root / f"src/{filename}.luau") if symbol in ("Engine","Assists","Index") else (source_v4 / f"{filename}.luau")
     source = source_file.read_text(encoding="utf-8").rstrip()
     # All dependencies are lexically provided by the factory: never write
     # mutable shared globals or depend on loadstring's caller environment.
