@@ -13,7 +13,7 @@ function Assists:effect(packet)
     end
     if typeof(packet.Rope)=="Instance" and U.find(packet.Rope,"Yowut") then self.rope=packet.Rope self.previousRope=nil end
 end
--- Red Light Brake v5.1.1: reversible local humanoid movement latch.
+-- Red Light Brake v5.2.0: reversible local humanoid movement latch.
 -- Never bind to ContextActionService, swallow shift lock, or call Move
 -- continuously at 30 Hz. The prior high-priority CAS input sink was a
 -- plausible source of the user's Red Light freeze, not a confirmed cause.
