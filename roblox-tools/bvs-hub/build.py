@@ -3,7 +3,7 @@ import hashlib
 import json
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '1.0.0-rc3'
+VERSION = '1.0.0-rc4'
 MODULES = [('Core', 'core'), ('Scope', 'scope'), ('Steering', 'steering'), ('Drivetrain', 'drivetrain'), ('Camera', 'camera'),
            ('Vehicle', 'vehicle'), ('Visuals', 'visuals'), ('UI', 'ui')]
 
