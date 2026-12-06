@@ -74,6 +74,15 @@ local adapterWritten={}
 local session="ink-"..tostring(os.time()).."-"..tostring(math.floor(os.clock()*1000))
 local boundarySerial=0
 local boundaries={}
+local function emitFlightBoot(phase)
+ local packet={schema="VEXED_INK_FLIGHT_V1",universe=7008097940,version=VERSION_COMPONENT,
+  kind="boot",phase=phase or "startup"}
+ local ok,encoded=pcall(function() return Http:JSONEncode(packet) end)
+ if ok and type(encoded)=="string" and #encoded<=1024 then
+  pcall(print,"[VEXED INK FLIGHT] "..encoded)
+ end
+end
+emitFlightBoot("startup")
 local function playingNow()
  local values=World:FindFirstChild("Values")
  local started=values and values:FindFirstChild("GameStarted")
