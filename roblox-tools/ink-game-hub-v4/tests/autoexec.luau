@@ -6,7 +6,7 @@ function k.game:HttpGet()
  error("Ink SAFE autoexec must not fetch anything at join")
 end
 local safe=k:load(AUTOEXEC)
-assert(type(safe)=="table" and safe.version=="4.0.1" and safe.alive and safe.mode=="SAFE","SAFE bootstrap did not start")
+assert(type(safe)=="table" and safe.version=="4.0.2" and safe.alive and safe.mode=="SAFE","SAFE bootstrap did not start")
 assert(safe.engine==nil and not safe.busy,"Autoexecute started gameplay helpers")
 assert(safe.menuOpen==true and k.pg:FindFirstChild("VexedInkV4Safe"),"Autoexecute did not show the join menu")
 assert(network==0 and #(k.queued or {})==0,"SAFE bootstrap used network or queued teleport execution")
