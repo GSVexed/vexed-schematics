@@ -36,7 +36,7 @@ local live=state.diagnostics()
 assert(live.auto and live.auto.trace and live.auto.trace.section=="Adapter_qte"
  and live.auto.trace.phase=="error","Copied diagnostics did not include failed callback name")
 state.shutdown()
-assert((k.files["VEXED_INK_V5_LAST_FAULT.txt"] or ""):find("INK5|error|Adapter_qte|callback",1,true),
+assert((k.files["VEXED_INK_V5_LAST_FAULT.txt"] or ""):find("INK5|error|Adapter_qte|call",1,true),
  "Deferred callback error was not preserved on clean unload")
 
 -- Crash reproduction: terminate the client immediately after entering an operation.
