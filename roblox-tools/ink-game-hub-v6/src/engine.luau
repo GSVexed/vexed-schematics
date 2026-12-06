@@ -1,5 +1,6 @@
 -- Ink Game v4 lazy engine. This module is not downloaded or compiled in SAFE mode.
 -- All gameplay connections, indexes, simulated input and world visuals are scoped to the active round and fully disposable.
+-- V6.2: lazy per-round activation; no eagerly constructed input, QTE, cookie, index, assists or visual adapters.
 local Engine={}
 function Engine.start(host,stillCurrent)
     if type(host)~="table" or type(host.settings)~="table" or type(host.publish)~="function" then
@@ -68,22 +69,130 @@ function Engine.start(host,stillCurrent)
     end
     function telemetry:snapshot() end
 
-    local sender=stage("sender",function() return Sender.new(type(getgenv)=="function" and getgenv() or _G,UserInput,game,telemetry) end)
+    -- V6.2: no gameplay object, world index or virtual-input manager exists
+    -- until the corresponding feature is actually needed in this round.
+    -- A no-op adapter supports safe cleanup/hints while a real adapter loads.
+    local function inertIndex()
+        return {items={},count=0,complete=true,setRoots=function() end,
+            step=function() return 0 end,Destroy=function() end}
+    end
+    local function idleAction() return nil end
+    local function inertAdapter()
+        return setmetatable({index=inertIndex(),worldIndex=inertIndex(),
+            status={},inputs=0,passes=0,failures=0,completed=0,busy=false,
+            braking=false,holding=false,rows={},mingle={},hns={}},
+            {__index=function() return idleAction end})
+    end
+    local sender=inertAdapter()
+    sender.held={} sender.reservations={} sender.focused=true sender.paused=false
     local context=stage("context",function() return Context.new(World,Rep,Players,player,Http) end)
-    local qte=stage("qte",function() return QTE.new(sender,telemetry) end)
-    local cookie=stage("cookie",function() return Cookie.new(World,Rep,game:GetService("GuiService"),sender,telemetry) end)
-    local checks=stage("checks",function() return Checks.new(sender,telemetry) end)
-    checks.externalPump=true
-    local assists=stage("assists",function() return Assists.new(World,Rep,sender,telemetry,Actions,recorder) end)
-    local navigation=stage("navigation",function() return Navigation.new(World,telemetry) end)
-    navigation.externalPump=true
-    local glass=stage("glass",function() return Glass.new(World) end)
+    local qte,cookie,checks,assists,navigation,glass=
+        inertAdapter(),inertAdapter(),inertAdapter(),inertAdapter(),inertAdapter(),inertAdapter()
     local visuals=nil
     local state={running=true,started=os.clock(),mode="idle",round="Lobby",events=events,counts=byName,
         errors={},quarantined={},tickCount=0,lastCost=0,lastFrameMs=0,maxFrameMs=0,maxCycleMs=0,slowCycles=0,peakAdapterMs=0,
         input=sender,config=config}
     local connections={}
     local runtime
+    local loadedAdapters={}
+    local activating=false
+    local adapterCooldown={}
+    local adapterErrors={}
+    local adapterLastStarted=0
+    local adapterSequence={"sender","assists","checks","cookie","qte","navigation","glass"}
+    local adapterConstructors={
+        sender=function()
+            return Sender.new(type(getgenv)=="function" and getgenv() or _G,UserInput,game,telemetry)
+        end,
+        assists=function() return Assists.new(World,Rep,sender,telemetry,Actions,recorder) end,
+        checks=function()
+            local v=Checks.new(sender,telemetry)
+            v.externalPump=true
+            return v
+        end,
+        cookie=function() return Cookie.new(World,Rep,game:GetService("GuiService"),sender,telemetry) end,
+        qte=function() return QTE.new(sender,telemetry) end,
+        navigation=function()
+            local v=Navigation.new(World,telemetry)
+            v.externalPump=true
+            return v
+        end,
+        glass=function() return Glass.new(World) end
+    }
+    local function activateOne()
+        if activating or not state.running or not host.alive then return end
+        local r=context.round
+        local wanted={}
+        local function need(name) wanted[name]=true end
+        -- All original gameplay features remain available. Only the current
+        -- round's relevant implementations are instantiated, once per session.
+        if r~="RedLightGreenLight" and config.qte then need("qte") end
+        if r=="RedLightGreenLight" and config.redlight then need("assists") end
+        if r=="Dalgona" then
+            if config.cookie or config.breathing then need("cookie") end
+            if config.breathing then need("assists") end
+        elseif r=="JumpRope" then
+            if config.balance or config.jump then need("checks") need("assists") end
+        elseif r=="Pentathlon" then
+            if config.pentathlon or config.ddakjiGuide then need("checks") end
+        elseif r=="TugOfWar" then
+            if config.tug then need("checks") end
+        end
+        if config.recovery then
+            local prompt=U.find(context.pg,"LunchboxRecoveryCheck")
+            if prompt and U.visible(prompt,context.pg) then need("checks") end
+        end
+        if r=="Mingle" and config.mingle or r=="HideAndSeek" and config.hns or
+            config.threats and (r=="LightsOut" or r=="Dinner" or
+            r=="HideAndSeek" or r=="SkySquidGame" or r=="SquidGame" or r=="Rebel") then
+            need("navigation")
+        end
+        if r=="GlassBridge" and config.overlays and config.glass>0 then need("glass") end
+        if wanted.qte or wanted.cookie or wanted.checks or wanted.assists then
+            need("sender")
+        end
+        for _,name in ipairs(adapterSequence) do
+            if wanted[name] and not loadedAdapters[name] and
+                os.clock()>=(adapterCooldown[name] or 0) then
+                activating=true
+                -- Never construct a heavy adapter inside Heartbeat or a
+                -- high-frequency input callback. One construction at a time.
+                task.defer(function()
+                    local finished=false
+                    if state.running and host.alive and config.autoRun~=false then
+                        local ok,value=pcall(adapterConstructors[name])
+                        if ok and type(value)=="table" and state.running and host.alive then
+                            if name=="sender" then
+                                sender=value
+                                sender.permitted=function()
+                                    return state.running and host.alive and config.autoRun~=false
+                                        and not host.menuOpen
+                                end
+                                state.input=sender
+                            elseif name=="assists" then assists=value
+                            elseif name=="checks" then checks=value
+                            elseif name=="cookie" then cookie=value
+                            elseif name=="qte" then qte=value
+                            elseif name=="navigation" then navigation=value
+                            elseif name=="glass" then glass=value end
+                            loadedAdapters[name]=true
+                            adapterCooldown[name]=nil
+                            finished=true
+                        elseif ok and type(value)=="table" and type(value.Destroy)=="function" then
+                            pcall(value.Destroy,value)
+                        end
+                    end
+                    if not finished and state.running then
+                        adapterErrors[name]=(adapterErrors[name] or 0)+1
+                        adapterCooldown[name]=os.clock()+math.min(60,4*adapterErrors[name])
+                        state.errors[name]=(state.errors[name] or 0)+1
+                    end
+                    activating=false
+                end)
+                break
+            end
+        end
+    end
     sender.permitted=function()
         return state.running and host.alive and config.autoRun~=false and not host.menuOpen
     end
@@ -442,6 +551,7 @@ function Engine.start(host,stillCurrent)
             if match then state.mode="active" subscribe() end
         end
         state.round=round or "Lobby"
+        if match then activateOne() end
         runtime.interval=not match and 0.45 or round=="RedLightGreenLight" and 1/30 or 1/40
         -- All gameplay subsystems stay idle in the lobby, including ESP creation.
         if not match then
@@ -590,6 +700,7 @@ function Engine.start(host,stillCurrent)
             peakAdapterMs=self.peakAdapterMs,lastCostMs=self.lastCost,
             errors=self.errors,quarantined=self.quarantined,
             adapterProfile=adapterProfile,
+            adapters=table.clone(loadedAdapters),adapterFailures=table.clone(adapterErrors),
             runtime=runtime:diagnostics(),activeAdapter=self.activeAdapter,
             stalledAdapter=self.stalledAdapter,
             lightweightRound=self.lightweightRound==true,
