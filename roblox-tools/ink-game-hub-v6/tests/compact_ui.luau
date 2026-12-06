@@ -14,7 +14,7 @@ function k.services.HttpService:JSONDecode(raw)
   uiScale=tonumber(size),qte=qte=="true",autoRun=true}}
 end
 local state=k:load(AUTOEXEC)
-assert(state and state.version=="6.0.0" and state.alive and state.settings.autoRun,
+assert(state and state.version=="6.1.0" and state.alive and state.settings.autoRun,
  "Compact UI must preserve automatic gameplay mode")
 assert(state.menuOpen,"Menu should open automatically")
 local window=k.pg:FindFirstChild("VexedInkV4Safe"):FindFirstChild("Window")
