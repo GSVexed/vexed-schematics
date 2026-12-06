@@ -518,7 +518,7 @@ local FAULT_PATH="VEXED_INK_V5_LAST_FAULT.txt"
 -- No RunService hook is created by the always-on supervisor.
 local Http=game:GetService("HttpService")
 local World=game:GetService("Workspace")
-local moduleCommit="d1cf670412d5b7d8d20dde62586b37e972d308cf"
+local moduleCommit="d07c53212c014710b7602ae91169e143c7e86c49"
 local moduleRoot="https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..moduleCommit.."/roblox-tools/ink-game-v5-components/"
 local loadNames={"U","Logic","Index","Sender","Context","QTE","Cookie","Checks","Assists","Navigation","Glass","Visuals","Engine"}
 local modules={}
