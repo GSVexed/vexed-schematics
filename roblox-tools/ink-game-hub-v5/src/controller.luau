@@ -4,6 +4,8 @@
 local VERSION_COMPONENT="5.0.0"
 local SETTINGS_PATH="VEXED_INK_SETTINGS_V5.json"
 local SAFETY_PATH="VEXED_INK_V5_LAST_START.flag"
+local TRACE_PATH="VEXED_INK_V5_TRACE.txt"
+local FAULT_PATH="VEXED_INK_V5_LAST_FAULT.txt"
 -- No RunService hook is created by the always-on supervisor.
 local Http=game:GetService("HttpService")
 local World=game:GetService("Workspace")
@@ -28,6 +30,13 @@ state.saveStatus="Not checked"
 state.recoveryBlock=false
 state.moduleError=nil
 state.autoStarted=false
+state.freezeReport="No recorded incident"
+state.freezeLastError="None"
+state.freezeTrace=nil
+state.freezePrevious=nil
+state.freezeSuspect=nil
+state.traceStorage="Not checked"
+state.liveAdapter="None"
 local function storageFunction(name)
  local fn=env[name]
  if type(fn)~="function" then fn=_G[name] end
@@ -47,6 +56,85 @@ local function readSmall(path)
  if #value>4096 then return nil,"Stored file oversized" end
  return value,nil
 end
+-- Crash-surviving local breadcrumbs. The ring only records section
+-- transitions, not every frame. "Entered but not completed" is a clue,
+-- never proof that a specific function froze the game.
+local traceRows={}
+local traceLast=-100
+local adapterWritten=nil
+local function safePart(value,maxLength)
+ return tostring(value or "unknown"):gsub("[^%w_%-]","_"):sub(1,maxLength or 38)
+end
+local function parseRow(line)
+ if type(line)~="string" then return nil end
+ local phase,section,step,round,time=line:match("^INK5|([%w_%-]+)|([%w_%-]+)|([%w_%-]+)|([%w_%-]+)|(%d+)$")
+ if not phase or (phase~="enter" and phase~="ok" and phase~="error") or
+   #section>40 or #step>40 or #round>40 or #time>11 then return nil end
+ return {phase=phase,section=section,step=step,round=round,time=tonumber(time)}
+end
+local function restoreTrace()
+ local raw=readSmall(TRACE_PATH)
+ if not raw then
+  state.traceStorage="No earlier trace"
+  return
+ end
+ local lines={}
+ for line in raw:gmatch("[^\r\n]+") do
+  local row=parseRow(line)
+  if row then lines[#lines+1]=row end
+ end
+ local prev=lines[#lines]
+ state.freezePrevious=prev
+ if prev then
+  if prev.phase=="enter" or prev.phase=="error" then
+   local kind=prev.phase=="error" and "Recorded error" or "Unfinished operation"
+   state.freezeSuspect=prev.section
+   state.freezeReport=kind..": "..prev.section.." / "..prev.step.." ("..prev.round..")"
+   writeSmall(FAULT_PATH,raw)
+  else
+   state.freezeReport="Last operation completed: "..prev.section.." / "..prev.step
+  end
+ end
+end
+local function checkpoint(section,step,phase,round)
+ local item={phase=phase,section=safePart(section,40),step=safePart(step,40),
+  round=safePart(round or roundName,40),time=os.time()}
+ local row=("INK5|%s|%s|%s|%s|%d"):format(item.phase,item.section,item.step,item.round,item.time)
+ traceRows[#traceRows+1]=row
+ while #traceRows>18 do table.remove(traceRows,1) end
+ state.freezeTrace=item
+ local saved=writeSmall(TRACE_PATH,table.concat(traceRows,"\n"))
+ state.traceStorage=saved and "Local trace saved" or "File API unavailable · session only"
+ return saved
+end
+local function adapterEnter(name)
+ local normalized=safePart(name,30)
+ state.liveAdapter=normalized
+ local now=os.clock()
+ -- Max one sampled operation each three seconds. The expensive disk path
+ -- never runs on each Heartbeat.
+ if now-traceLast>=3 then
+  traceLast=now
+  adapterWritten=normalized
+  checkpoint("Adapter_"..normalized,"callback","enter",roundName)
+ end
+end
+local function adapterExit(name,ok,elapsed)
+ local normalized=safePart(name,30)
+ if not ok then
+  state.freezeLastError="Adapter "..normalized.." raised an error"
+  checkpoint("Adapter_"..normalized,"callback","error",roundName)
+ elseif adapterWritten==normalized then
+  adapterWritten=nil
+  checkpoint("Adapter_"..normalized,"callback","ok",roundName)
+ end
+end
+state.faultRecorder={enter=adapterEnter,leave=adapterExit,
+ checkpoint=function(section,step,phase,round)
+  return checkpoint(section,step,phase,round or roundName)
+ end}
+restoreTrace()
+
 local function validateSaved(saved)
  if type(saved)~="table" or saved.schema~="VEXED_INK_PREFS_V5" or type(saved.settings)~="table" then return false end
  local edited=false
@@ -96,7 +184,11 @@ function state.diagnostics()
  local data=oldSnapshot()
  data.auto={enabled=config.autoRun==true,ready=state.ready,loaded=state.loadedParts,
   total=#loadNames,staging=state.moduleError or (state.ready and "Ready" or "Preparing"),
-  lastRound=roundName,save=state.saveStatus,blocked=state.recoveryBlock}
+  lastRound=roundName,save=state.saveStatus,blocked=state.recoveryBlock,
+  trace=state.freezeTrace,previous=state.freezePrevious,
+  suspect=state.freezeSuspect,report=state.freezeReport,
+  lastError=state.freezeLastError,storage=state.traceStorage,
+  liveAdapter=state.liveAdapter}
  return data
 end
 local function clearEngine()
