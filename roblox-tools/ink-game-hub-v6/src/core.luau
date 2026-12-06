@@ -1,7 +1,7 @@
 -- Vexed Ink v4 lightweight SAFE core. No RunService listeners, world indexes or simulated input at startup.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="6.0.0"
+local VERSION="6.1.0"
 local env=type(getgenv)=="function" and getgenv() or _G
 local priorHub=env.VEXED_INK_V4
 if type(priorHub)=="table" and priorHub.alive and type(priorHub.shutdown)=="function" then
