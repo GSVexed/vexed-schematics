@@ -1,7 +1,7 @@
 -- Vexed Ink v4 lightweight SAFE core. No RunService listeners, world indexes or simulated input at startup.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="4.0.2"
+local VERSION="4.1.0"
 local env=type(getgenv)=="function" and getgenv() or _G
 local existing=env.VEXED_INK_V4
 if type(existing)=="table" and existing.alive and existing.version==VERSION and existing.job==game.JobId then return existing end
@@ -22,7 +22,7 @@ local config={
  jump=false,redlight=false,players=0,glass=0,mingle=true,hns=true,roleColours=true,
  hnsNames=true,hnsFocus=0,guards=false,objectNames=true,threats=true,distance=700,
  zoom=false,fovEnabled=false,fov=85,antiidle=false,overlays=false,glassGuide=true,
- visualLimit=8,fearTarget=5
+ visualLimit=8,fearTarget=5,hud=true
 }
 local prior=env.VEXED_INK_V4_PREFS
 if type(prior)=="table" then
@@ -51,7 +51,7 @@ limit("fearTarget",2,20,false)
 local state={version=VERSION,job=game.JobId,alive=true,mode="SAFE",message="No gameplay code loaded",settings=config,
  running=true,engine=nil,menuOpen=false,busy=false,loadGeneration=0}
 env.VEXED_INK_V4=state
-local gui,window,content,summary,button,modeText,tabButtons
+local gui,window,content,summary,button,modeText,tabButtons,hud,statusHud
 local open=false
 local userToggledMenu=false
 local connections={}
@@ -94,10 +94,15 @@ function state.publish(mode,message)
  state.message=tostring(message or state.message):sub(1,160)
  if summary then summary.Text=state.message end
  if modeText then
-  modeText.Text="INK v4 / "..state.mode
+  modeText.Text="INK DEFINITIVE  /  "..state.mode
   modeText.TextColor3=state.mode=="SAFE" and C.mint or state.mode=="ACTIVE" and C.orange or C.muted
  end
- if button then button.Text=state.engine and "UNLOAD GAMEPLAY HELPERS" or state.busy and "CANCEL LOADING" or "ACTIVATE HELPERS" end
+ if button then
+  button.Text=state.engine and "UNLOAD GAMEPLAY HELPERS" or state.busy and "CANCEL LOADING" or "ACTIVATE HELPERS"
+  button.BackgroundColor3=state.engine and C.orange or C.mint
+ end
+ if hud then hud.Visible=(not state.menuOpen) and config.hud and state.engine~=nil and state.engine.running==true end
+ if statusHud then statusHud.Text=state.message end
 end
 function state.disable()
  state.loadGeneration+=1
@@ -472,6 +477,7 @@ function state.setMenu(value)
  open=value
  state.menuOpen=value
  if window then window.Visible=value end
+ if hud then hud.Visible=(not value) and config.hud and state.engine~=nil and state.engine.running==true end
  if value then
   if rememberedMouseIcon==nil then rememberedMouseIcon=Input.MouseIconEnabled end
   Input.MouseIconEnabled=true
@@ -489,7 +495,7 @@ function state.shutdown()
  rowConnections={}
  for _,con in ipairs(connections) do pcall(function() con:Disconnect() end) end
  connections={}
- if gui then gui:Destroy() gui=nil end
+ if gui then gui:Destroy() gui=nil hud=nil statusHud=nil end
  if env.VEXED_INK_V4==state then env.VEXED_INK_V4=nil end
 end
 on(Input.InputBegan,function(event,processed)
