@@ -254,6 +254,14 @@ local function diagnosticsRows()
  local world=e.world or {}
  local errors=0
  for _,v in pairs(e.errors or {}) do if type(v)=="number" then errors+=v end end
+ local slowest="None"
+ local worst=0
+ for name,profile in pairs(e.adapterProfile or {}) do
+  if type(profile)=="table" and type(profile.maxMs)=="number" and profile.maxMs>worst then
+   worst=profile.maxMs
+   slowest=("%s · %.1fms peak"):format(name,worst)
+  end
+ end
  return {
   {"Current state",d.mode or "SAFE"},
   {"Current round",e.round or (state.ready and "Waiting for round" or "Preparing")},
@@ -269,6 +277,8 @@ local function diagnosticsRows()
   {"Scheduler",tostring(e.ticks or 0).." ticks · "..tostring(e.slowCycles or 0).." slow"},
   {"Owned input",tostring(e.input or "None")},
   {"Guarded errors",tostring(errors)},
+  {"Slowest section",slowest},
+  {"Last adapter error",tostring(e.lastAdapterFailure or "None")},
   {"Fighting / QTE",tostring(q.status or "Waiting")},
   {"Dalgona",tostring(e.cookie and e.cookie.status or "Waiting")},
   {"Tug of War",tostring(checks.tug or "Waiting")},
