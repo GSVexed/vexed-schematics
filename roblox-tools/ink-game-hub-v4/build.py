@@ -7,7 +7,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 tools = root.parent
-name = "4.0.1"
+name = "4.0.2"
 packages = [
     ("U", "util"), ("Logic", "logic"), ("Index", "index"),
     ("Sender", "input"), ("Context", "context"), ("QTE", "qte"),
@@ -36,7 +36,7 @@ auto_path = tools / f"ink-game-autoexec-v{name}-safe.lua"
 fpath.write_text(features, encoding="utf-8", newline="\n")
 cpath.write_text(core, encoding="utf-8", newline="\n")
 # Own the ~19 KB SAFE core locally. No network request during auto-execute.
-auto = ("-- Vexed Ink v4.0.1 SAFE autoexec (owned Ink-only bootstrap).\n"
+auto = ("-- Vexed Ink v4.0.2 SAFE autoexec (owned Ink-only bootstrap).\n"
         "-- Self-contained startup; feature bundle is optional and downloaded only on activation.\n"
         "if not game:IsLoaded() then game.Loaded:Wait() end\n"
         "if game.GameId~=7008097940 then return end\n" + core)
