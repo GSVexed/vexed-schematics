@@ -260,8 +260,10 @@ end
 local previousDisable=state.disable
 state.disable=function()
  if not state.alive then return end
- previousDisable()
+ -- Release first while the owned engine object is still available, so a
+ -- deliberate pause clears the crash sentinel rather than mimicking a hang.
  clearEngine()
+ previousDisable()
 end
 -- No update loop from SAFE UI alone; one low-cadence supervisor owns staging and
 -- native-round detection, and it stops as part of End/unload.
