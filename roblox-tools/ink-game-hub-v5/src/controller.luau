@@ -156,6 +156,7 @@ local function validateSaved(saved)
  limit("players",0,2,true) limit("glass",0,2,true) limit("hnsFocus",0,1,true)
  limit("fov",60,110,false) limit("distance",100,2000,false)
  limit("visualLimit",4,24,true) limit("fearTarget",2,20,false)
+ limit("uiScale",0.62,1.08,false)
  return edited
 end
 local function restoreSaved()
@@ -168,6 +169,7 @@ local function restoreSaved()
  if ok and validateSaved(value) then
   env.VEXED_INK_V5_PREFS=table.clone(config)
   state.saveStatus="Restored from local file"
+  if type(state.applyUIScale)=="function" then state.applyUIScale(config.uiScale,false) end
   if content then drawTab(activeTab) end
  else state.saveStatus="Invalid saved file · defaults retained" end
 end
