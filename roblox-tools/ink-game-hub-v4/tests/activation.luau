@@ -3,7 +3,7 @@ local k=fixture()
 local downloads=0
 function k.game:HttpGet(url)
  downloads+=1
- assert(type(url)=="string" and string.find(url,"d347af9e39c2b0894900f826c15afc1011577acf",1,true),"Feature package must be pinned to validated commit")
+ assert(type(url)=="string" and string.find(url,"2e5e7525e87d462315258ef784b185c6c844940b",1,true),"Feature package must be pinned to validated commit")
  return FEATURES
 end
 local safe=k:load(CORE)
