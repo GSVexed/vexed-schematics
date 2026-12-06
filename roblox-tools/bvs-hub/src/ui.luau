@@ -179,6 +179,14 @@ function UI.new(ctx)
         function(v) local p = ctx.vehicle:profile(); p.response, p.preset = v, "Custom" end, "%.2f×")
     note(pages.Drive, "Road +6%; Pursuit +10% wheel targets (~83/86 mph from 78). Gentle launch fades by 18 mph. No curb hops; handling pauses on spins.", 58)
 
+    toggle(pages.Radar, "Wanted finder · police team", function() return ctx.config.wantedFinder end, function(v) ctx.config.wantedFinder = v end)
+    toggle(pages.Radar, "Hide non-wanted civilians", function() return ctx.config.wantedOnly end, function(v) ctx.config.wantedOnly = v end)
+    cycle(pages.Radar, "Wanted world visuals", {"Off", "Aura", "Tag"}, {Off = "OFF", Aura = "Outline", Tag = "Outline + tag"},
+        function() return ctx.config.wantedMode end, function(v) ctx.config.wantedMode = v end)
+    slider(pages.Radar, "Wanted display range · studs", 500, 16000, 500, function() return ctx.config.wantedRange end,
+        function(v) ctx.config.wantedRange = v end, "%.0f")
+    local wantedStatus = note(pages.Radar, "Police wanted finder", 32)
+    local wantedRoster = note(pages.Radar, "Waiting for wanted roster", 150)
     toggle(pages.Radar, "Team-colour minimap markers", function() return ctx.config.radar end, function(v) ctx.config.radar = v end)
     toggle(pages.Radar, "Police finder", function() return ctx.config.policeFinder end, function(v) ctx.config.policeFinder = v end)
     toggle(pages.Radar, "Prioritise police outlines", function() return ctx.config.policePriority end, function(v) ctx.config.policePriority = v end)
@@ -275,11 +283,14 @@ function UI.new(ctx)
         speedDetail.Text = string.format("Actual %.0f mph · peak %.0f · target %s", ctx.vehicle.speed, ctx.vehicle.peak,
             if ctx.vehicle.targetSpeed then string.format("~%.0f mph", ctx.vehicle.targetSpeed) else "unavailable / stock")
         radarStatus.Text = ctx.visuals.mapStatus .. " · " .. tostring(ctx.visuals.count) .. " targets"
+        wantedStatus.Text = ctx.visuals.wantedCue
+        wantedRoster.Text = ctx.visuals.wantedRosterText
         cameraStatus.Text = ctx.camera.status
         footer.Text = if ctx.notice and ctx.now() < ctx.noticeUntil then ctx.notice else "Right Shift · " .. ctx.persistenceStatus
         hud.Visible = ctx.config.hud
         hudTop.Text = string.format("%.0f mph  ·  %s  ·  %s", ctx.vehicle.speed, ctx.vehicle.name, ctx.vehicle.status)
-        hudBottom.Text = if ctx.config.policeFinder then ctx.visuals.policeCue
+        hudBottom.Text = if ctx.config.wantedFinder and Core.isPolice(ctx.player.Team and ctx.player.Team.Name) then ctx.visuals.wantedCue
+            elseif ctx.config.policeFinder then ctx.visuals.policeCue
             elseif ctx.config.pursuit then ctx.visuals.threat else ctx.vehicle.steeringStatus
         local camera = ctx.services.Workspace.CurrentCamera
         local viewport = camera and camera.ViewportSize
