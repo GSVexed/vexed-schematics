@@ -1,4 +1,4 @@
--- Vexed Ink V5 module Context / 5.1.1.
+-- Vexed Ink V5 module Context / 5.2.0.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
