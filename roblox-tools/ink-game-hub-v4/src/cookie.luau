@@ -39,7 +39,7 @@ end
 function Cookie:step(context,enabled,menuOpen,qteBusy)
     if not enabled then self:stop("Off") self.stalls=0 self.blockedCount=nil return end
     if context.round~="Dalgona" or not context.alive or context.guard then self:stop("Waiting for Dalgona") self.outline=nil self.index:setRoots({}) return end
-    if menuOpen then self:stop("Close menu to trace · Right Shift") return end
+    if menuOpen then self:stop("Close menu to trace · Right Ctrl") return end
     if qteBusy then self:stop("Paused for duel") return end
     local playing=U.find(context.player,"PlayingDalgonaCurrently") or context.character and context.character:GetAttribute("HasDalgonaFolders")
     local camera=self.world.CurrentCamera
