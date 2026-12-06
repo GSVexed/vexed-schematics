@@ -16,13 +16,11 @@ local revision=0
 local restoreStatus="Not checked"
 local latestStatus="Settings in memory"
 local generation=0
-local recovering=false
-local startupReady=false
 local autoAttempts=0
 local lastPoll=-20
 local matched=false
 local roundName=""
-local runCon=nil -- legacy cleanup no-op; supervisor uses self-cancelling timers
+local runCon=nil -- unused; timers self-cancel at shutdown
 local stageFails=0
 state.loadedParts=0
 state.ready=false
@@ -106,6 +104,8 @@ local function clearEngine()
  local running=state.engine
  state.engine=nil
  pcall(function() running:stop() end)
+ -- Intentional unload was not a crash: allow automatic startup next join.
+ writeSmall(SAFETY_PATH,"ok")
  state.autoStarted=false
 end
 function state.stopAuto()
@@ -124,7 +124,6 @@ local function nativeRound()
  local normalized=type(raw)=="string" and (aliases[raw] or raw) or ""
  return active and active.Value==true and normalized~="" and normalized~="Lobby", normalized
 end
-local currentIntent=0
 local function beginEngine()
  if not state.alive or not config.autoRun or state.recoveryBlock or not state.ready or state.engine or not matched then return end
  if autoAttempts>=3 then state.moduleError="Retry limit reached · stay in SAFE";return end
@@ -169,7 +168,14 @@ local function monitor(dt)
   roundName=round
   autoAttempts=0
  end
- if state.engine and not state.engine.running then state.engine=nil end
+ if state.engine and not state.engine.running then
+  if state.engine.emergency then
+   state.recoveryBlock=true
+   state.moduleError="Gameplay watchdog stopped the engine · safe hold"
+   state.publish("recovering",state.moduleError)
+  end
+  state.engine=nil
+ end
  if not matched then
   if state.engine then clearEngine() end
   if not state.ready then
