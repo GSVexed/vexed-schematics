@@ -689,7 +689,7 @@ local FAULT_PATH="VEXED_INK_V5_LAST_FAULT.txt"
 -- No RunService hook is created by the always-on supervisor.
 local Http=game:GetService("HttpService")
 local World=game:GetService("Workspace")
-local moduleCommit="d0da7872b35be7cab0d9086a121855c0f59de1a6"
+local moduleCommit="fde0f5fe30b5959ca80994082736a011c72857e3"
 local moduleRoot="https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..moduleCommit.."/roblox-tools/ink-game-v6-components/"
 local loadNames={"U","Logic","Runtime","Index","Sender","Context","QTE","Cookie","Checks","Assists","Navigation","Glass","Visuals","Engine"}
 local modules={}
@@ -754,6 +754,15 @@ local adapterWritten={}
 local session="ink-"..tostring(os.time()).."-"..tostring(math.floor(os.clock()*1000))
 local boundarySerial=0
 local boundaries={}
+local function emitFlightBoot(phase)
+ local packet={schema="VEXED_INK_FLIGHT_V1",universe=7008097940,version=VERSION_COMPONENT,
+  kind="boot",phase=phase or "startup"}
+ local ok,encoded=pcall(function() return Http:JSONEncode(packet) end)
+ if ok and type(encoded)=="string" and #encoded<=1024 then
+  pcall(print,"[VEXED INK FLIGHT] "..encoded)
+ end
+end
+emitFlightBoot("startup")
 local function playingNow()
  local values=World:FindFirstChild("Values")
  local started=values and values:FindFirstChild("GameStarted")
