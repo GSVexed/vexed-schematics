@@ -198,6 +198,7 @@ local function clearEngine()
  pcall(function() running:stop() end)
  -- Intentional unload was not a crash: allow automatic startup next join.
  writeSmall(SAFETY_PATH,"ok")
+ checkpoint("Engine","stop","ok",roundName)
  state.autoStarted=false
 end
 function state.stopAuto()
@@ -224,12 +225,15 @@ local function beginEngine()
  -- A pending crash marker lets the *next* launch fall back to safe mode if Roblox
  -- dies or freezes immediately after starting the optional engine.
  writeSmall(SAFETY_PATH,"pending")
+ checkpoint("Engine","start","enter",roundName)
  state.publish("starting","Starting lightweight round assists · monitored")
  task.defer(function()
   if not state.alive or token~=generation or state.engine or not config.autoRun or not matched then return end
   local ok,instance=pcall(modules.Engine.start,state)
   if not ok or type(instance)~="table" or not instance.running then
    state.moduleError="Native gameplay startup failed"
+   state.freezeLastError="Engine initialization raised an error"
+   checkpoint("Engine","start","error",roundName)
    state.publish("armed","Engine failed to start · protection retained")
    writeSmall(SAFETY_PATH,"ok")
    return
@@ -239,6 +243,7 @@ local function beginEngine()
    return
   end
   state.engine=instance
+  checkpoint("Engine","start","ok",roundName)
   state.autoStarted=true
   state.publish("active","Automatic helpers running · controls follow saved switches")
   task.delay(12,function()
@@ -262,8 +267,12 @@ local function monitor(dt)
  end
  if state.engine and not state.engine.running then
   if state.engine.emergency then
-   state.recoveryBlock=true
-   state.moduleError="Gameplay watchdog stopped the engine · safe hold"
+   -- Do not silently alter saved switches. Stop retrying in this session
+   -- after a watchdog to avoid repeated hangs; the next join starts normally.
+   autoAttempts=3
+   state.moduleError="Gameplay watchdog stopped the engine · see Diagnostics"
+   state.freezeLastError="Engine watchdog detected repeated stalls"
+   checkpoint("Engine","watchdog","error",roundName)
    state.publish("recovering",state.moduleError)
   end
   state.engine=nil
@@ -287,7 +296,7 @@ local function loadPart()
  if not state.alive then return end
  -- If the user has paused everything, or a previous startup froze, do not
  -- download or compile any components in the lobby.
- if not config.autoRun or state.recoveryBlock then
+ if not config.autoRun then
   task.delay(2,loadPart)
   return
  end
@@ -303,9 +312,11 @@ local function loadPart()
  local url=moduleRoot..symbol..".lua"
  -- Every source is compiled independently, rather than executing 100 KB in one
  -- scheduler slice. A bad/missing component never starts the gameplay engine.
+ checkpoint("Module_"..symbol,"download","enter","Lobby")
  local fetched,body=pcall(function() return game:HttpGet(url) end)
  if not fetched or type(body)~="string" or #body<100 or #body>32000
    or not body:find("-- Vexed Ink V5 module",1,true) then
+  checkpoint("Module_"..symbol,"download","error","Lobby")
   stageFails+=1
   if stageFails<=2 then
    state.moduleError="Retrying "..symbol.." component"
@@ -316,21 +327,29 @@ local function loadPart()
   end
   return
  end
+ checkpoint("Module_"..symbol,"download","ok","Lobby")
+ checkpoint("Module_"..symbol,"compile","enter","Lobby")
  local ok,chunk=pcall(loadstring,body)
  if not ok or type(chunk)~="function" then
   state.moduleError="Component compilation failed · "..symbol
+  checkpoint("Module_"..symbol,"compile","error","Lobby")
   state.publish("armed",state.moduleError) return
  end
+ checkpoint("Module_"..symbol,"compile","ok","Lobby")
+ checkpoint("Module_"..symbol,"initialize","enter","Lobby")
  local valid,factory=pcall(chunk)
  if not valid or type(factory)~="function" then
   state.moduleError="Component export rejected · "..symbol
+  checkpoint("Module_"..symbol,"initialize","error","Lobby")
   state.publish("armed",state.moduleError) return
  end
  local loaded,module=pcall(factory,modules)
  if not loaded or type(module)~="table" then
   state.moduleError="Component validation failed · "..symbol
+  checkpoint("Module_"..symbol,"initialize","error","Lobby")
   state.publish("armed",state.moduleError) return
  end
+ checkpoint("Module_"..symbol,"initialize","ok","Lobby")
  modules[symbol]=module
  moduleIndex=nextIndex
  state.loadedParts=moduleIndex
@@ -342,10 +361,10 @@ end
 local function checkCrashMarker()
  local marker=readSmall(SAFETY_PATH)
  if marker=="pending" then
-  -- Preserve enabled toggles; inhibit the automatic engine restart just once.
-  -- The player may use Resume in the menu after inspecting the diagnostics.
-  state.recoveryBlock=true
-  state.publish("recovering","Last gameplay start did not complete · automatic safety hold")
+  -- Keep the evidence; a previous interrupted startup is NOT an instruction
+  -- to permanently disable saved features. Start again in monitored stages.
+  state.priorInterrupted=true
+  state.publish("preparing","Previous interrupted startup recorded · auto mode preserved")
  end
 end
 local previousEnable=state.enable
@@ -376,6 +395,7 @@ local function pollAgain()
 end
 task.delay(0.6,pollAgain)
 task.delay(2.2,loadPart)
-state.publish(state.recoveryBlock and "recovering" or "preparing",
- state.recoveryBlock and "Recovered from possible prior freeze · helpers paused" or "Auto ON · preparing optional components")
+state.publish("preparing",
+ state.priorInterrupted and "Last interrupted section recorded · auto mode preserved"
+ or "Auto ON · preparing optional components")
 return state
