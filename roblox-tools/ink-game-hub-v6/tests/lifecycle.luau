@@ -29,6 +29,9 @@ assert(k.humanoid.WalkSpeed==16)
 
 -- Pause while a constructor is yielding between frames, not after startup.
 local paused,pausing=prepared()
+-- V6.2 constructs gameplay adapters only if the round actually needs them.
+-- Enable RLGL for this cancellation test so it yields inside two real adapters.
+pausing.settings.redlight=true
 local nativeWait=paused.env.task.wait
 local yielded=0
 paused.env.task.wait=function(seconds)
