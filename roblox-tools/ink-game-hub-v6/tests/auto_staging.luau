@@ -20,7 +20,7 @@ function k.services.HttpService:JSONDecode(raw)
  error("Unexpected JSON fixture")
 end
 local state=k:load(AUTOEXEC)
-assert(state and state.version=="6.0.0" and state.alive and state.settings.autoRun==true)
+assert(state and state.version=="6.1.0" and state.alive and state.settings.autoRun==true)
 assert(state.menuOpen and k.pg:FindFirstChild("VexedInkV4Safe"),"Auto menu missing: "..table.concat(k.warnings," | "))
 assert(#urls==0,"Lobby startup downloaded a gameplay component synchronously")
 assert(#k.services.RunService.Heartbeat.handlers==0,"Lobby startup attached gameplay Heartbeat")
