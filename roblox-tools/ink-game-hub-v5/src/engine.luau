@@ -283,8 +283,7 @@ function Engine.start(host)
         elseif r=="Pentathlon" and (config.pentathlon or config.ddakjiGuide) then
             advance(checks.index)
             if config.pentathlon then advance(checks.worldIndex) end
-        elseif r=="Dalgona" and config.cookie then
-            advance(cookie.index)
+        -- Cookie owns its own bounded index cadence during Dalgona.
         elseif r=="Mingle" and config.mingle or r=="HideAndSeek" and config.hns then
             advance(navigation.index)
         elseif r=="GlassBridge" and config.overlays and config.glass>0 then
@@ -371,7 +370,13 @@ function Engine.start(host)
             -- this tick has already spent the configured CPU budget.
             if not lightRound and config.qte and now-lastQte>=1/40 then
                 lastQte=now
-                call("qte",qte.poll,qte,context,config.qte)
+                call("qte",qte.poll,qte,context,true)
+            elseif not config.qte and qte.busy then
+                -- A player can disable QTE assistance mid-round. Do not leave
+                -- a stale "busy" flag suppressing all other enabled helpers.
+                qte.busy=false
+                qte:bind(nil)
+                sender:releaseOwner("qte")
             end
             if context.round=="Dalgona" then
                 if now-lastCookie>=1/30 and budgetAvailable() then
