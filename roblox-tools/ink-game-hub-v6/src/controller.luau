@@ -1,7 +1,7 @@
 -- VEXED / INK 5 automatic supervisor. Imported at the end of SAFE UI source.
 -- One slow Heartbeat monitor and bounded staggered module loading. No all-at-once
 -- compilation or gameplay input in the lobby. No user ACTIVATE action.
-local VERSION_COMPONENT="6.0.0"
+local VERSION_COMPONENT="6.1.0"
 local SETTINGS_PATH="VEXED_INK_SETTINGS_V5.json"
 local SAFETY_PATH="VEXED_INK_V5_LAST_START.flag"
 local TRACE_PATH="VEXED_INK_V5_TRACE.txt"
@@ -69,8 +69,8 @@ end
 local traceRows={}
 local traceDirty=false
 local pendingFault=nil
-local traceLast=-100
-local adapterWritten=nil
+local adapterLast={}
+local adapterWritten={}
 local session="ink-"..tostring(os.time()).."-"..tostring(math.floor(os.clock()*1000))
 local boundarySerial=0
 local boundaries={}
@@ -175,48 +175,55 @@ local function checkpoint(section,step,phase,round)
  end
  return saved
 end
-local function shouldSampleAdapter(name)
- -- Context is always the first callback. Sampling it every three seconds
- -- hid the user's Red Light brake activity in the previous trace.
- if name=="context" then return false end
- if roundName=="RedLightGreenLight" then return name=="assists" end
- if roundName=="Dalgona" then return name=="cookie" end
+local function adapterInterval(name)
+ -- Deep recorder is intentionally bounded: context at 4 Hz and the active
+ -- round helper at ~8 Hz. Native input calls are separately instrumented.
+ if name=="context" then return 0.25 end
+ if name=="feedback" then return 0.08 end
+ if roundName=="RedLightGreenLight" then return name=="assists" and 0.12 or nil end
+ if roundName=="Dalgona" then return name=="cookie" and 0.12 or nil end
  if roundName=="TugOfWar" or roundName=="Pentathlon" or roundName=="JumpRope" then
-  return name=="checks"
+  return name=="checks" and 0.12 or name=="assists" and 0.18 or nil
  end
  if roundName=="GlassBridge" or roundName=="Mingle" or roundName=="HideAndSeek" then
-  return name=="world"
+  return (name=="world" or name=="visuals") and 0.18 or nil
  end
- return name=="qte" or name=="assists"
+ return (name=="qte" or name=="assists") and 0.18 or nil
 end
 local function adapterEnter(name)
  local normalized=safePart(name,30)
  state.liveAdapter=normalized
+ local interval=adapterInterval(normalized)
+ if not interval then return end
  local now=os.clock()
- -- At most one paired enter/exit disk checkpoint per three seconds,
- -- and specifically sample the relevant current-round callback.
- if now-traceLast>=3 and shouldSampleAdapter(normalized) then
-  traceLast=now
-  adapterWritten=normalized
-  checkpoint("Adapter_"..normalized,"callback","enter",roundName)
+ local prior=adapterLast[normalized] or -100
+ if now-prior>=interval then
+  adapterLast[normalized]=now
+  adapterWritten[normalized]=true
+  checkpoint("Adapter_"..normalized,"call","enter",roundName)
  end
 end
 local function adapterExit(name,ok,elapsed)
  local normalized=safePart(name,30)
  if not ok then
   state.freezeLastError="Adapter "..normalized.." raised an error"
-  checkpoint("Adapter_"..normalized,"callback","error",roundName)
- elseif adapterWritten==normalized then
-  adapterWritten=nil
-  checkpoint("Adapter_"..normalized,"callback","ok",roundName)
+  adapterWritten[normalized]=nil
+  checkpoint("Adapter_"..normalized,"call","error",roundName)
+ elseif adapterWritten[normalized] then
+  adapterWritten[normalized]=nil
+  checkpoint("Adapter_"..normalized,"call","ok",roundName)
  end
 end
-local lastNative=-100
+local nativeLast={}
 state.faultRecorder={enter=adapterEnter,leave=adapterExit,
  nativeEnter=function(tag)
-  if os.clock()-lastNative<2 then return nil end
-  lastNative=os.clock()
   local step=safePart(tag,40)
+  local now=os.clock()
+  if step:find("pointer",1,true) then
+   local prior=nativeLast[step] or -100
+   if now-prior<0.10 then return nil end
+   nativeLast[step]=now
+  end
   checkpoint("NativeInput",step,"enter",roundName)
   return step
  end,
