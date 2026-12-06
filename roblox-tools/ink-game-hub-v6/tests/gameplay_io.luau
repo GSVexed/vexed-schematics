@@ -18,7 +18,7 @@ assert(#k.writes==before,"Live round startup, brake transitions or diagnostics c
 local boundaries=0
 for _,row in ipairs(k.encodings or {}) do
  if row.schema=="VEXED_INK_FLIGHT_V1" and row.kind=="boundary" then
-  assert(row.version=="6.0.0" and row.session:match("^ink%-%d+%-%d+$"))
+  assert(row.version=="6.1.0" and row.session:match("^ink%-%d+%-%d+$"))
   boundaries+=1
  end
 end
