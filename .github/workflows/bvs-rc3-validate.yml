@@ -42,7 +42,9 @@ jobs:
           text=hub.read_text()
           assert 'ApplyImpulse(' not in text, 'curb hop returned'
           assert 'AssemblyLinearVelocity =' not in text, 'velocity override returned'
+          import hashlib
           print('BVS_RC4_REPRODUCIBLE_BUNDLE_PASS')
+          print('BVS_RC4_AUTOEXEC_SHA256='+hashlib.sha256(auto.read_bytes()).hexdigest())
           PY
       - name: Compile Luau releases
         shell: bash
