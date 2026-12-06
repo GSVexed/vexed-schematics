@@ -58,7 +58,7 @@ local userToggledMenu=false
 local connections={}
 local rowConnections={}
 local rememberedMouseIcon
-local FEATURE_URL="https://raw.githubusercontent.com/GSVexed/vexed-schematics/d347af9e39c/roblox-tools/ink-game-hub-v4-features.lua"
+local FEATURE_URL="https://raw.githubusercontent.com/GSVexed/vexed-schematics/d347af9e39c2b0894900f826c15afc1011577acf/roblox-tools/ink-game-hub-v4-features.lua"
 local function on(signal,fn)
  local c=signal:Connect(fn)
  connections[#connections+1]=c
@@ -231,7 +231,7 @@ local function sectionCard(index,title,description)
    BackgroundColor3=C.panel,BorderSizePixel=0})
  corners(card,10)
  new("UIStroke",card,{Color=C.stroke,Thickness=0.7,Transparency=0.47})
- label(card,title,{12,9},{228,20},12,C.white).Font=Enum.Font.GothamBold
+ label(card,title,{12,9},{148,20},12,C.white).Font=Enum.Font.GothamBold
  label(card,description,{12,35},{232,21},10,C.muted)
  return card
 end
@@ -353,9 +353,6 @@ local function drawTab(name)
    rowConnections[#rowConnections+1]=switch.MouseButton1Click:Connect(function()
     if options then config[key]=(config[key]+1)%options else config[key]=not config[key] end
     if (key=="players" or key=="glass") and type(config[key])=="number" and config[key]>0 then config.overlays=true end
-    if (key=="mingle" or key=="hns") and config[key] then
-     -- The guide works with overlays OFF; rendering remains a separate switch.
-    end
     rememberSettings() refresh()
     if hud then hud.Visible=not state.menuOpen and config.hud and state.engine~=nil end
    end)
@@ -394,7 +391,8 @@ local function buildUI()
  corners(accent,2)
  label(sidebar,"VEXED",{17,39},{143,24},23,C.white).Font=Enum.Font.GothamBold
  label(sidebar,"INK / DEFINITIVE",{18,67},{147,21},11,C.mint).Font=Enum.Font.GothamBold
- label(sidebar,"SURVIVAL SYSTEM",{17,101},{150,17},10,C.muted)
+ label(sidebar,"SURVIVAL SYSTEM",{17,101},{150,15},10,C.muted)
+ label(sidebar,"BUILD "..VERSION,{17,117},{145,15},9,C.mint)
  tabButtons={}
  local names={"Overview","Assist","World","System","Tuning","Diagnostics"}
  local display={Overview="OVERVIEW",Assist="ASSISTS",World="WORLD INTEL",
