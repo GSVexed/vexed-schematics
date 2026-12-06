@@ -1301,9 +1301,10 @@ restoreSaved()
 -- but do not fetch/compile or run gameplay modules until manually resumed.
 -- This isolates UI/injection stability from gameplay/module startup. The
 -- RESUME button continues to load the complete, unchanged V6 component set.
-config.autoRun=false
+config.autoRun=true
+state.isolationTier="core"
 state.isolationBuild=true
-state.isolationPhase="ui"
+state.isolationPhase="core"
 checkCrashMarker()
 -- No RunService/render connection exists until a real match starts.
 -- A slow self-scheduling timer checks only the native round values.
@@ -1314,5 +1315,5 @@ local function pollAgain()
 end
 task.delay(0.6,pollAgain)
 task.delay(2.2,loadPart)
-state.publish("paused","UI only · choose CORE for the next isolation test")
+state.publish("preparing","CORE test selected · full feature set preserved but temporarily gated")
 return state
