@@ -52,8 +52,10 @@ function Index:setRoots(roots)
     for _,root in ipairs(roots) do
         self.rootSet[root]=true
         self.connections[#self.connections+1]=root.DescendantAdded:Connect(function(object)
-            -- Keep change handling constant-time, and defer tree walking to the fixed budget.
-            if self.rootSet[root] then self:inspect(object) self:enqueue(object) end
+            -- Event handlers must never call user-defined predicates or walk
+            -- child hierarchies. Roblox may stream thousands of instances in
+            -- one burst; all matching is done by the next budgeted step.
+            if self.rootSet[root] then self:enqueue(object) end
         end)
         self.connections[#self.connections+1]=root.DescendantRemoving:Connect(function(object) self:remove(object) end)
         self:enqueue(root)

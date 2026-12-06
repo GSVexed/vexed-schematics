@@ -232,9 +232,13 @@ function Engine.start(host)
                         on(signal,function(packet)
                             if not state.running or not host.alive then return end
                             if state.round=="RedLightGreenLight" then
-                                -- Traffic-light events do not need Mingle/Glass/Pentathlon handlers.
-                                call("feedback",function() assists:effect(packet) end)
-                            else
+                                -- Never pass unrelated event packets through the
+                                -- Red Light path. This callback is extremely hot
+                                -- in some busy servers.
+                                if type(packet)=="table" and packet.EffectName=="TrafficLight" then
+                                    call("feedback",function() assists:effect(packet) end)
+                                end
+                            elseif type(packet)=="table" then
                                 call("feedback",function()
                                     assists:effect(packet)
                                     navigation:effect(packet)
@@ -279,14 +283,27 @@ function Engine.start(host)
     end)
     subscribe()
     local function indexWork()
-        local indexes={checks.index,checks.worldIndex,navigation.index,glass.index}
-        local processed=0
-        for _,index in ipairs(indexes) do
-            if not index.complete then
+        -- No array allocations, no irrelevant world index maintenance.
+        -- Budget at most two of the *current round's* indexes per pass.
+        local remaining=2
+        local function advance(index)
+            if remaining>0 and index and not index.complete then
                 index:step(20,0.00018)
-                processed+=1
-                if processed>=2 then break end
+                remaining-=1
             end
+        end
+        local r=context.round
+        if r=="TugOfWar" and config.tug or r=="JumpRope" and (config.balance or config.jump) then
+            advance(checks.index)
+        elseif r=="Pentathlon" and (config.pentathlon or config.ddakjiGuide) then
+            advance(checks.index)
+            if config.pentathlon then advance(checks.worldIndex) end
+        elseif r=="Dalgona" and config.cookie then
+            advance(cookie.index)
+        elseif r=="Mingle" and config.mingle or r=="HideAndSeek" and config.hns then
+            advance(navigation.index)
+        elseif r=="GlassBridge" and config.overlays and config.glass>0 then
+            advance(glass.index)
         end
     end
     local function visualWork()
@@ -331,7 +348,8 @@ function Engine.start(host)
         end
         -- Single scheduler callback; no RenderStepped hook, no per-frame console packets.
         local idle=not match
-        if now-lastScheduler < (idle and 0.45 or 1/45) then return end
+        local cycleInterval=idle and 0.45 or round=="RedLightGreenLight" and 1/30 or 1/40
+        if now-lastScheduler < cycleInterval then return end
         lastScheduler=now
         local contextOK=call("context",context.poll,context,true)
         if not contextOK then
@@ -366,7 +384,7 @@ function Engine.start(host)
             state.inputPaused=false
             -- Fast native checks take priority; lower-priority work is shed when
             -- this tick has already spent the configured CPU budget.
-            if not lightRound and now-lastQte>=1/40 then
+            if not lightRound and config.qte and now-lastQte>=1/40 then
                 lastQte=now
                 call("qte",qte.poll,qte,context,config.qte)
             end
@@ -378,36 +396,55 @@ function Engine.start(host)
             end
             -- The recovery prompt can be active across rounds. No need to scan
             -- Tug/Pentathlon/Jump indexes during Red Light unless it is visible.
-            local recoveryGUI=lightRound and U.find(context.pg,"LunchboxRecoveryCheck")
-            local needsChecks=not lightRound or (config.recovery and recoveryGUI and U.visible(recoveryGUI,context.pg))
+            local recoveryGUI=lightRound and config.recovery and U.find(context.pg,"LunchboxRecoveryCheck")
+            local needsChecks=not lightRound and (
+               context.round=="TugOfWar" and config.tug
+               or context.round=="Pentathlon" and (config.pentathlon or config.ddakjiGuide)
+               or context.round=="JumpRope" and config.balance
+               or config.recovery)
+              or lightRound and recoveryGUI and U.visible(recoveryGUI,context.pg)
             if needsChecks and now-lastChecks>=1/30 and budgetAvailable() then
                 lastChecks=now
                 call("checks",checks.step,checks,context,config,qte.busy,false)
             end
-            if now-lastAssist>=1/30 and budgetAvailable() then
+            local needsAssists=assists.braking or context.round=="RedLightGreenLight" and config.redlight
+               or context.round=="Dalgona" and config.breathing
+               or context.round=="JumpRope" and (config.balance or config.jump)
+            if needsAssists and now-lastAssist>=1/30 and budgetAvailable() then
                 lastAssist=now
                 call("assists",assists.step,assists,context,config,qte.busy,cookie,checks)
             end
         end
-        if not interactionBlocked and not lightRound and now-lastPrepare>=0.4 and budgetAvailable() then
+        local shouldPrepare=not lightRound and (
+           context.round=="Mingle" and config.mingle or
+           context.round=="HideAndSeek" and config.hns or
+           context.round=="GlassBridge" and config.overlays and config.glass>0)
+        if not interactionBlocked and shouldPrepare and now-lastPrepare>=0.55 and budgetAvailable() then
             lastPrepare=now
-            call("prepare",function() navigation:prepare(context,config);glass:prepare(context,config) end)
+            call("prepare",function()
+                if context.round=="GlassBridge" then glass:prepare(context,config)
+                else navigation:prepare(context,config) end
+            end)
         end
         if not interactionBlocked and not lightRound and now-lastIndex>=0.04 and now>=pauseUntil and budgetAvailable() then
             lastIndex=now call("index",indexWork)
         end
-        if not interactionBlocked and now-lastWorld>=0.75 and now>=pauseUntil and budgetAvailable() then
+        if not interactionBlocked and now-lastWorld>=0.85 and now>=pauseUntil and budgetAvailable() then
             lastWorld=now
-            if lightRound then
-                -- Keep player outlines if the user enabled them, but do not
-                -- index/scan doors, glass panels, Mingle rooms or their labels.
-                if config.overlays and config.players>0 and budgetAvailable() then
-                    call("visuals",visualWork)
-                else dropVisuals() end
-            else
-                call("world",function() navigation:update(context,config); glass:update(context,config) end)
-                if budgetAvailable() then call("visuals",visualWork) end
+            local r=context.round
+            if r=="Mingle" and config.mingle or r=="HideAndSeek" and config.hns then
+                call("world",function() navigation:update(context,config) end)
+            elseif r=="GlassBridge" and config.overlays and config.glass>0 then
+                call("world",function() glass:update(context,config) end)
+            elseif config.threats and (
+                r=="LightsOut" or r=="Dinner" or r=="HideAndSeek" or
+                r=="SkySquidGame" or r=="SquidGame" or r=="Rebel") then
+                call("world",function() navigation:update(context,config) end)
             end
+            if config.overlays and (config.players>0 or config.glass>0 or
+                 config.mingle or config.hns) then
+                if budgetAvailable() then call("visuals",visualWork) end
+            else dropVisuals() end
         end
         if now-lastCamera>=1 and budgetAvailable() then
             lastCamera=now call("camera",cameraWork)
