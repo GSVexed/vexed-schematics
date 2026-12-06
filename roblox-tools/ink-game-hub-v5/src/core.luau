@@ -1,7 +1,7 @@
 -- Vexed Ink v4 lightweight SAFE core. No RunService listeners, world indexes or simulated input at startup.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="5.0.0"
+local VERSION="5.1.0"
 local env=type(getgenv)=="function" and getgenv() or _G
 local priorHub=env.VEXED_INK_V4
 if type(priorHub)=="table" and priorHub.alive and type(priorHub.shutdown)=="function" then
@@ -98,7 +98,7 @@ function state.publish(mode,message)
  state.message=tostring(message or state.message):sub(1,160)
  if summary then summary.Text=state.message end
  if modeText then
-  modeText.Text="INK DEFINITIVE  /  "..state.mode
+  modeText.Text=state.mode.."  ·  "..tostring(state.loadedParts or 0).."/13 READY"
   modeText.TextColor3=state.mode=="SAFE" and C.mint or state.mode=="ACTIVE" and C.orange or C.muted
  end
  if button then
@@ -161,7 +161,7 @@ local tuning={
  {"fearTarget","Fear breathing trigger",2,20,1,"%"},
  {"fov","Custom FOV angle",60,110,5,"°"}
 }
-local activeTab="Overview"
+local activeTab="Quick"
 local function snapshot()
  local info={version=VERSION,mode=state.mode,message=state.message,loaded=state.engine~=nil,
   menuOpen=state.menuOpen,clock=os.clock(),settings={}}
@@ -194,161 +194,258 @@ local function applyPreset(mode)
  end
  rememberSettings()
 end
-local function miniBadge(parent,textValue,x,y,w,c)
- local pill=new("Frame",parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,24),
-  BackgroundColor3=C.surface,BorderSizePixel=0})
- corners(pill,7)
- label(pill,textValue,{9,3},{w-17,19},10,c or C.mint).Font=Enum.Font.GothamBold
- return pill
+
+-- One compact screen. The main view shows frequent controls, while every
+-- existing switch, numeric setting and diagnostic remains one click away.
+-- No RenderStepped/UI polling, and never start gameplay from a UI redraw.
+local expanded={Assist=true,World=false,System=false,Tuning=false,Diagnostics=false}
+local searchText=""
+local viewButton,searchBox
+local drawTab
+local quickKeys={"qte","cookie","breathing","pentathlon","players","glass"}
+local groups={
+ {"Assist","MINIGAMES","All round assists"},
+ {"World","ESP & WORLD","Players, bridge, Mingle and Hide & Seek"},
+ {"System","EXTRAS","Camera, HUD, colours and idle"},
+ {"Tuning","TUNING","Range, FOV and limits"},
+ {"Diagnostics","DIAGNOSTICS","Crash report and technical status"},
+}
+local function featureFor(key)
+ for _,group in ipairs({"Assist","World","System"}) do
+  for _,entry in ipairs(entries[group]) do
+   if entry[1]==key then return entry end
+  end
+ end
+ return nil
 end
-local function sectionCard(index,title,description)
- local card=new("Frame",content,{Name="Card"..index,LayoutOrder=index,Size=UDim2.fromOffset(258,74),
-   BackgroundColor3=C.panel,BorderSizePixel=0})
- corners(card,10)
- new("UIStroke",card,{Color=C.stroke,Thickness=0.7,Transparency=0.47})
- label(card,title,{12,9},{148,20},12,C.white).Font=Enum.Font.GothamBold
- label(card,description,{12,35},{232,21},10,C.muted)
- return card
+local function styleFrame(o,r,outline)
+ corners(o,r)
+ if outline then
+  new("UIStroke",o,{Color=C.stroke,Thickness=0.8,Transparency=0.35})
+ end
+ return o
 end
-local function dashboardButton(textValue,order,fn)
- local b=new("TextButton",content,{LayoutOrder=order,Name="Action"..order,Size=UDim2.fromOffset(258,74),
-  Text=textValue,Font=Enum.Font.GothamBold,TextSize=11,TextColor3=C.white,
-  BackgroundColor3=C.surface,BorderSizePixel=0,AutoButtonColor=true})
- corners(b,10)
- new("UIStroke",b,{Color=C.stroke,Thickness=1,Transparency=0.48})
- rowConnections[#rowConnections+1]=b.MouseButton1Click:Connect(fn)
+local function makeButton(parent,name,textValue,x,y,w,h,background,color,fontSize)
+ local b=new("TextButton",parent,{Name=name,Text=textValue,
+  Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),
+  TextColor3=color or C.white,BackgroundColor3=background or C.surface,
+  BorderSizePixel=0,Font=Enum.Font.GothamBold,TextSize=fontSize or 11,
+  AutoButtonColor=false})
+ corners(b,8)
  return b
 end
-local function drawTab(name)
+local function applySwitch(key,options)
+ if options then config[key]=((config[key] or 0)+1)%options
+ else config[key]=not config[key] end
+ if (key=="players" or key=="glass") and type(config[key])=="number"
+  and config[key]>0 then config.overlays=true end
+ rememberSettings()
+end
+local function diagnosticsRows()
+ local d=state.diagnostics()
+ local e=d.gameplay or {}
+ local q=e.qte or {}
+ local nav=e.navigation or {}
+ local checks=e.checks or {}
+ local auto=d.auto or {}
+ local world=e.world or {}
+ local errors=0
+ for _,v in pairs(e.errors or {}) do if type(v)=="number" then errors+=v end end
+ return {
+  {"Current state",d.mode or "SAFE"},
+  {"Current round",e.round or (state.ready and "Waiting for round" or "Preparing")},
+  {"Staged modules",tostring(state.loadedParts or 0).." / 13"},
+  {"Auto mode",config.autoRun and "ON" or "PAUSED"},
+  {"Settings saved",tostring(state.saveStatus or "Waiting")},
+  {"Freeze evidence",tostring(state.freezeReport or "No incident")},
+  {"Last error",tostring(state.freezeLastError or "None")},
+  {"Current component",tostring(state.liveAdapter or "None")},
+  {"Trace storage",tostring(state.traceStorage or "Not checked")},
+  {"Last suspect",tostring(state.freezeSuspect or "None")},
+  {"Frame peak",tostring(math.floor((e.maxFrameMs or 0)+0.5)).." ms"},
+  {"Scheduler",tostring(e.ticks or 0).." ticks · "..tostring(e.slowCycles or 0).." slow"},
+  {"Owned input",tostring(e.input or "None")},
+  {"Guarded errors",tostring(errors)},
+  {"Fighting / QTE",tostring(q.status or "Waiting")},
+  {"Dalgona",tostring(e.cookie and e.cookie.status or "Waiting")},
+  {"Tug of War",tostring(checks.tug or "Waiting")},
+  {"Pentathlon",tostring(checks.pentathlon or "Waiting")},
+  {"Mingle",tostring(nav.mingle or "Waiting")},
+  {"Hide & Seek",tostring(nav.hns or "Waiting")},
+  {"Glass Bridge",tostring(e.glass and e.glass.status or "Waiting")},
+  {"Player outlines",tostring(world.playerLimit or 0).." limit"},
+  {"Recovery",state.priorInterrupted and "Prior interruption recorded" or "Ready"},
+ }
+end
+local function copyDiagnostics()
+ local fn=env.setclipboard or setclipboard
+ if type(fn)~="function" then return end
+ local ok,encoded=pcall(function()
+  return game:GetService("HttpService"):JSONEncode(state.diagnostics())
+ end)
+ if ok and type(encoded)=="string" and #encoded<8192 then pcall(fn,encoded) end
+end
+drawTab=function(name)
  if not content then return end
- activeTab=name
- for _,con in ipairs(rowConnections) do pcall(function() con:Disconnect() end) end
+ activeTab=name or activeTab
+ if viewButton then
+  viewButton.Text=activeTab=="Quick" and "ALL FEATURES  ›" or "‹  QUICK VIEW"
+ end
+ if searchBox then searchBox.Visible=activeTab~="Quick" end
+ local previousY=content.CanvasPosition and content.CanvasPosition.Y or 0
+ for _,conn in ipairs(rowConnections) do pcall(function() conn:Disconnect() end) end
  rowConnections={}
  for _,child in ipairs(content:GetChildren()) do
   if child:IsA("GuiObject") then child:Destroy() end
  end
- if name=="Overview" or name=="Diagnostics" then
-  local info=snapshot()
-  local engine=info.gameplay or {}
-  local q=engine.qte or {}
-  local ck=engine.checks or {}
-  local nav=engine.navigation or {}
-  local world=engine.world or {}
-  local data
-  if name=="Overview" then
-   data={
-    {"SESSION",info.mode.."  /  "..(config.autoRun and "Automatic ON" or "Automatic paused")},
-    {"ROUND",tostring(engine.round or (state.ready and "Waiting for live round" or "Preparing components"))},
-    {"FRAME GUARD",info.loaded and (math.floor((engine.maxCycleMs or 0)*10+0.5)/10).."ms peak scheduler" or "No gameplay calls in lobby"},
-    {"QTE PROGRESS",info.loaded and (tostring(q.detected or 0).." assisted · "..tostring(q.passes or 0).." local passes") or "Awaiting activation"},
-    {"DALGONA",info.loaded and (engine.cookie and engine.cookie.status or "Waiting") or "Native cookie assistant OFF"},
-    {"WORLD INDEX",info.loaded and (tostring(world.hnsIndex or 0).." doors · "..tostring(world.glassIndex or 0).." panels") or "Idle when no round"}
-   }
-  else
-   local errors=0
-   for _,value in pairs(engine.errors or {}) do if type(value)=="number" then errors+=value end end
-   data={
-    {"MODE",info.mode.." · "..(info.loaded and "Helpers live" or "SAFE only")},
-    {"CURRENT ROUND",tostring(engine.round or "Not monitored in SAFE")},
-    {"FRAME PEAK",tostring(math.floor((engine.maxFrameMs or 0)+0.5)).." ms · max observed"},
-    {"SCHEDULER",tostring(engine.ticks or 0).." ticks · "..tostring(engine.slowCycles or 0).." slow"},
-    {"INPUT",tostring(engine.input or "No simulated input")},
-    {"ERRORS",tostring(errors).." guarded faults"},
-    {"FIGHT QTE",tostring(q.status or "Not active")},
-    {"DALGONA",tostring(engine.cookie and engine.cookie.status or "Not active")},
-    {"TUG OF WAR",tostring(ck.tug or "Not active")},
-    {"PENTATHLON",tostring(ck.pentathlon or "Not active")},
-    {"MINGLE",tostring(nav.mingle or "Not active")},
-    {"HIDE & SEEK",tostring(nav.hns or "Not active")},
-    {"GLASS BRIDGE",tostring(engine.glass and engine.glass.status or "Not active")},
-    {"ACTIVE OUTLINES",tostring(world.playerLimit or 0).." max"},
-    {"AUTOMATIC",config.autoRun and "ON · watching round state" or "OFF · manual pause"},
-    {"COMPONENTS",tostring(state.loadedParts or 0).."/13 staged"},
-    {"PREFERENCES",tostring(state.saveStatus or "Checking disk")},
-    {"PREVIOUS FREEZE",tostring(state.freezeReport or "No recorded incident")},
-    {"LAST RECORDED ERROR",tostring(state.freezeLastError or "None")},
-    {"CURRENT SECTION",tostring(state.liveAdapter or "None")},
-    {"TRACE SAVING",tostring(state.traceStorage or "Checking storage")},
-    {"RECOVERY",state.priorInterrupted and "Previous interruption noted · auto still ON" or "Automatic startup enabled"}
-   }
-  end
-  for i,pair in ipairs(data) do sectionCard(i,pair[1],pair[2]) end
-  if name=="Overview" then
-   dashboardButton("BALANCED · ASSISTS ONLY",60,function() applyPreset("Balanced");drawTab("Overview") end)
-   dashboardButton("FULL · OUTLINE HUD",61,function() applyPreset("Full");drawTab("Overview") end)
-   dashboardButton("MINIMUM · ZERO ASSISTS",62,function() applyPreset("Minimal");drawTab("Overview") end)
-   dashboardButton("SHOW LIVE DIAGNOSTICS",63,function() drawTab("Diagnostics") end)
-  else
-   dashboardButton("REFRESH SESSION STATUS",70,function() drawTab("Diagnostics") end)
-   dashboardButton("COPY DIAGNOSTICS · ON DEMAND",71,function()
-    local fn=env.setclipboard or setclipboard
-    if type(fn)=="function" then
-     local ok,body=pcall(function()return game:GetService("HttpService"):JSONEncode(state.diagnostics()) end)
-     if ok and type(body)=="string" and #body<8192 then pcall(fn,body) end
-    end
-   end)
-   dashboardButton("APPLY BALANCED ASSISTS PRESET",72,function() applyPreset("Balanced");drawTab("Diagnostics") end)
-   dashboardButton("APPLY MINIMAL PERFORMANCE PRESET",73,function() applyPreset("Minimal");drawTab("Diagnostics") end)
-   dashboardButton("PAUSE / RESUME ALL HELPERS",74,function()
-    if config.autoRun then state.disable() else state.enable() end
-    drawTab("Diagnostics")
-   end)
-  end
- elseif name=="Tuning" then
-  for i,spec in ipairs(tuning) do
-   local key,title,lower,upper,step,suffix=unpack(spec)
-   local card=sectionCard(i,title,"")
-   local minus=new("TextButton",card,{Text="−",Position=UDim2.fromOffset(12,40),
-    Size=UDim2.fromOffset(28,24),BackgroundColor3=C.surface,TextColor3=C.white,
-    Font=Enum.Font.GothamBold,TextSize=17,BorderSizePixel=0})
-   corners(minus,6)
-   local number=label(card,"",{49,42},{150,22},12,C.mint)
-   number.Font=Enum.Font.GothamBold
-   local plus=new("TextButton",card,{Text="+",Position=UDim2.fromOffset(212,40),
-    Size=UDim2.fromOffset(28,24),BackgroundColor3=C.surface,TextColor3=C.white,
-    Font=Enum.Font.GothamBold,TextSize=17,BorderSizePixel=0})
-   corners(plus,6)
-   local function update() number.Text=tostring(config[key])..suffix end
-   rowConnections[#rowConnections+1]=minus.MouseButton1Click:Connect(function()
-    config[key]=math.clamp(config[key]-step,lower,upper) rememberSettings() update()
-   end)
-   rowConnections[#rowConnections+1]=plus.MouseButton1Click:Connect(function()
-    config[key]=math.clamp(config[key]+step,lower,upper) rememberSettings() update()
-   end)
-   update()
-  end
-  sectionCard(20,"PERFORMANCE BUDGET","Only bounded nearby objects are rendered")
-  sectionCard(21,"CAMERA SAFETY","Custom settings restore on disable")
- else
-  for index,item in ipairs(entries[name] or {}) do
-   local key,title,description,options=item[1],item[2],item[3],item[4]
-   local card=sectionCard(index,title,description)
-   local switch=new("TextButton",card,{Position=UDim2.fromOffset(163,9),
-    Size=UDim2.fromOffset(81,27),BackgroundColor3=C.surface,BorderSizePixel=0,
-    Font=Enum.Font.GothamBold,TextSize=10,TextColor3=C.mint,AutoButtonColor=false})
-   corners(switch,7)
-   local function refresh()
-    local value=config[key]
-    if options==3 then switch.Text=({"OFF","OUTLINE","+NAMES"})[(value or 0)+1]
-    elseif options==2 then switch.Text=({"ALL","TARGETS"})[(value or 0)+1]
-    else switch.Text=value and "ON" or "OFF" end
-    local onValue=value==true or type(value)=="number" and value>0
-    switch.BackgroundColor3=onValue and C.mint or C.surface
-    switch.TextColor3=onValue and C.base or C.muted
-   end
-   rowConnections[#rowConnections+1]=switch.MouseButton1Click:Connect(function()
-    if options then config[key]=(config[key]+1)%options else config[key]=not config[key] end
-    if (key=="players" or key=="glass") and type(config[key])=="number" and config[key]>0 then config.overlays=true end
-    rememberSettings() refresh()
-    if hud then hud.Visible=not state.menuOpen and config.hud and state.engine~=nil end
-   end)
-   refresh()
-  end
+ local order=0
+ local function add(nameValue,height,background)
+  order+=1
+  return new("Frame",content,{Name=nameValue,LayoutOrder=order,
+   Size=UDim2.new(1,-9,0,height),BackgroundColor3=background or C.panel,
+   BorderSizePixel=0})
  end
- for tab,control in pairs(tabButtons or {}) do
-  local current=tab==name
-  control.BackgroundColor3=current and C.surface or C.panel
-  control.TextColor3=current and C.mint or C.muted
+ local function addHeader(textValue)
+  local frame=add("Header"..order,28,C.base)
+  label(frame,textValue,{5,6},{490,17},10,C.muted).Font=Enum.Font.GothamBold
+  return frame
+ end
+ local function addFeature(entry,quick)
+  local key,title,description,options=entry[1],entry[2],entry[3],entry[4]
+  local row=add((quick and "Quick" or "Feature")..key,47,C.panel)
+  styleFrame(row,9,false)
+  label(row,title,{12,7},{355,19},12,C.white).Font=Enum.Font.GothamBold
+  label(row,description,{12,27},{355,15},10,C.muted)
+  local switch=makeButton(row,"Toggle","",414,9,89,29,C.surface,C.mint,10)
+  local function refresh()
+   local v=config[key]
+   local enabled=v==true or (type(v)=="number" and v>0)
+   if options==3 then switch.Text=({"OFF","OUTLINE","+ NAME"})[(v or 0)+1]
+   elseif options==2 then switch.Text=({"ALL","TARGETS"})[(v or 0)+1]
+   else switch.Text=v and "ON" or "OFF" end
+   switch.BackgroundColor3=enabled and C.mint or C.surface
+   switch.TextColor3=enabled and C.base or C.muted
+  end
+  rowConnections[#rowConnections+1]=switch.MouseButton1Click:Connect(function()
+   applySwitch(key,options)
+   refresh()
+   if hud then hud.Visible=not state.menuOpen and config.hud
+    and state.engine~=nil and state.engine.running==true end
+  end)
+  refresh()
+  return row
+ end
+ local function addTuning(spec)
+  local key,title,low,high,step,suffix=unpack(spec)
+  local frame=add("Tune"..key,44,C.panel)
+  styleFrame(frame,8,false)
+  label(frame,title,{12,11},{253,20},11,C.white).Font=Enum.Font.GothamBold
+  local value=label(frame,"",{338,11},{95,20},11,C.mint)
+  value.Font=Enum.Font.GothamBold
+  local minus=makeButton(frame,"Decrease","−",290,7,35,29,C.surface,C.white,17)
+  local plus=makeButton(frame,"Increase","+",463,7,36,29,C.surface,C.white,16)
+  local function refresh() value.Text=tostring(config[key])..suffix end
+  rowConnections[#rowConnections+1]=minus.MouseButton1Click:Connect(function()
+   config[key]=math.clamp(config[key]-step,low,high)
+   rememberSettings() refresh()
+  end)
+  rowConnections[#rowConnections+1]=plus.MouseButton1Click:Connect(function()
+   config[key]=math.clamp(config[key]+step,low,high)
+   rememberSettings() refresh()
+  end)
+  refresh()
+ end
+ local function addDiagnostic(nameValue,value)
+  local frame=add("Metric"..order,34,C.panel)
+  corners(frame,7)
+  label(frame,nameValue,{12,8},{145,20},10,C.muted)
+  label(frame,tostring(value):sub(1,115),{167,8},{330,20},10,C.white)
+ end
+ local function addAction(nameValue,textValue,fn)
+  order+=1
+  local buttonRow=new("TextButton",content,{Name=nameValue,
+   LayoutOrder=order,Size=UDim2.new(1,-9,0,37),
+   Text=textValue,Font=Enum.Font.GothamBold,TextSize=11,
+   TextColor3=C.white,BackgroundColor3=C.surface,BorderSizePixel=0,
+   AutoButtonColor=false})
+  corners(buttonRow,8)
+  rowConnections[#rowConnections+1]=buttonRow.MouseButton1Click:Connect(fn)
+ end
+ if activeTab=="Quick" then
+  addHeader("YOUR MAIN CONTROLS")
+  for _,key in ipairs(quickKeys) do
+   local entry=featureFor(key)
+   if entry then addFeature(entry,true) end
+  end
+  addAction("QuickMore","MORE SETTINGS  ·  ALL 26 FEATURES + TUNING",function()
+   activeTab="All"
+   searchText=""
+   if searchBox then searchBox.Text="" end
+   if content then content.CanvasPosition=Vector2.new(0,0) end
+   drawTab("All")
+  end)
+ else
+  local query=string.lower(searchText):gsub("^%s+",""):gsub("%s+$","")
+  for _,group in ipairs(groups) do
+   local key,title,description=group[1],group[2],group[3]
+   local matched={}
+   if key=="Tuning" then
+    for _,spec in ipairs(tuning) do
+     if query=="" or string.find(string.lower(spec[2].." "..spec[1]),query,1,true)
+      then matched[#matched+1]=spec end
+    end
+   elseif key=="Diagnostics" then
+    for _,pair in ipairs(diagnosticsRows()) do
+     if query=="" or string.find(string.lower(pair[1].." "..tostring(pair[2])),query,1,true)
+      then matched[#matched+1]=pair end
+    end
+   else
+    for _,entry in ipairs(entries[key]) do
+     if query=="" or string.find(string.lower(entry[1].." "..entry[2].." "..entry[3]),query,1,true)
+      then matched[#matched+1]=entry end
+    end
+   end
+   if #matched>0 then
+    local display=(if query~="" then "−  "
+     else expanded[key] and "−  " or "+  ")..title.."  ("..#matched..")"
+    order+=1
+    local header=new("TextButton",content,{
+     Name="Group"..key,LayoutOrder=order,
+     Size=UDim2.new(1,-9,0,38),Text=display,
+     BackgroundColor3=C.surface,TextColor3=C.white,
+     Font=Enum.Font.GothamBold,TextSize=12,
+     TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0,AutoButtonColor=false})
+    corners(header,9)
+    new("UIPadding",header,{PaddingLeft=UDim.new(0,13)})
+    rowConnections[#rowConnections+1]=header.MouseButton1Click:Connect(function()
+     if query~="" then
+      searchText=""
+      if searchBox then searchBox.Text="" end
+     end
+     local openNow=not expanded[key]
+     for _,g in ipairs(groups) do expanded[g[1]]=false end
+     expanded[key]=openNow
+     drawTab("All")
+    end)
+    if expanded[key] or query~="" then
+     if key=="Tuning" then
+      for _,spec in ipairs(matched) do addTuning(spec) end
+     elseif key=="Diagnostics" then
+      for _,pair in ipairs(matched) do addDiagnostic(pair[1],pair[2]) end
+      if query=="" then
+       addAction("CopyDiagnostics","COPY FULL DIAGNOSTICS",copyDiagnostics)
+       addAction("RefreshDiagnostics","REFRESH STATUS",function() drawTab("All") end)
+      end
+     else
+      for _,entry in ipairs(matched) do addFeature(entry,false) end
+     end
+    end
+   end
+  end
+  if order==0 then addHeader("NO MATCHING SETTINGS") end
+ end
+ if content and activeTab=="All" then
+  content.CanvasPosition=Vector2.new(0,math.max(0,previousY))
  end
 end
 local function buildUI()
@@ -357,77 +454,98 @@ local function buildUI()
  if not parent then return end
  gui=new("ScreenGui",parent,{Name="VexedInkV4Safe",ResetOnSpawn=false,
   IgnoreGuiInset=true,DisplayOrder=124,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
- local W,H=770,646
+ local W,H=570,594
  local camera=game:GetService("Workspace").CurrentCamera
  local viewport=(camera and camera.ViewportSize) or Vector2.new(1920,1080)
- local scale=math.clamp(math.min((viewport.X-26)/W,(viewport.Y-26)/H),0.52,1)
+ local scale=math.clamp(math.min((viewport.X-30)/W,(viewport.Y-30)/H),0.54,1)
  window=new("Frame",gui,{Name="Window",Active=true,Size=UDim2.fromOffset(W,H),
-  Position=UDim2.fromOffset(math.max(8,(viewport.X-W*scale)/2),math.max(8,(viewport.Y-H*scale)/2)),
+  Position=UDim2.fromOffset(math.max(7,(viewport.X-W*scale)/2),
+   math.max(7,(viewport.Y-H*scale)/2)),
   BackgroundColor3=C.base,BorderSizePixel=0})
- corners(window,15)
- new("UIStroke",window,{Color=C.stroke,Thickness=1})
+ styleFrame(window,13,true)
  new("UIScale",window,{Scale=scale})
- local sidebar=new("Frame",window,{Name="Navigation",Size=UDim2.fromOffset(179,H),
-  BackgroundColor3=C.panel,BorderSizePixel=0})
- corners(sidebar,15)
- new("Frame",window,{Name="SidebarDivider",Position=UDim2.fromOffset(178,1),
-  Size=UDim2.fromOffset(1,H-2),BackgroundColor3=C.stroke,BorderSizePixel=0})
- local accent=new("Frame",sidebar,{Name="Accent",Position=UDim2.fromOffset(17,22),
-  Size=UDim2.fromOffset(38,4),BackgroundColor3=C.mint,BorderSizePixel=0})
- corners(accent,2)
- label(sidebar,"VEXED",{17,39},{143,24},23,C.white).Font=Enum.Font.GothamBold
- label(sidebar,"INK / DEFINITIVE",{18,67},{147,21},11,C.mint).Font=Enum.Font.GothamBold
- label(sidebar,"SURVIVAL SYSTEM",{17,101},{150,15},10,C.muted)
- label(sidebar,"BUILD "..VERSION,{17,117},{145,15},9,C.mint)
- tabButtons={}
- local names={"Overview","Assist","World","System","Tuning","Diagnostics"}
- local display={Overview="OVERVIEW",Assist="ASSISTS",World="WORLD INTEL",
-  System="SYSTEM",Tuning="TUNING",Diagnostics="DIAGNOSTICS"}
- for i,tab in ipairs(names) do
-  local b=new("TextButton",window,{Name="Tab"..tab,Text=display[tab],
-   Position=UDim2.fromOffset(13,136+(i-1)*49),Size=UDim2.fromOffset(152,39),
-   BackgroundColor3=C.panel,BorderSizePixel=0,TextXAlignment=Enum.TextXAlignment.Left,
-   TextColor3=C.muted,Font=Enum.Font.GothamBold,TextSize=11,AutoButtonColor=false})
-  corners(b,8)
-  local pad=new("UIPadding",b,{PaddingLeft=UDim.new(0,13)})
-  tabButtons[tab]=b
-  on(b.MouseButton1Click,function() drawTab(tab) end)
- end
- label(sidebar,"INPUT SAFE",{18,524},{147,19},11,C.mint).Font=Enum.Font.GothamBold
- label(sidebar,"No gameplay input in SAFE",{18,545},{150,40},10,C.muted)
- label(sidebar,"RIGHT CTRL   /   MENU",{18,594},{150,18},10,C.white).Font=Enum.Font.GothamBold
- label(sidebar,"END   /   UNLOAD ALL",{18,613},{150,18},10,C.muted)
- local mainLeft=202
- label(window,"SURVIVAL CONTROL CENTER",{mainLeft,20},{520,27},22,C.white).Font=Enum.Font.GothamBold
- label(window,"Always-on controls · saved preferences · staged low-load engine",{mainLeft,51},{536,21},11,C.muted)
- miniBadge(window,"CLIENT-SIDE / OPT-IN",mainLeft,85,182,C.mint)
- modeText=label(window,"SAFE",{mainLeft+195,88},{340,22},12,C.mint)
- summary=label(window,"No gameplay code loaded",{mainLeft,116},{534,21},11,C.muted)
- button=new("TextButton",window,{Name="MasterGameplay",Text="AUTO ON · PAUSE ALL HELPERS",Position=UDim2.fromOffset(mainLeft,147),
-  Size=UDim2.fromOffset(534,40),BackgroundColor3=C.mint,TextColor3=C.base,
-  Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0,AutoButtonColor=false})
- corners(button,9)
+ new("Frame",window,{Name="Accent",Position=UDim2.fromOffset(19,14),
+  Size=UDim2.fromOffset(34,3),BackgroundColor3=C.mint,BorderSizePixel=0})
+ label(window,"VEXED  /  INK",{18,24},{315,28},22,C.white).Font=Enum.Font.GothamBold
+ label(window,"Auto mode · your settings stay saved",{18,54},{345,19},11,C.muted)
+ label(window,"v"..VERSION,{473,27},{74,22},11,C.mint).Font=Enum.Font.GothamBold
+ local close=makeButton(window,"Close","×",526,54,24,24,C.surface,C.white,18)
+ on(close.MouseButton1Click,function() state.setMenu(false) end)
+ modeText=label(window,"STARTING",{19,76},{245,18},11,C.mint)
+ modeText.Font=Enum.Font.GothamBold
+ summary=label(window,"Preparing optional components",{255,76},{297,17},10,C.muted)
+ summary.TextXAlignment=Enum.TextXAlignment.Right
+ button=makeButton(window,"MasterGameplay","AUTO ON  ·  PAUSE ALL HELPERS",
+  18,101,534,39,C.mint,C.base,12)
  on(button.MouseButton1Click,function()
   if config.autoRun then state.disable() else state.enable() end
  end)
- label(window,"MODULE CONTROLS  /  SELECT A SECTION",{mainLeft,197},{520,22},10,C.muted).Font=Enum.Font.GothamBold
- content=new("ScrollingFrame",window,{Name="Settings",Position=UDim2.fromOffset(mainLeft,224),
-  Size=UDim2.fromOffset(538,364),BackgroundTransparency=1,BorderSizePixel=0,
+ local presetNames={"Balanced","Full","Minimal"}
+ for i,name in ipairs(presetNames) do
+  local w=172
+  local p=makeButton(window,"Preset"..name,name:upper(),
+   18+(i-1)*181,151,w,33,C.surface,C.white,11)
+  on(p.MouseButton1Click,function()
+   applyPreset(name)
+   drawTab(activeTab)
+  end)
+ end
+ viewButton=makeButton(window,"ViewSwitch","ALL FEATURES  ›",
+  18,195,168,29,C.surface,C.mint,11)
+ on(viewButton.MouseButton1Click,function()
+  if activeTab=="Quick" then
+   activeTab="All"
+   searchText=""
+   if searchBox then searchBox.Text="" end
+  else
+   activeTab="Quick"
+  end
+  if content then content.CanvasPosition=Vector2.new(0,0) end
+  drawTab(activeTab)
+ end)
+ searchBox=new("TextBox",window,{Name="SearchFeatures",
+  Position=UDim2.fromOffset(195,195),Size=UDim2.fromOffset(357,29),
+  Text="",PlaceholderText="Search every feature...",
+  TextColor3=C.white,PlaceholderColor3=C.muted,
+  BackgroundColor3=C.surface,Font=Enum.Font.Gotham,TextSize=12,
+  TextXAlignment=Enum.TextXAlignment.Left,
+  ClearTextOnFocus=false,BorderSizePixel=0,Visible=false})
+ corners(searchBox,8)
+ new("UIPadding",searchBox,{PaddingLeft=UDim.new(0,12)})
+ local searchRevision=0
+ on(searchBox:GetPropertyChangedSignal("Text"),function()
+  if not state.alive or activeTab=="Quick" then return end
+  searchText=tostring(searchBox.Text):sub(1,50)
+  searchRevision+=1
+  local token=searchRevision
+  task.delay(0.12,function()
+   if state.alive and token==searchRevision and activeTab=="All" then
+    if content then content.CanvasPosition=Vector2.new(0,0) end
+    drawTab("All")
+   end
+  end)
+ end)
+ content=new("ScrollingFrame",window,{Name="Settings",
+  Position=UDim2.fromOffset(18,232),Size=UDim2.fromOffset(534,327),
+  CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,
   ScrollBarThickness=3,ScrollBarImageColor3=C.stroke,
-  AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0)})
- new("UIGridLayout",content,{SortOrder=Enum.SortOrder.LayoutOrder,
-  CellSize=UDim2.fromOffset(258,74),CellPadding=UDim2.fromOffset(9,9)})
- label(window,"AUTO STARTS IN ROUNDS · LOBBY STAYS LIGHTWEIGHT · NO GUARANTEED WINS",{mainLeft,604},{528,17},10,C.muted)
- local close=new("TextButton",window,{Name="Close",Text="×",Position=UDim2.fromOffset(728,16),
-  Size=UDim2.fromOffset(28,29),Font=Enum.Font.GothamBold,TextSize=23,
-  TextColor3=C.muted,BackgroundTransparency=1})
- on(close.MouseButton1Click,function() state.setMenu(false) end)
- -- One-time drag connections, not a render/update loop.
+  BackgroundTransparency=1,BorderSizePixel=0})
+ new("UIListLayout",content,{SortOrder=Enum.SortOrder.LayoutOrder,
+  Padding=UDim.new(0,5)})
+ label(window,"RIGHT CTRL  /  HIDE    •    END  /  UNLOAD",{19,570},{415,17},10,C.muted)
+ hud=new("Frame",gui,{Name="MatchHUD",AnchorPoint=Vector2.new(0,1),
+  Position=UDim2.new(0,18,1,-18),Size=UDim2.fromOffset(370,51),
+  BackgroundColor3=C.base,BackgroundTransparency=0.1,
+  BorderSizePixel=0,Visible=false})
+ styleFrame(hud,10,true)
+ local htag=label(hud,"VEXED INK  /  ACTIVE",{10,7},{340,17},11,C.mint)
+ htag.Font=Enum.Font.GothamBold
+ statusHud=label(hud,"Waiting for current round",{10,27},{344,17},10,C.muted)
  local dragging=false
  local origin,initial
  on(window.InputBegan,function(event)
   if event.UserInputType==Enum.UserInputType.MouseButton1 and window.Visible
-   and event.Position.Y<=window.AbsolutePosition.Y+76*scale then
+   and event.Position.Y<=window.AbsolutePosition.Y+71*scale then
    dragging=true origin=event.Position initial=window.Position
   end
  end)
@@ -441,15 +559,7 @@ local function buildUI()
  on(Input.InputEnded,function(event)
   if event.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
  end)
- hud=new("Frame",gui,{Name="MatchHUD",AnchorPoint=Vector2.new(0,1),
-  Position=UDim2.new(0,18,1,-18),Size=UDim2.fromOffset(370,51),
-  BackgroundColor3=C.base,BackgroundTransparency=0.1,BorderSizePixel=0,Visible=false})
- corners(hud,10)
- new("UIStroke",hud,{Color=C.stroke,Thickness=1})
- local htag=label(hud,"VEXED INK  /  ACTIVE",{10,7},{340,17},11,C.mint)
- htag.Font=Enum.Font.GothamBold
- statusHud=label(hud,"Waiting for current round",{10,27},{344,17},10,C.muted)
- drawTab(activeTab)
+ drawTab("Quick")
  state.publish(state.mode,state.message)
 end
 function state.setMenu(value)
