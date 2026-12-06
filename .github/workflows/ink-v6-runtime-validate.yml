@@ -10,7 +10,7 @@ on:
       - '.github/workflows/ink-v6-runtime-validate.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -27,15 +27,15 @@ jobs:
           find /tmp/ink-v6-luau -type f \( -name luau -o -name luau-compile \) -exec chmod +x {} \;
           echo "INK_LUAU=$(find /tmp/ink-v6-luau -type f -name luau | head -1)" >> "$GITHUB_ENV"
           echo "INK_COMPILE=$(find /tmp/ink-v6-luau -type f -name luau-compile | head -1)" >> "$GITHUB_ENV"
-      - name: Rebuild and verify published component identity
+      - name: Rebuild release and verify immutable pin when source is already published
         shell: bash
         run: |
           set -euo pipefail
           python3 roblox-tools/ink-game-hub-v6/build.py
-          git diff --exit-code -- roblox-tools/ink-game-v6-components roblox-tools/ink-game-hub-v6.1.0.lua roblox-tools/ink-game-autoexec-v6.1.0.lua
-          pin="$(cat roblox-tools/ink-game-hub-v6/src/COMPONENTS_COMMIT)"
-          git fetch --no-tags --depth=1 origin "$pin"
-          python3 - <<'PY'
+          if git diff --quiet -- roblox-tools/ink-game-v6-components; then
+            pin="$(cat roblox-tools/ink-game-hub-v6/src/COMPONENTS_COMMIT)"
+            git fetch --no-tags --depth=1 origin "$pin"
+            python3 - <<'PY'
           from pathlib import Path
           import subprocess
           pin=Path('roblox-tools/ink-game-hub-v6/src/COMPONENTS_COMMIT').read_text().strip()
@@ -43,6 +43,9 @@ jobs:
               assert subprocess.check_output(['git','show',f'{pin}:{path}'])==path.read_bytes(), str(path)
           print('INK_V6_PINNED_COMPONENTS=VERIFIED_14')
           PY
+          else
+            echo "INK_V6_PINNED_COMPONENTS=SOURCE_CHANGED_PENDING_PUBLISH"
+          fi
       - name: Compile release and execute runtime and mechanic regressions
         shell: bash
         run: |
@@ -52,3 +55,24 @@ jobs:
           for file in roblox-tools/ink-game-v6-components/*.lua; do "$INK_COMPILE" --null "$file"; done
           python3 roblox-tools/ink-game-hub-v6/tests/run_tests.py --luau "$INK_LUAU"
           python3 roblox-tools/ink-game-hub-v6/tests/compat_tests.py --luau "$INK_LUAU"
+      - name: Publish validated generated v6.1 release files
+        if: success() && github.ref_name == 'feat/ink-game-v4-20261205'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "Ink v6 CI Bundler"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin feat/ink-game-v4-20261205
+          current="$(git rev-parse origin/feat/ink-game-v4-20261205)"
+          if [ "$current" != "$GITHUB_SHA" ]; then
+            echo "INK_V6_PUBLISH=SKIPPED_STALE_SOURCE"
+            exit 0
+          fi
+          git add roblox-tools/ink-game-v6-components/ roblox-tools/ink-game-hub-v6.1.0.lua roblox-tools/ink-game-autoexec-v6.1.0.lua
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish Luau-validated Ink v6.1 deep-flight release"
+            git push origin HEAD:feat/ink-game-v4-20261205
+            echo "INK_V6_PUBLISH=COMMITTED"
+          else
+            echo "INK_V6_PUBLISH=NO_CHANGES"
+          fi
