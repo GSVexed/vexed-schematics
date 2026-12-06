@@ -1,4 +1,4 @@
--- Vexed Ink V6 module Visuals / 6.0.0.
+-- Vexed Ink V6 module Visuals / 6.1.0.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
