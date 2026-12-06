@@ -102,7 +102,7 @@ function state.publish(mode,message)
   modeText.TextColor3=state.mode=="SAFE" and C.mint or state.mode=="ACTIVE" and C.orange or C.muted
  end
  if button then
-  button.Text=config.autoRun and "AUTO ON  ·  PAUSE ALL HELPERS" or "AUTO OFF  ·  RESUME HELPERS"
+  button.Text=state.recoveryBlock and "SAFETY HOLD  ·  RETRY HELPERS" or (config.autoRun and "AUTO ON  ·  PAUSE ALL HELPERS" or "AUTO OFF  ·  RESUME HELPERS")
   button.BackgroundColor3=config.autoRun and C.mint or C.orange
  end
  if hud then hud.Visible=(not state.menuOpen) and config.hud and state.engine~=nil and state.engine.running==true end
@@ -404,7 +404,8 @@ local function buildUI()
   Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0,AutoButtonColor=false})
  corners(button,9)
  on(button.MouseButton1Click,function()
-  if config.autoRun then state.disable() else state.enable() end
+  if state.recoveryBlock then state.enable()
+  elseif config.autoRun then state.disable() else state.enable() end
  end)
  label(window,"MODULE CONTROLS  /  SELECT A SECTION",{mainLeft,197},{520,22},10,C.muted).Font=Enum.Font.GothamBold
  content=new("ScrollingFrame",window,{Name="Settings",Position=UDim2.fromOffset(mainLeft,224),
