@@ -78,10 +78,19 @@ function Engine.start(host,stillCurrent)
     end
     local function idleAction() return nil end
     local function inertAdapter()
-        return setmetatable({index=inertIndex(),worldIndex=inertIndex(),
-            status={},inputs=0,passes=0,failures=0,completed=0,busy=false,
-            braking=false,holding=false,rows={},mingle={},hns={}},
-            {__index=function() return idleAction end})
+        -- Explicit no-op methods, never a fallback __index function: unknown
+        -- fields such as .threat, .outline and .nextPart must stay nil.
+        return {index=inertIndex(),worldIndex=inertIndex(),status={},
+            held={},reservations={},focused=true,paused=false,
+            inputs=0,passes=0,failures=0,completed=0,busy=false,
+            braking=false,holding=false,rows={},mingle={},hns={},
+            bind=idleAction,poll=idleAction,step=idleAction,
+            stop=idleAction,Destroy=idleAction,releaseOwner=idleAction,
+            release=idleAction,tick=idleAction,observe=idleAction,
+            setFocused=function(self,focused) self.focused=focused end,
+            manual=idleAction,brake=idleAction,feedback=idleAction,
+            effect=idleAction,prepare=idleAction,update=idleAction,
+            move=idleAction,pulse=idleAction,fear=function() return 0 end}
     end
     local sender=inertAdapter()
     sender.held={} sender.reservations={} sender.focused=true sender.paused=false
