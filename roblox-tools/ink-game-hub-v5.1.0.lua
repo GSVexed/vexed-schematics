@@ -783,13 +783,27 @@ local function checkpoint(section,step,phase,round)
  end
  return saved
 end
+local function shouldSampleAdapter(name)
+ -- Context is always the first callback. Sampling it every three seconds
+ -- hid the user's Red Light brake activity in the previous trace.
+ if name=="context" then return false end
+ if roundName=="RedLightGreenLight" then return name=="assists" end
+ if roundName=="Dalgona" then return name=="cookie" end
+ if roundName=="TugOfWar" or roundName=="Pentathlon" or roundName=="JumpRope" then
+  return name=="checks"
+ end
+ if roundName=="GlassBridge" or roundName=="Mingle" or roundName=="HideAndSeek" then
+  return name=="world"
+ end
+ return name=="qte" or name=="assists"
+end
 local function adapterEnter(name)
  local normalized=safePart(name,30)
  state.liveAdapter=normalized
  local now=os.clock()
- -- Max one sampled operation each three seconds. The expensive disk path
- -- never runs on each Heartbeat.
- if now-traceLast>=3 then
+ -- At most one paired enter/exit disk checkpoint per three seconds,
+ -- and specifically sample the relevant current-round callback.
+ if now-traceLast>=3 and shouldSampleAdapter(normalized) then
   traceLast=now
   adapterWritten=normalized
   checkpoint("Adapter_"..normalized,"callback","enter",roundName)
