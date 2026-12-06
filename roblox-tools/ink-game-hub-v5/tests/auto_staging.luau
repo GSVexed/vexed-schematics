@@ -21,7 +21,7 @@ function k.services.HttpService:JSONDecode(raw)
 end
 local state=k:load(AUTOEXEC)
 assert(state and state.version=="5.1.0" and state.alive and state.settings.autoRun==true)
-assert(state.menuOpen and k.pg:FindFirstChild("VexedInkV4Safe"),"Auto menu missing")
+assert(state.menuOpen and k.pg:FindFirstChild("VexedInkV4Safe"),"Auto menu missing: "..table.concat(k.warnings," | "))
 assert(#urls==0,"Lobby startup downloaded a gameplay component synchronously")
 assert(#k.services.RunService.Heartbeat.handlers==0,"Lobby startup attached gameplay Heartbeat")
 assert(state.engine==nil,"Lobby triggered gameplay before a round")
