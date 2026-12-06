@@ -225,15 +225,30 @@ function Engine.start(host)
         end
     end
     local subscribed={}
+    local characterRemoteRoot=nil
+    local characterConnections={}
     local function subscribe()
-        for _,root in ipairs({U.find(Rep,"Remotes"),U.find(player.Character,"Remotes")}) do
+        local liveCharacterRoot=U.find(player.Character,"Remotes")
+        if liveCharacterRoot~=characterRemoteRoot then
+            -- Do not retain long-lived callbacks or dead character models
+            -- across respawns during a long Ink session.
+            for remote,con in pairs(characterConnections) do
+                pcall(function() con:Disconnect() end)
+                subscribed[remote]=nil
+                local i=table.find(connections,con)
+                if i then table.remove(connections,i) end
+            end
+            characterConnections={}
+            characterRemoteRoot=liveCharacterRoot
+        end
+        for _,root in ipairs({U.find(Rep,"Remotes"),liveCharacterRoot}) do
             for _,name in ipairs({"Effects","EffectsUnreliable","LunchboxRecovery","JumpRopeRating"}) do
                 local remote=U.find(root,name)
                 if remote and not subscribed[remote] then
                     local signal=U.get(remote,"OnClientEvent")
                     if signal then
                         subscribed[remote]=true
-                        on(signal,function(packet)
+                        local connection=on(signal,function(packet)
                             if not state.running or not host.alive or type(packet)~="table" then return end
                             local r=state.round
                             -- Dispatch only native feedback relevant to the
@@ -266,6 +281,9 @@ function Engine.start(host)
                                 end
                             end
                         end)
+                        if root==liveCharacterRoot and connection then
+                            characterConnections[remote]=connection
+                        end
                     end
                 end
             end
