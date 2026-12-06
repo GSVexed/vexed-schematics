@@ -17,7 +17,7 @@ local window=k.pg:FindFirstChild("VexedInkV4Safe"):FindFirstChild("Window")
 assert(window,"Premium UI was not created")
 local docsButton
 for _,child in ipairs(window:GetChildren()) do
-    if child:IsA("TextButton") and child.Text=="Diagnostics" then docsButton=child break end
+    if child:IsA("TextButton") and child.Text=="DIAGNOSTICS" then docsButton=child break end
 end
 assert(docsButton,"Diagnostics tab was not exposed")
 docsButton.MouseButton1Click:Fire()
