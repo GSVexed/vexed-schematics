@@ -1716,7 +1716,15 @@ function Engine.start(host)
     on(player.Idled,function()
         if not state.running or not host.alive or not config.antiidle or not sender.focused
           or host.menuOpen or UserInput:GetFocusedTextBox() or qte.busy or cookie.holding then return end
-        sender:pulse("antiidle","Mouse2")
+        -- Never hold an injected mouse button during idle. The earlier hub's
+        -- stuck-release path was a plausible contributor to its hangs.
+        -- VirtualUser performs a bounded idle gesture without an owned key lease.
+        local ok=pcall(function()
+            local virtual=game:GetService("VirtualUser")
+            virtual:CaptureController()
+            virtual:ClickButton2(Vector2.new(0,0))
+        end)
+        if ok then telemetry:record("antiidle","idle_gesture",{}) end
     end)
     subscribe()
     local function indexWork()
@@ -1737,9 +1745,10 @@ function Engine.start(host)
         end
         if not visuals then
             visuals=Visuals.new(World)
-            visuals.limit=math.min(8,config.visualLimit or 8)
-            visuals.objectLimit=10
+            visuals.limit=math.min(12,config.visualLimit or 8)
+            visuals.objectLimit=12
         end
+        visuals.limit=math.min(os.clock()<pauseUntil+6 and 6 or 12,config.visualLimit or 8)
         visuals:suspend(os.clock()<pauseUntil)
         if os.clock()>=pauseUntil then visuals:update(context,config,navigation,glass) end
     end
@@ -1752,6 +1761,9 @@ function Engine.start(host)
             return os.clock()-cycleStarted < cycleBudget
         end
         state.tickCount+=1
+        -- Retry pending releases at frame cadence while there is anything held;
+        -- this is constant-time on the usual zero-input path.
+        if next(sender.held) then sender:tick() end
         if type(dt)=="number" and dt>0 then
             state.lastFrameMs=dt*1000
             state.maxFrameMs=math.max(state.maxFrameMs,state.lastFrameMs)
@@ -1770,7 +1782,14 @@ function Engine.start(host)
         local idle=not match
         if now-lastScheduler < (idle and 0.45 or 1/45) then return end
         lastScheduler=now
-        call("context",context.poll,context,true)
+        local contextOK=call("context",context.poll,context,true)
+        if not contextOK then
+            if (state.errors.context or 0)>=5 then
+                state.emergency="Repeated round-state errors · safe unload"
+                state:stop()
+            end
+            return
+        end
         local isMatch=context.started==true and context.round~="" and context.round~="Lobby"
         if isMatch~=match or (isMatch and round~=context.round) then
             leaveRound()
@@ -1844,11 +1863,31 @@ function Engine.start(host)
     function state:diagnostics()
         local held=0
         for _ in pairs(sender.held) do held+=1 end
-        return {status=self.mode,round=self.round,maxFrameMs=self.maxFrameMs,
+        local function clean(text)
+            if type(text)~="string" then return "Waiting" end
+            return text:sub(1,115)
+        end
+        return {
+            status=self.mode,round=self.round,maxFrameMs=self.maxFrameMs,
             maxCycleMs=self.maxCycleMs,slowCycles=self.slowCycles,
             peakAdapterMs=self.peakAdapterMs,lastCostMs=self.lastCost,
             errors=self.errors,quarantined=self.quarantined,
-            events=self.counts,ticks=self.tickCount,input=held.." held key(s)"}
+            events=self.counts,ticks=self.tickCount,input=held.." held key(s)",
+            qte={status=clean(qte.status),detected=qte.inputs,passes=qte.passes,
+                 failures=qte.failures,busy=qte.busy==true},
+            cookie={status=clean(cookie.status),completed=cookie.completed},
+            checks={tug=clean(checks.status.tug),recovery=clean(checks.status.recovery),
+                    pentathlon=clean(checks.status.pentathlon),ddakji=clean(checks.status.ddakjiGuide)},
+            assists={breathing=clean(assists.status.breathing),balance=clean(assists.status.balance),
+                     jump=clean(assists.status.jump),redlight=clean(assists.status.redlight)},
+            navigation={mingle=clean(navigation.status.mingle),hns=clean(navigation.status.hns),
+                        map=clean(navigation.mapName),threat=navigation.threat and
+                        math.floor(navigation.threat.distance+0.5) or nil},
+            glass={status=clean(glass.status),nextVerified=glass.nextPart~=nil},
+            world={visuals=visuals~=nil,playerLimit=visuals and visuals.limit or 0,
+                   cookieIndex=cookie.index.count,hnsIndex=navigation.index.count,
+                   glassIndex=glass.index.count}
+        }
     end
     host.publish("active","Helpers activated · waiting for current round")
     return state
