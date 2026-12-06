@@ -2,8 +2,8 @@
   "version": "1.0.0-rc5",
   "place": 136884392693398,
   "universe": 10780119387,
-  "sha256": "6e0a33e9e4fae0e27bb42bf6492d640699eaadec8a8ac8f3f8c409addb4ae7f7",
-  "bytes": 87893,
-  "autoexec_sha256": "8fb4483188030c1de3493a859dc43b5abf74d69059add9eed72640b7cad6b984",
-  "autoexec_bytes": 88074
+  "sha256": "03925ad42d518ff0a465c7c6b9c7262a103677dc392f27fff870236380a4238c",
+  "bytes": 87889,
+  "autoexec_sha256": "bdb7f3ae12908cf4142f0260a72aa1d4b1c9fc55ec02177a80492a627ebf1231",
+  "autoexec_bytes": 88070
 }

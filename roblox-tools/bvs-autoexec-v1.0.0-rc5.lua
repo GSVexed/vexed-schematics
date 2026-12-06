@@ -323,7 +323,6 @@ end
 
 return Scope
 
-
 end)()
 
 local Steering = (function()
@@ -389,7 +388,6 @@ function Steering.attach(binding, getProfile, isDriver, now)
 end
 
 return Steering
-
 
 end)()
 
@@ -459,7 +457,6 @@ end
 
 return Drivetrain
 
-
 end)()
 
 local Camera = (function()
@@ -510,7 +507,6 @@ function Camera.new(ctx)
 end
 
 return Camera
-
 
 end)()
 
