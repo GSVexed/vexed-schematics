@@ -26,7 +26,7 @@ local config={
  jump=false,redlight=false,players=0,glass=0,mingle=true,hns=true,roleColours=true,
  hnsNames=true,hnsFocus=0,guards=false,objectNames=true,threats=true,distance=700,
  zoom=false,fovEnabled=false,fov=85,antiidle=false,overlays=false,glassGuide=true,
- visualLimit=8,fearTarget=5,hud=true,autoRun=true
+ visualLimit=8,fearTarget=5,hud=true,autoRun=true,uiScale=0.76
 }
 local prior=env.VEXED_INK_V5_PREFS or env.VEXED_INK_V4_PREFS
 if type(prior)=="table" then
@@ -51,6 +51,7 @@ limit("fov",60,110,false)
 limit("distance",100,2000,false)
 limit("visualLimit",4,24,true)
 limit("fearTarget",2,20,false)
+limit("uiScale",0.62,1.08,false)
 -- Configuration is kept in memory only while the current Roblox client is alive.
 local state={version=VERSION,job=game.JobId,alive=true,mode="SAFE",message="No gameplay code loaded",settings=config,
  running=true,engine=nil,menuOpen=false,busy=false,loadGeneration=0}
@@ -159,7 +160,8 @@ local tuning={
  {"distance","Overlay distance",100,2000,100," studs"},
  {"visualLimit","Maximum player outlines",4,24,2," players"},
  {"fearTarget","Fear breathing trigger",2,20,1,"%"},
- {"fov","Custom FOV angle",60,110,5,"°"}
+ {"fov","Custom FOV angle",60,110,5,"°"},
+ {"uiScale","Menu size",0.62,1.08,0.08,"x"}
 }
 local activeTab="Quick"
 local function snapshot()
@@ -306,17 +308,17 @@ drawTab=function(name)
    BorderSizePixel=0})
  end
  local function addHeader(textValue)
-  local frame=add("Header"..order,28,C.base)
-  label(frame,textValue,{5,6},{490,17},10,C.muted).Font=Enum.Font.GothamBold
+  local frame=add("Header"..order,24,C.base)
+  label(frame,textValue,{5,4},{490,16},10,C.muted).Font=Enum.Font.GothamBold
   return frame
  end
  local function addFeature(entry,quick)
   local key,title,description,options=entry[1],entry[2],entry[3],entry[4]
-  local row=add((quick and "Quick" or "Feature")..key,47,C.panel)
+  local row=add((quick and "Quick" or "Feature")..key,40,C.panel)
   styleFrame(row,9,false)
-  label(row,title,{12,7},{355,19},12,C.white).Font=Enum.Font.GothamBold
-  label(row,description,{12,27},{355,15},10,C.muted)
-  local switch=makeButton(row,"Toggle","",414,9,89,29,C.surface,C.mint,10)
+  label(row,title,{12,4},{355,17},11,C.white).Font=Enum.Font.GothamBold
+  label(row,description,{12,22},{355,14},10,C.muted)
+  local switch=makeButton(row,"Toggle","",414,6,89,27,C.surface,C.mint,10)
   local function refresh()
    local v=config[key]
    local enabled=v==true or (type(v)=="number" and v>0)
@@ -347,10 +349,12 @@ drawTab=function(name)
   local function refresh() value.Text=tostring(config[key])..suffix end
   rowConnections[#rowConnections+1]=minus.MouseButton1Click:Connect(function()
    config[key]=math.clamp(config[key]-step,low,high)
+   if key=="uiScale" and state.applyUIScale then state.applyUIScale(config[key],false) end
    rememberSettings() refresh()
   end)
   rowConnections[#rowConnections+1]=plus.MouseButton1Click:Connect(function()
    config[key]=math.clamp(config[key]+step,low,high)
+   if key=="uiScale" and state.applyUIScale then state.applyUIScale(config[key],false) end
    rememberSettings() refresh()
   end)
   refresh()
@@ -364,7 +368,7 @@ drawTab=function(name)
  local function addAction(nameValue,textValue,fn)
   order+=1
   local buttonRow=new("TextButton",content,{Name=nameValue,
-   LayoutOrder=order,Size=UDim2.new(1,-9,0,37),
+   LayoutOrder=order,Size=UDim2.new(1,-9,0,32),
    Text=textValue,Font=Enum.Font.GothamBold,TextSize=11,
    TextColor3=C.white,BackgroundColor3=C.surface,BorderSizePixel=0,
    AutoButtonColor=false})
@@ -457,18 +461,43 @@ local function buildUI()
  local W,H=570,594
  local camera=game:GetService("Workspace").CurrentCamera
  local viewport=(camera and camera.ViewportSize) or Vector2.new(1920,1080)
- local scale=math.clamp(math.min((viewport.X-30)/W,(viewport.Y-30)/H),0.54,1)
+ local maxScreenScale=math.min((viewport.X-24)/W,(viewport.Y-24)/H)
+ local scale=math.min(config.uiScale,maxScreenScale)
+ scale=math.max(0.48,scale)
  window=new("Frame",gui,{Name="Window",Active=true,Size=UDim2.fromOffset(W,H),
   Position=UDim2.fromOffset(math.max(7,(viewport.X-W*scale)/2),
    math.max(7,(viewport.Y-H*scale)/2)),
   BackgroundColor3=C.base,BorderSizePixel=0})
  styleFrame(window,13,true)
- new("UIScale",window,{Scale=scale})
+ local actualScale=new("UIScale",window,{Scale=scale})
+ local sizePercent
+ local function setSize(requested,persist)
+  local old=scale
+  config.uiScale=math.clamp(math.floor(requested*100+0.5)/100,0.62,1.08)
+  local maxAvailable=math.min((viewport.X-24)/W,(viewport.Y-24)/H)
+  scale=math.max(0.48,math.min(config.uiScale,maxAvailable))
+  actualScale.Scale=scale
+  local x=window.Position.X.Offset+(W*(old-scale))/2
+  local y=window.Position.Y.Offset+(H*(old-scale))/2
+  window.Position=UDim2.fromOffset(
+   math.clamp(x,4,math.max(4,viewport.X-W*scale-4)),
+   math.clamp(y,4,math.max(4,viewport.Y-H*scale-4)))
+  if sizePercent then sizePercent.Text=tostring(math.floor(config.uiScale*100+0.5)).."%" end
+  if persist then rememberSettings() end
+ end
+ state.applyUIScale=setSize
  new("Frame",window,{Name="Accent",Position=UDim2.fromOffset(19,14),
   Size=UDim2.fromOffset(34,3),BackgroundColor3=C.mint,BorderSizePixel=0})
  label(window,"VEXED  /  INK",{18,24},{315,28},22,C.white).Font=Enum.Font.GothamBold
  label(window,"Auto mode · your settings stay saved",{18,54},{345,19},11,C.muted)
- label(window,"v"..VERSION,{473,27},{74,22},11,C.mint).Font=Enum.Font.GothamBold
+ local shrink=makeButton(window,"SizeDown","−",375,26,26,25,C.surface,C.white,16)
+ sizePercent=label(window,"",{404,29},{49,20},11,C.mint)
+ sizePercent.Font=Enum.Font.GothamBold
+ local grow=makeButton(window,"SizeUp","+",456,26,26,25,C.surface,C.white,16)
+ label(window,"v"..VERSION,{489,28},{61,21},10,C.muted).Font=Enum.Font.GothamBold
+ on(shrink.MouseButton1Click,function() setSize(config.uiScale-0.08,true) end)
+ on(grow.MouseButton1Click,function() setSize(config.uiScale+0.08,true) end)
+ sizePercent.Text=tostring(math.floor(config.uiScale*100+0.5)).."%"
  local close=makeButton(window,"Close","×",526,54,24,24,C.surface,C.white,18)
  on(close.MouseButton1Click,function() state.setMenu(false) end)
  modeText=label(window,"STARTING",{19,76},{245,18},11,C.mint)
@@ -531,7 +560,7 @@ local function buildUI()
   ScrollBarThickness=3,ScrollBarImageColor3=C.stroke,
   BackgroundTransparency=1,BorderSizePixel=0})
  new("UIListLayout",content,{SortOrder=Enum.SortOrder.LayoutOrder,
-  Padding=UDim.new(0,5)})
+  Padding=UDim.new(0,3)})
  label(window,"RIGHT CTRL  /  HIDE    •    END  /  UNLOAD",{19,570},{415,17},10,C.muted)
  hud=new("Frame",gui,{Name="MatchHUD",AnchorPoint=Vector2.new(0,1),
   Position=UDim2.new(0,18,1,-18),Size=UDim2.fromOffset(370,51),
@@ -541,6 +570,16 @@ local function buildUI()
  local htag=label(hud,"VEXED INK  /  ACTIVE",{10,7},{340,17},11,C.mint)
  htag.Font=Enum.Font.GothamBold
  statusHud=label(hud,"Waiting for current round",{10,27},{344,17},10,C.muted)
+ local grip=makeButton(window,"ResizeGrip","◢",523,564,28,24,C.surface,C.mint,17)
+ local resizing=false
+ local resizeOrigin,resizeInitial
+ on(grip.InputBegan,function(event)
+  if event.UserInputType==Enum.UserInputType.MouseButton1 then
+   resizing=true
+   resizeOrigin=event.Position
+   resizeInitial=config.uiScale
+  end
+ end)
  local dragging=false
  local origin,initial
  on(window.InputBegan,function(event)
@@ -550,14 +589,23 @@ local function buildUI()
   end
  end)
  on(Input.InputChanged,function(event)
-  if not dragging or event.UserInputType~=Enum.UserInputType.MouseMovement then return end
+  if event.UserInputType~=Enum.UserInputType.MouseMovement then return end
+  if resizing then
+   local delta=event.Position-resizeOrigin
+   setSize(resizeInitial+(delta.X/W+delta.Y/H)*0.55,false)
+   return
+  end
+  if not dragging then return end
   local delta=event.Position-origin
   window.Position=UDim2.fromOffset(
    math.clamp(initial.X.Offset+delta.X,4,math.max(4,viewport.X-W*scale-4)),
    math.clamp(initial.Y.Offset+delta.Y,4,math.max(4,viewport.Y-H*scale-4)))
  end)
  on(Input.InputEnded,function(event)
-  if event.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
+  if event.UserInputType==Enum.UserInputType.MouseButton1 then
+   dragging=false
+   if resizing then resizing=false rememberSettings() end
+  end
  end)
  drawTab("Quick")
  state.publish(state.mode,state.message)
