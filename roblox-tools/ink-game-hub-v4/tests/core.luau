@@ -2,7 +2,7 @@ local k=fixture()
 local beforeReads=k.treeReads or 0
 local beforeWrites=#(k.writes or {})
 local safe=k:load(CORE)
-assert(safe and safe.version=="4.0.2" and safe.alive and safe.mode=="SAFE" and not safe.engine)
+assert(safe and safe.version=="4.1.0" and safe.alive and safe.mode=="SAFE" and not safe.engine)
 assert(safe.menuOpen and k.pg:FindFirstChild("VexedInkV4Safe"),"SAFE menu must appear on first join")
 local bootReads=k.treeReads or 0 -- one-time menu construction may inspect its own UI
 assert(#k.services.RunService.Heartbeat.handlers==0,"SAFE startup installed a frame listener")
