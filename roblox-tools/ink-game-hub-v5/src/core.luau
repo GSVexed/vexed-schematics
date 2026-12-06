@@ -102,7 +102,7 @@ function state.publish(mode,message)
   modeText.TextColor3=state.mode=="SAFE" and C.mint or state.mode=="ACTIVE" and C.orange or C.muted
  end
  if button then
-  button.Text=state.recoveryBlock and "SAFETY HOLD  ·  RETRY HELPERS" or (config.autoRun and "AUTO ON  ·  PAUSE ALL HELPERS" or "AUTO OFF  ·  RESUME HELPERS")
+  button.Text=config.autoRun and "AUTO ON  ·  PAUSE ALL HELPERS" or "AUTO OFF  ·  RESUME HELPERS"
   button.BackgroundColor3=config.autoRun and C.mint or C.orange
  end
  if hud then hud.Visible=(not state.menuOpen) and config.hud and state.engine~=nil and state.engine.running==true end
@@ -265,7 +265,11 @@ local function drawTab(name)
     {"AUTOMATIC",config.autoRun and "ON · watching round state" or "OFF · manual pause"},
     {"COMPONENTS",tostring(state.loadedParts or 0).."/13 staged"},
     {"PREFERENCES",tostring(state.saveStatus or "Checking disk")},
-    {"RECOVERY",state.recoveryBlock and "Safety hold after incomplete start" or "Automatic recovery ready"}
+    {"PREVIOUS FREEZE",tostring(state.freezeReport or "No recorded incident")},
+    {"LAST RECORDED ERROR",tostring(state.freezeLastError or "None")},
+    {"CURRENT SECTION",tostring(state.liveAdapter or "None")},
+    {"TRACE SAVING",tostring(state.traceStorage or "Checking storage")},
+    {"RECOVERY",state.priorInterrupted and "Previous interruption noted · auto still ON" or "Automatic startup enabled"}
    }
   end
   for i,pair in ipairs(data) do sectionCard(i,pair[1],pair[2]) end
@@ -279,7 +283,7 @@ local function drawTab(name)
    dashboardButton("COPY DIAGNOSTICS · ON DEMAND",71,function()
     local fn=env.setclipboard or setclipboard
     if type(fn)=="function" then
-     local ok,body=pcall(function()return game:GetService("HttpService"):JSONEncode(snapshot()) end)
+     local ok,body=pcall(function()return game:GetService("HttpService"):JSONEncode(state.diagnostics()) end)
      if ok and type(body)=="string" and #body<8192 then pcall(fn,body) end
     end
    end)
@@ -404,8 +408,7 @@ local function buildUI()
   Font=Enum.Font.GothamBold,TextSize=13,BorderSizePixel=0,AutoButtonColor=false})
  corners(button,9)
  on(button.MouseButton1Click,function()
-  if state.recoveryBlock then state.enable()
-  elseif config.autoRun then state.disable() else state.enable() end
+  if config.autoRun then state.disable() else state.enable() end
  end)
  label(window,"MODULE CONTROLS  /  SELECT A SECTION",{mainLeft,197},{520,22},10,C.muted).Font=Enum.Font.GothamBold
  content=new("ScrollingFrame",window,{Name="Settings",Position=UDim2.fromOffset(mainLeft,224),
