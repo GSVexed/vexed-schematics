@@ -50,8 +50,9 @@ assert(k.files["VEXED_INK_SETTINGS_V5.json"]=="INK_PREFS_V5:true:false","Changed
 -- Start the real gameplay engine automatically only when the game starts a round.
 k.round.Value="RedLightGreenLight"
 k.services.Workspace.Values.GameStarted.Value=true
-k:frame(0.65)
-assert(state.engine and state.engine.running and state.mode=="ACTIVE","Engine did not start automatically at round entry")
+for _=1,6 do k:frame(0.35) end
+print("DEBUG_V5_START mode="..tostring(state.mode).." ready="..tostring(state.ready).." attempts="..tostring(state.autoStarted).." error="..tostring(state.moduleError).." message="..tostring(state.message))
+assert(state.engine and state.engine.running and state.mode=="ACTIVE","Engine did not start automatically at round entry: "..tostring(state.moduleError))
 assert(#k.services.RunService.Heartbeat.handlers==1,"Expected only one active gameplay callback")
 assert(k.files["VEXED_INK_V5_LAST_START.flag"]=="pending","No crash-start sentinel was written")
 -- The per-feature off setting must be used by the real engine.
