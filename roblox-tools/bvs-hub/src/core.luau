@@ -1,5 +1,5 @@
 local Core = {}
-Core.VERSION = "1.0.0-rc3"
+Core.VERSION = "1.0.0-rc4"
 Core.PLACE = 136884392693398
 Core.UNIVERSE = 10780119387
 Core.OWNER = "VexedBirminghamHub"
@@ -28,7 +28,8 @@ local defaults = {
     schema = 1, radar = true, policy = "Sides", enemyMode = "Tag", allyMode = "Aura",
     neutralMode = "Off", range = 3000, tagScale = 1, hud = true, pursuit = true,
     antiIdle = true, zoom = true, zoomDistance = 750, policeMode = "Tag", policePriority = true,
-    policeFinder = true, policeRange = 6000, profileChoice = "Auto", profiles = {volt = profileDefault, estate = profileDefault, other = profileDefault},
+    policeFinder = true, policeRange = 6000, wantedFinder = true, wantedOnly = true,
+    wantedMode = "Tag", wantedRange = 12000, profileChoice = "Auto", profiles = {volt = profileDefault, estate = profileDefault, other = profileDefault},
 }
 local modes = {Off = true, Aura = true, Tag = true}
 
@@ -56,20 +57,21 @@ end
 function Core.config(raw)
     local c = Core.copy(defaults)
     if type(raw) ~= "table" or raw.schema ~= 1 then return c end
-    for _, k in {"radar", "hud", "pursuit", "antiIdle", "zoom", "policePriority", "policeFinder"} do
+    for _, k in {"radar", "hud", "pursuit", "antiIdle", "zoom", "policePriority", "policeFinder", "wantedFinder", "wantedOnly"} do
         if type(raw[k]) == "boolean" then c[k] = raw[k] end
     end
     if raw.policy == "Sides" or raw.policy == "Wanted" then c.policy = raw.policy end
     if raw.profileChoice == "Auto" or raw.profileChoice == "volt" or raw.profileChoice == "estate" or raw.profileChoice == "other" then
         c.profileChoice = raw.profileChoice
     end
-    for _, k in {"enemyMode", "allyMode", "neutralMode", "policeMode"} do
+    for _, k in {"enemyMode", "allyMode", "neutralMode", "policeMode", "wantedMode"} do
         if modes[raw[k]] then c[k] = raw[k] end
     end
     c.range = Core.number(raw.range, c.range, 250, 6000)
     c.tagScale = Core.number(raw.tagScale, c.tagScale, 0.75, 1.5)
     c.zoomDistance = Core.number(raw.zoomDistance, c.zoomDistance, 100, 1500)
     c.policeRange = Core.number(raw.policeRange, c.policeRange, 500, 12000)
+    c.wantedRange = Core.number(raw.wantedRange, c.wantedRange, 500, 16000)
     if type(raw.profiles) == "table" then
         for _, k in {"volt", "estate", "other"} do c.profiles[k] = Core.profile(raw.profiles[k]) end
     end
@@ -122,7 +124,8 @@ function Core.stars(text)
     if type(text) ~= "string" then return nil end
     local _, hollow = string.gsub(text, "☆", "")
     local _, filled = string.gsub(text, "★", "")
-    if hollow + filled > 0 then return math.min(3, hollow + filled) end
+    -- Only filled stars are active wanted levels; unfilled stars mean zero.
+    if hollow + filled > 0 then return math.min(3, filled) end
     return if text == "  " then 0 else nil
 end
 
