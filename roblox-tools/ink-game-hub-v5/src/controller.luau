@@ -1,7 +1,7 @@
 -- VEXED / INK 5 automatic supervisor. Imported at the end of SAFE UI source.
 -- One slow Heartbeat monitor and bounded staggered module loading. No all-at-once
 -- compilation or gameplay input in the lobby. No user ACTIVATE action.
-local VERSION_COMPONENT="5.0.0"
+local VERSION_COMPONENT="5.1.1"
 local SETTINGS_PATH="VEXED_INK_SETTINGS_V5.json"
 local SAFETY_PATH="VEXED_INK_V5_LAST_START.flag"
 local TRACE_PATH="VEXED_INK_V5_TRACE.txt"
