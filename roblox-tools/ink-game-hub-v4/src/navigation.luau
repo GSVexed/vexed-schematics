@@ -19,7 +19,8 @@ end
 function Navigation:effect(packet)
     if type(packet)=="table" and packet.EffectName=="MingleGUI" and U.finite(packet.RoomAmountRequired) then
         self.required=packet.RoomAmountRequired
-        self.mingleUntil=os.clock()+(tonumber(packet.CountdownTime) or 0)
+        local time=tonumber(packet.CountdownTime)
+        self.mingleUntil=U.finite(time) and time>0 and (os.clock()+time) or nil
     end
 end
 local function belowRoof(roof,position)
