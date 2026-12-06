@@ -7,7 +7,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 tools = root.parent
-name = "4.0.0"
+name = "4.0.1"
 packages = [
     ("U", "util"), ("Logic", "logic"), ("Index", "index"),
     ("Sender", "input"), ("Context", "context"), ("QTE", "qte"),
@@ -31,7 +31,16 @@ core = (
     + "\n"
 )
 fpath = tools / "ink-game-hub-v4-features.lua"
-cpath = tools / "ink-game-hub-v4.0.0.lua"
+cpath = tools / f"ink-game-hub-v{name}.lua"
+auto_path = tools / f"ink-game-autoexec-v{name}-safe.lua"
 fpath.write_text(features, encoding="utf-8", newline="\n")
 cpath.write_text(core, encoding="utf-8", newline="\n")
-print(f"INK_V4_BUILD=OK safe_core_bytes={cpath.stat().st_size} features_bytes={fpath.stat().st_size}")
+# Own the ~19 KB SAFE core locally. No network request during auto-execute.
+auto = ("-- Vexed Ink v4.0.1 SAFE autoexec (owned Ink-only bootstrap).\n"
+        "-- Self-contained startup; feature bundle is optional and downloaded only on activation.\n"
+        "if not game:IsLoaded() then game.Loaded:Wait() end\n"
+        "if game.GameId~=7008097940 then return end\n" + core)
+auto_path.write_text(auto, encoding="utf-8", newline="\n")
+import hashlib
+print(f"INK_V4_BUILD=OK safe_core_bytes={cpath.stat().st_size} features_bytes={fpath.stat().st_size} autoexec_bytes={auto_path.stat().st_size}")
+print("INK_V4_AUTOEXEC_SHA256="+hashlib.sha256(auto_path.read_bytes()).hexdigest())
