@@ -270,7 +270,11 @@ local function drawTab(name)
     {"AUTOMATIC",config.autoRun and "ON · watching round state" or "OFF · manual pause"},
     {"COMPONENTS",tostring(state.loadedParts or 0).."/13 staged"},
     {"PREFERENCES",tostring(state.saveStatus or "Checking disk")},
-    {"RECOVERY",state.recoveryBlock and "Safety hold after incomplete start" or "Automatic recovery ready"}
+    {"PREVIOUS FREEZE",tostring(state.freezeReport or "No recorded incident")},
+    {"LAST RECORDED ERROR",tostring(state.freezeLastError or "None")},
+    {"CURRENT SECTION",tostring(state.liveAdapter or "None")},
+    {"TRACE SAVING",tostring(state.traceStorage or "Checking storage")},
+    {"RECOVERY",state.priorInterrupted and "Previous interruption noted · auto still ON" or "Automatic startup enabled"}
    }
   end
   for i,pair in ipairs(data) do sectionCard(i,pair[1],pair[2]) end
@@ -284,7 +288,7 @@ local function drawTab(name)
    dashboardButton("COPY DIAGNOSTICS · ON DEMAND",71,function()
     local fn=env.setclipboard or setclipboard
     if type(fn)=="function" then
-     local ok,body=pcall(function()return game:GetService("HttpService"):JSONEncode(snapshot()) end)
+     local ok,body=pcall(function()return game:GetService("HttpService"):JSONEncode(state.diagnostics()) end)
      if ok and type(body)=="string" and #body<8192 then pcall(fn,body) end
     end
    end)
@@ -513,6 +517,8 @@ print("[VEXED INK V5] Menu ready · automatic supervisor stages small modules an
 local VERSION_COMPONENT="5.0.0"
 local SETTINGS_PATH="VEXED_INK_SETTINGS_V5.json"
 local SAFETY_PATH="VEXED_INK_V5_LAST_START.flag"
+local TRACE_PATH="VEXED_INK_V5_TRACE.txt"
+local FAULT_PATH="VEXED_INK_V5_LAST_FAULT.txt"
 -- No RunService hook is created by the always-on supervisor.
 local Http=game:GetService("HttpService")
 local World=game:GetService("Workspace")
@@ -537,6 +543,13 @@ state.saveStatus="Not checked"
 state.recoveryBlock=false
 state.moduleError=nil
 state.autoStarted=false
+state.freezeReport="No recorded incident"
+state.freezeLastError="None"
+state.freezeTrace=nil
+state.freezePrevious=nil
+state.freezeSuspect=nil
+state.traceStorage="Not checked"
+state.liveAdapter="None"
 local function storageFunction(name)
  local fn=env[name]
  if type(fn)~="function" then fn=_G[name] end
@@ -556,6 +569,93 @@ local function readSmall(path)
  if #value>4096 then return nil,"Stored file oversized" end
  return value,nil
 end
+-- Crash-surviving local breadcrumbs. The ring only records section
+-- transitions, not every frame. "Entered but not completed" is a clue,
+-- never proof that a specific function froze the game.
+local traceRows={}
+local traceLast=-100
+local adapterWritten=nil
+local function safePart(value,maxLength)
+ return tostring(value or "unknown"):gsub("[^%w_%-]","_"):sub(1,maxLength or 38)
+end
+local function parseRow(line)
+ if type(line)~="string" then return nil end
+ local phase,section,step,round,time=line:match("^INK5|([%w_%-]+)|([%w_%-]+)|([%w_%-]+)|([%w_%-]+)|(%d+)$")
+ if not phase or (phase~="enter" and phase~="ok" and phase~="error") or
+   #section>40 or #step>40 or #round>40 or #time>11 then return nil end
+ return {phase=phase,section=section,step=step,round=round,time=tonumber(time)}
+end
+local function restoreTrace()
+ local raw=readSmall(TRACE_PATH)
+ if not raw then
+  state.traceStorage="No earlier trace"
+  return
+ end
+ local lines={}
+ for line in raw:gmatch("[^\r\n]+") do
+  local row=parseRow(line)
+  if row then lines[#lines+1]=row end
+ end
+ local prev=lines[#lines]
+ state.freezePrevious=prev
+ if prev then
+  if prev.phase=="enter" or prev.phase=="error" then
+   local kind=prev.phase=="error" and "Recorded error" or "Unfinished operation"
+   state.freezeSuspect=prev.section
+   state.freezeReport=kind..": "..prev.section.." / "..prev.step.." ("..prev.round..")"
+   writeSmall(FAULT_PATH,raw)
+  else
+   state.freezeReport="Last operation completed: "..prev.section.." / "..prev.step
+  end
+ end
+end
+local function checkpoint(section,step,phase,round)
+ local item={phase=phase,section=safePart(section,40),step=safePart(step,40),
+  round=safePart(round or roundName,40),time=os.time()}
+ local row=("INK5|%s|%s|%s|%s|%d"):format(item.phase,item.section,item.step,item.round,item.time)
+ traceRows[#traceRows+1]=row
+ while #traceRows>18 do table.remove(traceRows,1) end
+ state.freezeTrace=item
+ local journal=table.concat(traceRows,"\n")
+ local saved=writeSmall(TRACE_PATH,journal)
+ state.traceStorage=saved and "Local trace saved" or "File API unavailable · session only"
+ if phase=="error" then
+  state.freezeLastError="Recorded "..item.section.." / "..item.step
+  state.freezeReport="Raised error: "..item.section.." / "..item.step
+  state.freezeSuspect=item.section
+  -- Keep the evidence even if later components load successfully.
+  writeSmall(FAULT_PATH,journal)
+ end
+ return saved
+end
+local function adapterEnter(name)
+ local normalized=safePart(name,30)
+ state.liveAdapter=normalized
+ local now=os.clock()
+ -- Max one sampled operation each three seconds. The expensive disk path
+ -- never runs on each Heartbeat.
+ if now-traceLast>=3 then
+  traceLast=now
+  adapterWritten=normalized
+  checkpoint("Adapter_"..normalized,"callback","enter",roundName)
+ end
+end
+local function adapterExit(name,ok,elapsed)
+ local normalized=safePart(name,30)
+ if not ok then
+  state.freezeLastError="Adapter "..normalized.." raised an error"
+  checkpoint("Adapter_"..normalized,"callback","error",roundName)
+ elseif adapterWritten==normalized then
+  adapterWritten=nil
+  checkpoint("Adapter_"..normalized,"callback","ok",roundName)
+ end
+end
+state.faultRecorder={enter=adapterEnter,leave=adapterExit,
+ checkpoint=function(section,step,phase,round)
+  return checkpoint(section,step,phase,round or roundName)
+ end}
+restoreTrace()
+
 local function validateSaved(saved)
  if type(saved)~="table" or saved.schema~="VEXED_INK_PREFS_V5" or type(saved.settings)~="table" then return false end
  local edited=false
@@ -605,7 +705,11 @@ function state.diagnostics()
  local data=oldSnapshot()
  data.auto={enabled=config.autoRun==true,ready=state.ready,loaded=state.loadedParts,
   total=#loadNames,staging=state.moduleError or (state.ready and "Ready" or "Preparing"),
-  lastRound=roundName,save=state.saveStatus,blocked=state.recoveryBlock}
+  lastRound=roundName,save=state.saveStatus,blocked=state.recoveryBlock,
+  trace=state.freezeTrace,previous=state.freezePrevious,
+  suspect=state.freezeSuspect,report=state.freezeReport,
+  lastError=state.freezeLastError,storage=state.traceStorage,
+  liveAdapter=state.liveAdapter}
  return data
 end
 local function clearEngine()
@@ -615,6 +719,7 @@ local function clearEngine()
  pcall(function() running:stop() end)
  -- Intentional unload was not a crash: allow automatic startup next join.
  writeSmall(SAFETY_PATH,"ok")
+ checkpoint("Engine","stop","ok",roundName)
  state.autoStarted=false
 end
 function state.stopAuto()
@@ -641,12 +746,15 @@ local function beginEngine()
  -- A pending crash marker lets the *next* launch fall back to safe mode if Roblox
  -- dies or freezes immediately after starting the optional engine.
  writeSmall(SAFETY_PATH,"pending")
+ checkpoint("Engine","start","enter",roundName)
  state.publish("starting","Starting lightweight round assists · monitored")
  task.defer(function()
   if not state.alive or token~=generation or state.engine or not config.autoRun or not matched then return end
   local ok,instance=pcall(modules.Engine.start,state)
   if not ok or type(instance)~="table" or not instance.running then
    state.moduleError="Native gameplay startup failed"
+   state.freezeLastError="Engine initialization raised an error"
+   checkpoint("Engine","start","error",roundName)
    state.publish("armed","Engine failed to start · protection retained")
    writeSmall(SAFETY_PATH,"ok")
    return
@@ -656,6 +764,7 @@ local function beginEngine()
    return
   end
   state.engine=instance
+  checkpoint("Engine","start","ok",roundName)
   state.autoStarted=true
   state.publish("active","Automatic helpers running · controls follow saved switches")
   task.delay(12,function()
@@ -679,8 +788,12 @@ local function monitor(dt)
  end
  if state.engine and not state.engine.running then
   if state.engine.emergency then
-   state.recoveryBlock=true
-   state.moduleError="Gameplay watchdog stopped the engine · safe hold"
+   -- Do not silently alter saved switches. Stop retrying in this session
+   -- after a watchdog to avoid repeated hangs; the next join starts normally.
+   autoAttempts=3
+   state.moduleError="Gameplay watchdog stopped the engine · see Diagnostics"
+   state.freezeLastError="Engine watchdog detected repeated stalls"
+   checkpoint("Engine","watchdog","error",roundName)
    state.publish("recovering",state.moduleError)
   end
   state.engine=nil
@@ -702,6 +815,12 @@ local function monitor(dt)
 end
 local function loadPart()
  if not state.alive then return end
+ -- If the user has paused everything, or a previous startup froze, do not
+ -- download or compile any components in the lobby.
+ if not config.autoRun then
+  task.delay(2,loadPart)
+  return
+ end
  local nextIndex=moduleIndex+1
  local symbol=loadNames[nextIndex]
  if not symbol then
@@ -714,9 +833,11 @@ local function loadPart()
  local url=moduleRoot..symbol..".lua"
  -- Every source is compiled independently, rather than executing 100 KB in one
  -- scheduler slice. A bad/missing component never starts the gameplay engine.
+ checkpoint("Module_"..symbol,"download","enter","Lobby")
  local fetched,body=pcall(function() return game:HttpGet(url) end)
  if not fetched or type(body)~="string" or #body<100 or #body>32000
    or not body:find("-- Vexed Ink V5 module",1,true) then
+  checkpoint("Module_"..symbol,"download","error","Lobby")
   stageFails+=1
   if stageFails<=2 then
    state.moduleError="Retrying "..symbol.." component"
@@ -727,21 +848,29 @@ local function loadPart()
   end
   return
  end
+ checkpoint("Module_"..symbol,"download","ok","Lobby")
+ checkpoint("Module_"..symbol,"compile","enter","Lobby")
  local ok,chunk=pcall(loadstring,body)
  if not ok or type(chunk)~="function" then
   state.moduleError="Component compilation failed · "..symbol
+  checkpoint("Module_"..symbol,"compile","error","Lobby")
   state.publish("armed",state.moduleError) return
  end
+ checkpoint("Module_"..symbol,"compile","ok","Lobby")
+ checkpoint("Module_"..symbol,"initialize","enter","Lobby")
  local valid,factory=pcall(chunk)
  if not valid or type(factory)~="function" then
   state.moduleError="Component export rejected · "..symbol
+  checkpoint("Module_"..symbol,"initialize","error","Lobby")
   state.publish("armed",state.moduleError) return
  end
  local loaded,module=pcall(factory,modules)
  if not loaded or type(module)~="table" then
   state.moduleError="Component validation failed · "..symbol
+  checkpoint("Module_"..symbol,"initialize","error","Lobby")
   state.publish("armed",state.moduleError) return
  end
+ checkpoint("Module_"..symbol,"initialize","ok","Lobby")
  modules[symbol]=module
  moduleIndex=nextIndex
  state.loadedParts=moduleIndex
@@ -753,10 +882,10 @@ end
 local function checkCrashMarker()
  local marker=readSmall(SAFETY_PATH)
  if marker=="pending" then
-  -- Preserve enabled toggles; inhibit the automatic engine restart just once.
-  -- The player may use Resume in the menu after inspecting the diagnostics.
-  state.recoveryBlock=true
-  state.publish("recovering","Last gameplay start did not complete · automatic safety hold")
+  -- Keep the evidence; a previous interrupted startup is NOT an instruction
+  -- to permanently disable saved features. Start again in monitored stages.
+  state.priorInterrupted=true
+  state.publish("preparing","Previous interrupted startup recorded · auto mode preserved")
  end
 end
 local previousEnable=state.enable
@@ -787,6 +916,7 @@ local function pollAgain()
 end
 task.delay(0.6,pollAgain)
 task.delay(2.2,loadPart)
-state.publish(state.recoveryBlock and "recovering" or "preparing",
- state.recoveryBlock and "Recovered from possible prior freeze · helpers paused" or "Auto ON · preparing optional components")
+state.publish("preparing",
+ state.priorInterrupted and "Last interrupted section recorded · auto mode preserved"
+ or "Auto ON · preparing optional components")
 return state

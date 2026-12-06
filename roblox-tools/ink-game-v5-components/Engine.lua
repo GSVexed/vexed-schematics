@@ -31,7 +31,20 @@ function Engine.start(host)
     local player=Players.LocalPlayer
     if not player then return nil,"Local player unavailable" end
     local config=host.settings
-    -- No disk writes, no background client console transport and no sync JSON encoding.
+    local recorder=type(host.faultRecorder)=="table" and host.faultRecorder or nil
+    local function stage(name,fn)
+        if recorder and recorder.checkpoint then
+            recorder.checkpoint("Engine",name,"enter")
+        end
+        local ok,value=pcall(fn)
+        if recorder and recorder.checkpoint then
+            recorder.checkpoint("Engine",name,ok and "ok" or "error")
+        end
+        if not ok then error("Ink engine constructor "..name.." failed: "..tostring(value),0) end
+        return value
+    end
+    -- No disk writes directly in the hot path. The host recorder batches
+    -- infrequent bounded checkpoints and captures constructor boundaries.
     -- Small bounded in-memory event counts for after-the-fact diagnosis.
     local events,byName={},{}
     local telemetry={enabled=true}
@@ -45,16 +58,16 @@ function Engine.start(host)
     function telemetry:endBoundary() end
     function telemetry:snapshot() end
 
-    local sender=Sender.new(type(getgenv)=="function" and getgenv() or _G,UserInput,game,telemetry)
-    local context=Context.new(World,Rep,Players,player,Http)
-    local qte=QTE.new(sender,telemetry)
-    local cookie=Cookie.new(World,Rep,game:GetService("GuiService"),sender,telemetry)
-    local checks=Checks.new(sender,telemetry)
+    local sender=stage("sender",function() return Sender.new(type(getgenv)=="function" and getgenv() or _G,UserInput,game,telemetry) end)
+    local context=stage("context",function() return Context.new(World,Rep,Players,player,Http) end)
+    local qte=stage("qte",function() return QTE.new(sender,telemetry) end)
+    local cookie=stage("cookie",function() return Cookie.new(World,Rep,game:GetService("GuiService"),sender,telemetry) end)
+    local checks=stage("checks",function() return Checks.new(sender,telemetry) end)
     checks.externalPump=true
-    local assists=Assists.new(World,Rep,sender,telemetry,Actions)
-    local navigation=Navigation.new(World,telemetry)
+    local assists=stage("assists",function() return Assists.new(World,Rep,sender,telemetry,Actions) end)
+    local navigation=stage("navigation",function() return Navigation.new(World,telemetry) end)
     navigation.externalPump=true
-    local glass=Glass.new(World)
+    local glass=stage("glass",function() return Glass.new(World) end)
     local visuals=nil
     local state={running=true,started=os.clock(),mode="idle",round="Lobby",events=events,counts=byName,
         errors={},quarantined={},tickCount=0,lastCost=0,lastFrameMs=0,maxFrameMs=0,maxCycleMs=0,slowCycles=0,peakAdapterMs=0,
@@ -87,7 +100,9 @@ function Engine.start(host)
         local now=os.clock()
         if blocked[name] and now<blocked[name] then return false end
         local before=now
+        if recorder and recorder.enter then recorder.enter(name) end
         local ok,value=pcall(callback,...)
+        if recorder and recorder.leave then recorder.leave(name,ok,os.clock()-before) end
         local elapsed=os.clock()-before
         state.lastCost=elapsed*1000
         state.peakAdapterMs=math.max(state.peakAdapterMs,state.lastCost)
@@ -104,6 +119,7 @@ function Engine.start(host)
             end
         else slowCounts[name]=math.max(0,(slowCounts[name] or 0)-1) end
         if not ok then
+            state.lastAdapterFailure=name
             state.errors[name]=(state.errors[name] or 0)+1
             blocked[name]=os.clock()+math.min(30,2*(state.errors[name]))
             telemetry:record("scheduler","module_failed",{name=name})
@@ -420,6 +436,7 @@ function Engine.start(host)
             maxCycleMs=self.maxCycleMs,slowCycles=self.slowCycles,
             peakAdapterMs=self.peakAdapterMs,lastCostMs=self.lastCost,
             errors=self.errors,quarantined=self.quarantined,
+            lastAdapterFailure=self.lastAdapterFailure,
             events=self.counts,ticks=self.tickCount,input=held.." held key(s)",
             qte={status=clean(qte.status),detected=qte.inputs,passes=qte.passes,
                  failures=qte.failures,busy=qte.busy==true},
