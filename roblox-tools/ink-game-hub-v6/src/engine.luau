@@ -483,6 +483,29 @@ function Engine.start(host,stillCurrent)
         end)
         if ok then telemetry:record("antiidle","idle_gesture",{}) end
     end)
+    -- Prime only the immediately time-critical Red Light adapter when the
+    -- current match begins during engine startup. Other adapters stay lazy.
+    -- This avoids missing an initial TrafficLight packet while retaining the
+    -- old time-sensitive brake behavior and focus-loss cleanup guarantees.
+    local values=World:FindFirstChild("Values")
+    local activeFlag=values and values:FindFirstChild("GameStarted")
+    local gameName=values and values:FindFirstChild("CurrentGame")
+    if config.redlight and activeFlag and activeFlag.Value==true and
+       gameName and type(gameName.Value)=="string" and
+       gameName.Value:find("RedLightGreenLight",1,true) then
+        sender=stage("sender",function()
+            return Sender.new(type(getgenv)=="function" and getgenv() or _G,UserInput,game,telemetry)
+        end)
+        sender.permitted=function()
+            return state.running and host.alive and config.autoRun~=false and not host.menuOpen
+        end
+        loadedAdapters.sender=true
+        state.input=sender
+        assists=stage("assists",function()
+            return Assists.new(World,Rep,sender,telemetry,Actions,recorder)
+        end)
+        loadedAdapters.assists=true
+    end
     subscribe()
     local function indexWork()
         -- No array allocations, no irrelevant world index maintenance.
