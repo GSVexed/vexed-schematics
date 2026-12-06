@@ -368,10 +368,28 @@ function Engine.start(host)
         if now-lastPublish>=1 then
             lastPublish=now
             state.mode=now<pauseUntil and "recovering" or "active"
-            local held=0
-            for _ in pairs(sender.held) do held+=1 end
+            -- The compact match HUD should say what matters now, not only report
+            -- a frame time. All cues come from observed client state and are hints,
+            -- never declarations of a server-accepted result.
+            local hint="Monitoring native round state"
+            if qte.busy then hint="QTE · "..tostring(qte.status or "Reading the prompt")
+            elseif context.round=="Dalgona" then
+                hint=tostring(cookie.status or "Reading cookie").." · "..tostring(assists.status.breathing or "Fear status unknown")
+            elseif context.round=="TugOfWar" then hint=tostring(checks.status.tug or "Watching native checks")
+            elseif context.round=="Pentathlon" then hint=tostring(checks.status.pentathlon or "Watching minigame")
+            elseif context.round=="JumpRope" then hint=tostring(assists.status.balance or "Watching rope balance")
+            elseif context.round=="GlassBridge" then hint=tostring(glass.status or "Classifying replicated panels")
+            elseif context.round=="Mingle" then hint=tostring(navigation.status.mingle or "Reading room occupancy")
+            elseif context.round=="HideAndSeek" then hint=tostring(navigation.status.hns or "Reading live doors")
+            elseif context.round=="RedLightGreenLight" then hint=tostring(assists.status.redlight or "Read the traffic light") end
+            if navigation.threat and context.root then
+                local d=math.floor(navigation.threat.distance+0.5)
+                if context.round~="Dalgona" and context.round~="GlassBridge" then
+                    hint=("Nearby threat %d studs · %s"):format(d,hint)
+                end
+            end
             host.publish(now<pauseUntil and "recovering" or "active",
-                ("%s · %dms frame · %d input(s) held"):format(context.round,math.floor(state.lastFrameMs+0.5),held))
+                (tostring(context.round).." · "..hint):sub(1,112))
         end
     end)
     -- Public in-memory diagnostics; no network or disk transport.
