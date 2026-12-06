@@ -5,8 +5,8 @@ on:
     paths:
       - 'roblox-tools/ink-game-hub-v6/**'
       - 'roblox-tools/ink-game-v6-components/**'
-      - 'roblox-tools/ink-game-autoexec-v6.0.0.lua'
-      - 'roblox-tools/ink-game-hub-v6.0.0.lua'
+      - 'roblox-tools/ink-game-autoexec-v6.1.0.lua'
+      - 'roblox-tools/ink-game-hub-v6.1.0.lua'
       - '.github/workflows/ink-v6-runtime-validate.yml'
   workflow_dispatch:
 permissions:
@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 roblox-tools/ink-game-hub-v6/build.py
-          git diff --exit-code -- roblox-tools/ink-game-v6-components roblox-tools/ink-game-hub-v6.0.0.lua roblox-tools/ink-game-autoexec-v6.0.0.lua
+          git diff --exit-code -- roblox-tools/ink-game-v6-components roblox-tools/ink-game-hub-v6.1.0.lua roblox-tools/ink-game-autoexec-v6.1.0.lua
           pin="$(cat roblox-tools/ink-game-hub-v6/src/COMPONENTS_COMMIT)"
           git fetch --no-tags --depth=1 origin "$pin"
           python3 - <<'PY'
@@ -47,8 +47,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$INK_COMPILE" --null roblox-tools/ink-game-hub-v6.0.0.lua
-          "$INK_COMPILE" --null roblox-tools/ink-game-autoexec-v6.0.0.lua
+          "$INK_COMPILE" --null roblox-tools/ink-game-hub-v6.1.0.lua
+          "$INK_COMPILE" --null roblox-tools/ink-game-autoexec-v6.1.0.lua
           for file in roblox-tools/ink-game-v6-components/*.lua; do "$INK_COMPILE" --null "$file"; done
           python3 roblox-tools/ink-game-hub-v6/tests/run_tests.py --luau "$INK_LUAU"
           python3 roblox-tools/ink-game-hub-v6/tests/compat_tests.py --luau "$INK_LUAU"
