@@ -1,4 +1,4 @@
--- Vexed Ink V6 module Checks / 6.1.0.
+-- Vexed Ink V6 module Checks / 6.3.0.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
@@ -61,7 +61,7 @@ function Checks:recovery(context,enabled,busy)
     self.status.recovery=enabled and "Waiting for recovery check" or "Off"
     local gui=U.find(context.pg,"LunchboxRecoveryCheck")
     if not gui or not U.visible(gui,context.pg) then return end
-    if not enabled or busy or not context.alive then return end
+    if not enabled or busy or not context.alive or context.guard or context.participant==false then return end
     self.sender:reserve("recovery",{"Space"},90,os.clock()+0.12)
     local started,goal,id=gui:GetAttribute("StartsAt"),gui:GetAttribute("GoalAngle"),gui:GetAttribute("CheckId")
     if not U.finite(started) or not U.finite(goal) or not context.serverNow then self.status.recovery="Unsupported check timing" return end
@@ -153,8 +153,8 @@ function Checks:ddakji(context,enabled)
         end
     end
     if value and (value<0 or value>1) then value=nil end
-    local info=value and ("Power %.0f%% · aim slightly off-centre"):format(value*100)
-        or "Aim a little off-centre · favour yellow power"
+    local info=value and ("Power %.0f%% · native aim / throw"):format(value*100)
+        or "Power unavailable · use native meter and aim"
     self.status.ddakjiGuide="Ddakji · "..info
     if not self.ddakjiGui then
         local root=Instance.new("ScreenGui")

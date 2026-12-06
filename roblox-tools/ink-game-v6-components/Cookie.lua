@@ -1,4 +1,4 @@
--- Vexed Ink V6 module Cookie / 6.1.0.
+-- Vexed Ink V6 module Cookie / 6.3.0.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
@@ -31,7 +31,10 @@ end
 function Cookie:fear(context)
     local bar=U.path(context.pg,"DalgonaUI","Breathing","CrackProgressBar")
     local text=U.get(U.find(bar,"ChanceShadow"),"Text")
-    return U.number(text) or (U.get(U.path(bar,"Holder","Fill"),"Size") and bar.Holder.Fill.Size.X.Scale*100) or 0
+    local value=U.number(text)
+    local size=U.get(U.path(bar,"Holder","Fill"),"Size")
+    if not U.finite(value) and size then value=size.X.Scale*100 end
+    return U.finite(value) and value>=0 and value<=100 and value or nil
 end
 function Cookie:discover(context)
     if os.clock()-self.lastScan<0.7 then return end
@@ -53,8 +56,9 @@ function Cookie:discover(context)
     end
 end
 function Cookie:step(context,enabled,menuOpen,qteBusy)
+    if self.destroyed then return end
     if not enabled then self:stop("Off") self.stalls=0 self.blockedCount=nil return end
-    if context.round~="Dalgona" or not context.alive or context.guard then self:stop("Waiting for Dalgona") self.outline=nil self.index:setRoots({}) return end
+    if context.round~="Dalgona" or not context.alive or context.guard or context.participant==false then self:stop("Waiting for Dalgona") self.outline=nil self.index:setRoots({}) return end
     if menuOpen then self:stop("Close menu to trace · Right Ctrl") return end
     if qteBusy then self:stop("Paused for duel") return end
     local playing=U.find(context.player,"PlayingDalgonaCurrently") or context.character and context.character:GetAttribute("HasDalgonaFolders")
@@ -77,8 +81,10 @@ function Cookie:step(context,enabled,menuOpen,qteBusy)
         if not self.seenComplete then self.seenComplete=true self.completed+=1 self.telemetry:record("cookie","native_outline_completed",{shape=outline.Name}) end
         return
     end
-    if self:fear(context)>=18 then self:stop("Breathing before continuing") return end
-    if not self.target or self.target.Parent~=outline or self.target:GetAttribute("Done") then
+    local fear=self:fear(context)
+    if fear and fear>=18 then self:stop("Breathing before continuing") return end
+    if self.target and self.target:GetAttribute("Done") then self.index:remove(self.target) end
+    if not self.target or not self.index:contains(self.target) or self.target:GetAttribute("Done") then
         if self.target then self.lastDone=os.clock() self.stalls=0 end
         self:stop()
         -- Native outline order avoids an O(points) nearest-point search for every click.
@@ -88,7 +94,7 @@ function Cookie:step(context,enabled,menuOpen,qteBusy)
         for _=1,32 do
             local point=order[self.cursor]
             if not point then break end self.cursor+=1
-            if point.Parent~=outline or point:GetAttribute("Done") then self.index:remove(point) continue end
+            if not self.index:contains(point) or point:GetAttribute("Done") then self.index:remove(point) continue end
             local pixel,visible=camera:WorldToScreenPoint(point.Position)
             if visible and pixel.Z>0 then best=point break end
         end
@@ -122,6 +128,6 @@ function Cookie:step(context,enabled,menuOpen,qteBusy)
         self.holding=true self.status=("Tracing %s · %d left"):format(outline.Name:gsub("Outline$",""),remaining)
     end
 end
-function Cookie:Destroy() self.index:Destroy() self:stop() self.outline=nil end
+function Cookie:Destroy() self.destroyed=true self.index:Destroy() self:stop() self.outline=nil end
 return Cookie
 end

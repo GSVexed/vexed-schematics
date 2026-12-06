@@ -1,4 +1,4 @@
--- Vexed Ink V6 module Sender / 6.1.0.
+-- Vexed Ink V6 module Sender / 6.3.0.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
@@ -54,7 +54,7 @@ function Sender:reserve(owner,keys,priority,untilTime)
 end
 function Sender:allowed(owner,key)
     if self.dispatchBusy or not self.running or not self.focused or self.paused or
-      self.input:GetFocusedTextBox() or type(self.permitted)=="function" and not self.permitted() then return false end
+      self.input:GetFocusedTextBox() or type(self.permitted)=="function" and not self.permitted(owner) then return false end
     if self.blockedUntil[key] and self.blockedUntil[key]>os.clock() then return false end
     local lock=self.reservations[key]
     return not lock or lock.untilTime<os.clock() or lock.owner==owner
@@ -119,6 +119,7 @@ function Sender:releaseOwner(owner)
     local keys={}
     for key,row in pairs(self.held) do if row.owner==owner then keys[#keys+1]=key end end
     for _,key in ipairs(keys) do self:release(key) end
+    for key,row in pairs(self.reservations) do if row.owner==owner then self.reservations[key]=nil end end
     if self.mouseOwner==owner then self.mouseOwner=nil end
 end
 function Sender:down(owner,key,lease)

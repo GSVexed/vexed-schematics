@@ -2,14 +2,14 @@
 local k=fixture()
 local fetched={}
 function k.game:HttpGet(url)
- assert(url:find("1b601911e91f730a9655c674e75b5dcf4a1f2fbe",1,true),"Unexpected module pin")
+ assert(url:find(COMPONENTS_PIN,1,true),"Unexpected module pin")
  local name=url:match("/(%w+)%.lua$")
  assert(name and SOURCES[name],"Unexpected gameplay module download")
  fetched[#fetched+1]=name
  return SOURCES[name]
 end
 local state=k:load(AUTOEXEC)
-assert(state and state.version=="6.2.0" and state.settings.autoRun==true,
+assert(state and state.version==RELEASE_VERSION and state.settings.autoRun==true,
  "Playable build must auto-enable helpers without user restoring SAFE")
 assert(state.settings.qte and state.settings.cookie and state.settings.tug,
  "Core assistance feature preferences were removed")
@@ -60,4 +60,4 @@ assert(not k.env.VEXED_INK_V5,"Full unload did not release owned singleton")
 for _,signal in ipairs(k.services.RunService.Heartbeat.handlers) do
  assert(not signal.Connected,"Unloaded hub left a live Heartbeat connection")
 end
-print("PASS: playable v6.2 enables all saved features on demand, avoids six irrelevant subsystems per round, and cleans up fully")
+print("PASS: playable "..RELEASE_VERSION.." enables all saved features on demand, avoids six irrelevant subsystems per round, and cleans up fully")

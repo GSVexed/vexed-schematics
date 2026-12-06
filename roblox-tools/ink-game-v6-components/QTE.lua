@@ -1,4 +1,4 @@
--- Vexed Ink V6 module QTE / 6.1.0.
+-- Vexed Ink V6 module QTE / 6.3.0.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
@@ -23,6 +23,7 @@ function QTE.new(sender,telemetry)
     return setmetatable({sender=sender,telemetry=telemetry,history=U.weak(),attempts=U.weak(),inputs=0,passes=0,failures=0},QTE)
 end
 function QTE:bind(impact)
+    if self.destroyed and impact then return end
     if self.impact==impact then return end
     for _,connection in ipairs(self.connections or {}) do connection:Disconnect() end
     self.impact=impact self.connections={} self.holders=U.weak()
@@ -35,6 +36,7 @@ function QTE:bind(impact)
     self.connections[2]=impact.ChildRemoved:Connect(function(object) self.holders[object]=nil end)
 end
 function QTE:poll(context,enabled)
+    if self.destroyed then return false end
     local impact=U.find(context.pg,"ImpactFrames")
     self.busy=U.find(context.character,"ActiveQTE")~=nil self.status="Waiting for prompt"
     self:bind(impact)
@@ -111,6 +113,6 @@ function QTE:poll(context,enabled)
     end
     return self.busy
 end
-function QTE:Destroy() self:bind(nil) self.sender:releaseOwner("qte") self.attempts={} end
+function QTE:Destroy() self.destroyed=true self:bind(nil) self.sender:releaseOwner("qte") self.attempts={} end
 return QTE
 end

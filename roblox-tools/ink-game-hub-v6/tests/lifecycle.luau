@@ -32,12 +32,10 @@ local paused,pausing=prepared()
 -- V6.2 constructs gameplay adapters only if the round actually needs them.
 -- Enable RLGL for this cancellation test so it yields inside two real adapters.
 pausing.settings.redlight=true
-local nativeWait=paused.env.task.wait
-local yielded=0
-paused.env.task.wait=function(seconds)
- yielded+=1
- if yielded==2 then pausing.disable() end
- return nativeWait(seconds)
+local nativeService=paused.game.GetService
+function paused.game:GetService(name)
+ if name=="VirtualInputManager" then pausing.disable() end
+ return nativeService(self,name)
 end
 paused.round.Value="RedLightGreenLight"
 paused.services.Workspace.Values.GameStarted.Value=true

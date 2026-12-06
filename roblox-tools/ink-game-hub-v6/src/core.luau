@@ -1,7 +1,7 @@
 -- Vexed Ink v4 lightweight SAFE core. No RunService listeners, world indexes or simulated input at startup.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="6.1.0"
+local VERSION="6.3.0"
 local env=type(getgenv)=="function" and getgenv() or _G
 local priorHub=env.VEXED_INK_V4
 if type(priorHub)=="table" and priorHub.alive and type(priorHub.shutdown)=="function" then
@@ -60,12 +60,18 @@ local gui,window,content,summary,button,modeText,tabButtons,hud,statusHud
 local open=false
 local userToggledMenu=false
 local connections={}
+local uiConnections={}
 local rowConnections={}
 local rememberedMouseIcon
 -- The supervisor stages separate small verified components; no 100 KB package URL.
 local function on(signal,fn)
  local c=signal:Connect(fn)
  connections[#connections+1]=c
+ return c
+end
+local function onUI(signal,fn)
+ local c=signal:Connect(fn)
+ uiConnections[#uiConnections+1]=c
  return c
 end
 local function new(class,parent,props)
@@ -251,6 +257,8 @@ local function diagnosticsRows()
  local checks=e.checks or {}
  local auto=d.auto or {}
  local world=e.world or {}
+ local adapterCount=0
+ for _ in pairs(e.adapters or {}) do adapterCount+=1 end
  local errors=0
  for _,v in pairs(e.errors or {}) do if type(v)=="number" then errors+=v end end
  local slowest="None"
@@ -265,6 +273,7 @@ local function diagnosticsRows()
   {"Current state",d.mode or "SAFE"},
   {"Current round",e.round or (state.ready and "Waiting for round" or "Preparing")},
   {"Staged modules",tostring(state.loadedParts or 0).." / 14"},
+  {"Round adapters",tostring(adapterCount).." active"..(e.adapterPending and " · preparing one" or "")},
   {"Auto mode",config.autoRun and "ON" or "PAUSED"},
   {"Settings saved",tostring(state.saveStatus or "Waiting")},
   {"Freeze evidence",tostring(state.freezeReport or "No incident")},
@@ -484,6 +493,8 @@ local function buildUI()
  local actualScale=new("UIScale",window,{Scale=scale})
  local sizePercent
  local function setSize(requested,persist)
+  local liveCamera=game:GetService("Workspace").CurrentCamera
+  viewport=(liveCamera and liveCamera.ViewportSize) or viewport
   local old=scale
   config.uiScale=math.clamp(math.floor(requested*100+0.5)/100,0.62,1.08)
   local maxAvailable=math.min((viewport.X-24)/W,(viewport.Y-24)/H)
@@ -507,18 +518,18 @@ local function buildUI()
  sizePercent.Font=Enum.Font.GothamBold
  local grow=makeButton(window,"SizeUp","+",456,26,26,25,C.surface,C.white,16)
  label(window,"v"..VERSION,{489,28},{61,21},10,C.muted).Font=Enum.Font.GothamBold
- on(shrink.MouseButton1Click,function() setSize(config.uiScale-0.08,true) end)
- on(grow.MouseButton1Click,function() setSize(config.uiScale+0.08,true) end)
+ onUI(shrink.MouseButton1Click,function() setSize(config.uiScale-0.08,true) end)
+ onUI(grow.MouseButton1Click,function() setSize(config.uiScale+0.08,true) end)
  sizePercent.Text=tostring(math.floor(config.uiScale*100+0.5)).."%"
  local close=makeButton(window,"Close","×",526,54,24,24,C.surface,C.white,18)
- on(close.MouseButton1Click,function() state.setMenu(false) end)
+ onUI(close.MouseButton1Click,function() state.setMenu(false) end)
  modeText=label(window,"STARTING",{19,76},{245,18},11,C.mint)
  modeText.Font=Enum.Font.GothamBold
  summary=label(window,"Preparing optional components",{255,76},{297,17},10,C.muted)
  summary.TextXAlignment=Enum.TextXAlignment.Right
  button=makeButton(window,"MasterGameplay","AUTO ON  ·  PAUSE ALL HELPERS",
   18,101,534,39,C.mint,C.base,12)
- on(button.MouseButton1Click,function()
+ onUI(button.MouseButton1Click,function()
   if config.autoRun then state.disable() else state.enable() end
  end)
  local presetNames={"Balanced","Full","Minimal"}
@@ -526,14 +537,14 @@ local function buildUI()
   local w=172
   local p=makeButton(window,"Preset"..name,name:upper(),
    18+(i-1)*181,151,w,33,C.surface,C.white,11)
-  on(p.MouseButton1Click,function()
+  onUI(p.MouseButton1Click,function()
    applyPreset(name)
    drawTab(activeTab)
   end)
  end
  viewButton=makeButton(window,"ViewSwitch","ALL FEATURES  ›",
   18,195,168,29,C.surface,C.mint,11)
- on(viewButton.MouseButton1Click,function()
+ onUI(viewButton.MouseButton1Click,function()
   if activeTab=="Quick" then
    activeTab="All"
    searchText=""
@@ -554,7 +565,7 @@ local function buildUI()
  corners(searchBox,8)
  new("UIPadding",searchBox,{PaddingLeft=UDim.new(0,12)})
  local searchRevision=0
- on(searchBox:GetPropertyChangedSignal("Text"),function()
+ onUI(searchBox:GetPropertyChangedSignal("Text"),function()
   if not state.alive or activeTab=="Quick" then return end
   searchText=tostring(searchBox.Text):sub(1,50)
   searchRevision+=1
@@ -574,7 +585,7 @@ local function buildUI()
   BackgroundTransparency=1,BorderSizePixel=0})
  new("UIListLayout",content,{SortOrder=Enum.SortOrder.LayoutOrder,
   Padding=UDim.new(0,3)})
- label(window,"RIGHT CTRL  /  HIDE    •    END  /  UNLOAD",{19,570},{415,17},10,C.muted)
+ label(window,"RSHIFT / RCTRL  /  HIDE    •    END  /  UNLOAD",{19,570},{415,17},10,C.muted)
  hud=new("Frame",gui,{Name="MatchHUD",AnchorPoint=Vector2.new(0,1),
   Position=UDim2.new(0,18,1,-18),Size=UDim2.fromOffset(370,51),
   BackgroundColor3=C.base,BackgroundTransparency=0.1,
@@ -586,7 +597,7 @@ local function buildUI()
  local grip=makeButton(window,"ResizeGrip","◢",523,564,28,24,C.surface,C.mint,17)
  local resizing=false
  local resizeOrigin,resizeInitial
- on(grip.InputBegan,function(event)
+ onUI(grip.InputBegan,function(event)
   if event.UserInputType==Enum.UserInputType.MouseButton1 then
    resizing=true
    resizeOrigin=event.Position
@@ -595,13 +606,13 @@ local function buildUI()
  end)
  local dragging=false
  local origin,initial
- on(window.InputBegan,function(event)
+ onUI(window.InputBegan,function(event)
   if event.UserInputType==Enum.UserInputType.MouseButton1 and window.Visible
    and event.Position.Y<=window.AbsolutePosition.Y+71*scale then
    dragging=true origin=event.Position initial=window.Position
   end
  end)
- on(Input.InputChanged,function(event)
+ onUI(Input.InputChanged,function(event)
   if event.UserInputType~=Enum.UserInputType.MouseMovement then return end
   if resizing then
    local delta=event.Position-resizeOrigin
@@ -614,7 +625,7 @@ local function buildUI()
    math.clamp(initial.X.Offset+delta.X,4,math.max(4,viewport.X-W*scale-4)),
    math.clamp(initial.Y.Offset+delta.Y,4,math.max(4,viewport.Y-H*scale-4)))
  end)
- on(Input.InputEnded,function(event)
+ onUI(Input.InputEnded,function(event)
   if event.UserInputType==Enum.UserInputType.MouseButton1 then
    dragging=false
    if resizing then resizing=false rememberSettings() end
@@ -622,6 +633,19 @@ local function buildUI()
  end)
  drawTab("Quick")
  state.publish(state.mode,state.message)
+end
+function state.ensureUI()
+ if not state.alive or not gui then return end
+ local parent=player:FindFirstChildOfClass("PlayerGui")
+ if not parent or gui.Parent==parent then return end
+ for _,con in ipairs(uiConnections) do pcall(con.Disconnect,con) end
+ for _,con in ipairs(rowConnections) do pcall(con.Disconnect,con) end
+ uiConnections={} rowConnections={}
+ pcall(gui.Destroy,gui)
+ gui=nil window=nil content=nil hud=nil statusHud=nil
+ summary=nil modeText=nil button=nil viewButton=nil searchBox=nil
+ buildUI()
+ if window then window.Visible=state.menuOpen end
 end
 function state.setMenu(value)
  if not state.alive then return end
@@ -649,6 +673,8 @@ function state.shutdown()
  state.alive=false
  for _,con in ipairs(rowConnections) do pcall(function() con:Disconnect() end) end
  rowConnections={}
+ for _,con in ipairs(uiConnections) do pcall(function() con:Disconnect() end) end
+ uiConnections={}
  for _,con in ipairs(connections) do pcall(function() con:Disconnect() end) end
  connections={}
  if gui then gui:Destroy() gui=nil hud=nil statusHud=nil end
@@ -656,13 +682,13 @@ function state.shutdown()
 end
 on(Input.InputBegan,function(event,processed)
  if not state.alive or processed or Input:GetFocusedTextBox() then return end
- if event.KeyCode==Enum.KeyCode.RightControl then
+ if event.KeyCode==Enum.KeyCode.RightControl or event.KeyCode==Enum.KeyCode.RightShift then
   userToggledMenu=true
   state.setMenu(not open)
  elseif event.KeyCode==Enum.KeyCode.End then state.shutdown() end
 end)
 -- Show the menu at join as previous hubs did. Only lightweight UI is created;
--- the feature engine remains completely unloaded until the user clicks ACTIVATE.
+-- gameplay starts automatically in a live round and follows saved preferences.
 -- Do this once, after PlayerGui becomes ready: no frame polling or world scanning.
 task.defer(function()
  if not state.alive or userToggledMenu then return end

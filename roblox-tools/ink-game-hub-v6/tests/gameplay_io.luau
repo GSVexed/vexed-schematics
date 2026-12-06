@@ -18,11 +18,11 @@ assert(#k.writes==before,"Live round startup, brake transitions or diagnostics c
 local boundaries=0
 for _,row in ipairs(k.encodings or {}) do
  if row.schema=="VEXED_INK_FLIGHT_V1" and row.kind=="boundary" then
-  assert(row.version=="6.1.0" and row.session:match("^ink%-%d+%-%d+$"))
+  assert(row.version==RELEASE_VERSION and row.session:match("^ink%-%d+%-%d+$"))
   boundaries+=1
  end
 end
-assert(boundaries>10,"External recorder did not receive bounded section boundaries")
+assert(boundaries==0,"Playable release emitted synchronous console boundaries during a live round")
 assert(state.engine:diagnostics().runtime.cycles>0)
 state.shutdown()
-print("PASS: live startup and 25 brake transitions produce zero executor file writes and emit external recorder boundaries")
+print("PASS: live startup and 25 brake transitions produce zero executor file writes or console boundary packets")

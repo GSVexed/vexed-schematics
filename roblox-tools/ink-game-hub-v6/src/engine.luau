@@ -48,6 +48,8 @@ function Engine.start(host,stillCurrent)
         end
         if not ok then abort("Ink engine constructor "..name.." failed: "..tostring(value)) end
         staged[#staged+1]=value
+        if not host.alive or config.autoRun==false or
+            type(stillCurrent)=="function" and not stillCurrent() then abort("Ink startup cancelled") end
         return value
     end
     -- No disk writes directly in the hot path. The host recorder batches
@@ -94,7 +96,11 @@ function Engine.start(host,stillCurrent)
     end
     local sender=inertAdapter()
     sender.held={} sender.reservations={} sender.focused=true sender.paused=false
-    local context=stage("context",function() return Context.new(World,Rep,Players,player,Http) end)
+    local context=stage("context",function()
+        local value=Context.new(World,Rep,Players,player,Http)
+        value:poll()
+        return value
+    end)
     local qte,cookie,checks,assists,navigation,glass=
         inertAdapter(),inertAdapter(),inertAdapter(),inertAdapter(),inertAdapter(),inertAdapter()
     local visuals=nil
@@ -107,7 +113,10 @@ function Engine.start(host,stillCurrent)
     local activating=false
     local adapterCooldown={}
     local adapterErrors={}
-    local adapterLastStarted=0
+    local adapterEpoch=0
+    local desired={}
+    local focused=true
+    local pendingFeedback={}
     local adapterSequence={"sender","assists","checks","cookie","qte","navigation","glass"}
     local adapterConstructors={
         sender=function()
@@ -128,13 +137,11 @@ function Engine.start(host,stillCurrent)
         end,
         glass=function() return Glass.new(World) end
     }
-    local function activateOne()
-        if activating or not state.running or not host.alive then return end
+    local function wantedAdapters()
         local r=context.round
         local wanted={}
         local function need(name) wanted[name]=true end
-        -- All original gameplay features remain available. Only the current
-        -- round's relevant implementations are instantiated, once per session.
+        if context:isLobby() or config.autoRun==false then return wanted end
         if r~="RedLightGreenLight" and config.qte then need("qte") end
         if r=="RedLightGreenLight" and config.redlight then need("assists") end
         if r=="Dalgona" then
@@ -144,57 +151,87 @@ function Engine.start(host,stillCurrent)
             if config.balance or config.jump then need("checks") need("assists") end
         elseif r=="Pentathlon" then
             if config.pentathlon or config.ddakjiGuide then need("checks") end
-        elseif r=="TugOfWar" then
-            if config.tug then need("checks") end
-        end
-        if config.recovery then
-            local prompt=U.find(context.pg,"LunchboxRecoveryCheck")
-            if prompt and U.visible(prompt,context.pg) then need("checks") end
-        end
+        elseif r=="TugOfWar" and config.tug then need("checks") end
+        local prompt=config.recovery and U.find(context.pg,"LunchboxRecoveryCheck")
+        if prompt and U.visible(prompt,context.pg) then need("checks") end
         if r=="Mingle" and config.mingle or r=="HideAndSeek" and config.hns or
-            config.threats and (r=="LightsOut" or r=="Dinner" or
-            r=="HideAndSeek" or r=="SkySquidGame" or r=="SquidGame" or r=="Rebel") then
-            need("navigation")
-        end
+            config.threats and ({LightsOut=true,Dinner=true,HideAndSeek=true,
+                SkySquidGame=true,SquidGame=true,Rebel=true})[r] then need("navigation") end
         if r=="GlassBridge" and config.overlays and config.glass>0 then need("glass") end
-        if wanted.qte or wanted.cookie or wanted.checks or wanted.assists then
-            need("sender")
+        if wanted.qte or wanted.cookie or wanted.checks or wanted.assists then need("sender") end
+        return wanted
+    end
+    local function assignAdapter(name,value)
+        if name=="sender" then sender=value state.input=value
+        elseif name=="assists" then assists=value
+        elseif name=="checks" then checks=value
+        elseif name=="cookie" then cookie=value
+        elseif name=="qte" then qte=value
+        elseif name=="navigation" then navigation=value
+        elseif name=="glass" then glass=value end
+    end
+    local function disposeAdapter(name)
+        local value=loadedAdapters[name]
+        loadedAdapters[name]=nil
+        if value then pcall(value.Destroy,value) end
+        assignAdapter(name,inertAdapter())
+    end
+    local function inputPermitted(owner)
+        if not state.running or not host.alive or config.autoRun==false or host.menuOpen then return false end
+        local values=World:FindFirstChild("Values")
+        local active=values and values:FindFirstChild("GameStarted")
+        local current=values and values:FindFirstChild("CurrentGame")
+        if not active or not active.Value or not current or current.Value~=context.rawRound
+            or player.Character~=context.character then return false end
+        if owner and config[owner]==false then return false end
+        return true
+    end
+    local function activateOne()
+        if not state.running or not host.alive then return end
+        desired=wantedAdapters()
+        -- Drop consumers before their input dependency, including their indexes,
+        -- GUI objects and native movement leases. Disabled work cannot resume.
+        for i=#adapterSequence,1,-1 do
+            local name=adapterSequence[i]
+            if loadedAdapters[name] and not desired[name] then disposeAdapter(name) end
         end
+        if activating then return end
         for _,name in ipairs(adapterSequence) do
-            if wanted[name] and not loadedAdapters[name] and
-                os.clock()>=(adapterCooldown[name] or 0) then
+            local needsSender=name=="assists" or name=="checks" or name=="cookie" or name=="qte"
+            if desired[name] and not loadedAdapters[name] and
+                (not needsSender or loadedAdapters.sender) and os.clock()>=(adapterCooldown[name] or 0) then
                 activating=true
-                -- Never construct a heavy adapter inside Heartbeat or a
-                -- high-frequency input callback. One construction at a time.
+                local epoch=adapterEpoch
+                local rawRound=context.rawRound
+                local character=context.character
+                local function current()
+                    local values=World:FindFirstChild("Values")
+                    local active=values and values:FindFirstChild("GameStarted")
+                    local native=values and values:FindFirstChild("CurrentGame")
+                    return state.running and host.alive and config.autoRun~=false and
+                        epoch==adapterEpoch and active and active.Value==true and native and
+                        native.Value==rawRound and player.Character==character and wantedAdapters()[name]==true
+                end
                 task.defer(function()
-                    local finished=false
-                    if state.running and host.alive and config.autoRun~=false then
-                        local ok,value=pcall(adapterConstructors[name])
-                        if ok and type(value)=="table" and state.running and host.alive then
-                            if name=="sender" then
-                                sender=value
-                                sender.permitted=function()
-                                    return state.running and host.alive and config.autoRun~=false
-                                        and not host.menuOpen
-                                end
-                                state.input=sender
-                            elseif name=="assists" then assists=value
-                            elseif name=="checks" then checks=value
-                            elseif name=="cookie" then cookie=value
-                            elseif name=="qte" then qte=value
-                            elseif name=="navigation" then navigation=value
-                            elseif name=="glass" then glass=value end
-                            loadedAdapters[name]=true
-                            adapterCooldown[name]=nil
-                            finished=true
-                        elseif ok and type(value)=="table" and type(value.Destroy)=="function" then
-                            pcall(value.Destroy,value)
+                    local ok,value=false,nil
+                    if current() then ok,value=pcall(adapterConstructors[name]) end
+                    if ok and type(value)=="table" and current() then
+                        assignAdapter(name,value)
+                        loadedAdapters[name]=value
+                        adapterCooldown[name]=nil
+                        if name=="sender" then
+                            sender.permitted=inputPermitted
+                            sender:setFocused(focused and sender.focused~=false)
+                            sender.paused=host.menuOpen or state.inputPaused==true
                         end
-                    end
-                    if not finished and state.running then
-                        adapterErrors[name]=(adapterErrors[name] or 0)+1
-                        adapterCooldown[name]=os.clock()+math.min(60,4*adapterErrors[name])
-                        state.errors[name]=(state.errors[name] or 0)+1
+                    else
+                        if ok and type(value)=="table" and type(value.Destroy)=="function" then pcall(value.Destroy,value) end
+                        if not ok and current() then
+                            adapterErrors[name]=(adapterErrors[name] or 0)+1
+                            adapterCooldown[name]=os.clock()+math.min(60,2*adapterErrors[name])
+                            state.errors[name]=(state.errors[name] or 0)+1
+                            state.lastAdapterFailure=name.." initialization"
+                        end
                     end
                     activating=false
                 end)
@@ -202,18 +239,20 @@ function Engine.start(host,stillCurrent)
             end
         end
     end
-    sender.permitted=function()
-        return state.running and host.alive and config.autoRun~=false and not host.menuOpen
-    end
     local function on(signal,callback)
         if not signal then return end
-        local con=signal:Connect(callback)
+        local ok,con=pcall(signal.Connect,signal,callback)
+        if not ok then
+            state.errors.eventConnect=(state.errors.eventConnect or 0)+1
+            return nil
+        end
         connections[#connections+1]=con
         return con
     end
     local lastContext,lastScheduler,lastAssist,lastChecks,lastCookie,lastQte=-20,-20,-20,-20,-20,-20
-    local lastWorld,lastIndex,lastPrepare,lastCamera,lastPublish=-20,-20,-20,-20,-20
-    local round,match=nil,false
+    local lastWorld,lastIndex,lastPrepare,lastCamera,lastPublish,lastSubscribe=-20,-20,-20,-20,-20,-20
+    local round,match=context.round,not context:isLobby()
+    state.round=round state.character=context.character
     local pauseUntil=0
     local lastFrame=0
     local slowCounts,blocked={},{}
@@ -232,7 +271,9 @@ function Engine.start(host,stillCurrent)
         state.activeAdapter=name
         local before=now
         if recorder and recorder.enter then pcall(recorder.enter,name) end
-        local ok,value=pcall(callback,...)
+        local ok,value=xpcall(callback,function(err)
+            return debug.traceback(tostring(err),2):sub(1,1400)
+        end,...)
         if recorder and recorder.leave then pcall(recorder.leave,name,ok,os.clock()-before) end
         local elapsed=os.clock()-before
         executing[name]=nil
@@ -269,6 +310,7 @@ function Engine.start(host,stillCurrent)
         else slowCounts[name]=math.max(0,(slowCounts[name] or 0)-1) end
         if not ok then
             state.lastAdapterFailure=name
+            state.lastAdapterError=tostring(value):sub(1,1400)
             state.errors[name]=(state.errors[name] or 0)+1
             blocked[name]=os.clock()+math.min(30,2*(state.errors[name]))
             telemetry:record("scheduler","module_failed",{name=name})
@@ -277,7 +319,7 @@ function Engine.start(host,stillCurrent)
         return true,value
     end
     local function release()
-        assists:brake(false)
+        pcall(assists.brake,assists,false)
         for _,owner in ipairs({"qte","cookie","tug","recovery","pentathlon","breathing","balance","jump","antiidle"}) do
             sender:releaseOwner(owner)
         end
@@ -293,36 +335,25 @@ function Engine.start(host,stillCurrent)
         if visuals then visuals:Destroy() visuals=nil end
     end
     local function leaveRound()
+        adapterEpoch+=1
         release()
-        cookie:stop("Idle until match")
-        cookie.outline=nil
-        cookie.index:setRoots({})
-        qte:bind(nil)
-        qte.busy=false
-        assists.red=nil assists.redAt=-10 assists.previousRound=nil
-        checks.index:setRoots({})
-        checks.worldIndex:setRoots({})
-        navigation.index:setRoots({})
-        glass.index:setRoots({})
+        for i=#adapterSequence,1,-1 do disposeAdapter(adapterSequence[i]) end
+        pendingFeedback={}
+        desired={}
+        adapterCooldown={} adapterErrors={}
         dropVisuals()
-        navigation.mingle={}
-        navigation.hns={}
-        glass.rows={}
         state.mode="idle"
     end
     function state:stop()
         if not self.running then return end
         self.running=false
+        self.inputPaused=true
         if runtime then runtime:stop() end
         -- Cleanup must continue even if a game object was destroyed mid-match.
         pcall(leaveRound)
         pcall(dropVisuals)
         for _,con in ipairs(connections) do pcall(function() con:Disconnect() end) end
         connections={}
-        for _,part in ipairs({qte,cookie,checks,assists,navigation,glass}) do
-            pcall(function() part:Destroy() end)
-        end
-        pcall(function() sender:Destroy() end)
         if state.zoomApplied and player.CameraMaxZoomDistance==state.zoomApplied then
             player.CameraMaxZoomDistance=state.zoomBefore
         end
@@ -331,7 +362,7 @@ function Engine.start(host,stillCurrent)
             state.camera.FieldOfView=state.originalFov
         end
         if host.engine==state then host.engine=nil end
-        host.publish("safe",self.emergency or "Gameplay helpers unloaded")
+        if host.alive then host.publish("safe",self.emergency or "Gameplay helpers unloaded") end
     end
     local function cameraWork()
         -- Disabling a camera option restores only our own previously applied change.
@@ -364,6 +395,10 @@ function Engine.start(host,stillCurrent)
         end
         if config.fovEnabled then
             if state.camera~=camera then
+                if state.camera and state.appliedFov and state.camera.Parent and
+                    math.abs(state.camera.FieldOfView-state.appliedFov)<0.05 then
+                    state.camera.FieldOfView=state.originalFov
+                end
                 state.camera=camera
                 state.originalFov=camera.FieldOfView
                 state.appliedFov=nil
@@ -375,73 +410,55 @@ function Engine.start(host,stillCurrent)
         end
     end
     local subscribed={}
-    local characterRemoteRoot=nil
-    local characterConnections={}
     local function subscribe()
-        local liveCharacterRoot=U.find(player.Character,"Remotes")
-        if liveCharacterRoot~=characterRemoteRoot then
-            -- Do not retain long-lived callbacks or dead character models
-            -- across respawns during a long Ink session.
-            for remote,con in pairs(characterConnections) do
-                pcall(function() con:Disconnect() end)
-                subscribed[remote]=nil
-                local i=table.find(connections,con)
-                if i then table.remove(connections,i) end
-            end
-            characterConnections={}
-            characterRemoteRoot=liveCharacterRoot
-        end
+        local live={}
         local sharedRoot=U.find(Rep,"Remotes")
-        local roots={}
-        if sharedRoot then roots[#roots+1]=sharedRoot end
-        if liveCharacterRoot and liveCharacterRoot~=sharedRoot then
-            roots[#roots+1]=liveCharacterRoot
-        end
-        for _,root in ipairs(roots) do
+        local characterRoot=U.find(player.Character,"Remotes")
+        for _,root in pairs({shared=sharedRoot,character=characterRoot}) do
             for _,name in ipairs({"Effects","EffectsUnreliable","LunchboxRecovery","JumpRopeRating"}) do
                 local remote=U.find(root,name)
-                if remote and not subscribed[remote] then
-                    local signal=U.get(remote,"OnClientEvent")
-                    if signal then
-                        subscribed[remote]=true
-                        local connection=on(signal,function(packet)
-                            if not state.running or not host.alive or type(packet)~="table" then return end
-                            local r=state.round
-                            -- Dispatch only native feedback relevant to the
-                            -- active round and requested feature, not four
-                            -- unrelated adapters for every replicated effect.
-                            if name=="LunchboxRecovery" then
-                                if config.recovery then
-                                    call("feedback",function() checks:feedback(name,packet) end)
-                                end
-                            elseif name=="JumpRopeRating" then
-                                if r=="JumpRope" and (config.balance or config.jump) then
-                                    call("feedback",function() checks:feedback(name,packet) end)
-                                end
-                            elseif packet.EffectName=="TrafficLight" then
-                                if r=="RedLightGreenLight" and config.redlight then
-                                    call("feedback",function() assists:effect(packet) end)
-                                end
-                            elseif packet.EffectName=="MingleGUI" then
-                                if r=="Mingle" and config.mingle then
-                                    call("feedback",function() navigation:effect(packet) end)
-                                end
-                            elseif packet.EffectName=="GlassShatter" then
-                                if r=="GlassBridge" and config.glass>0 then
-                                    call("feedback",function() glass:effect(packet) end)
-                                end
-                            elseif r=="JumpRope" and (config.balance or config.jump) then
-                                -- Rope references arrive through Effects.
-                                if typeof(packet.Rope)=="Instance" then
-                                    call("feedback",function() assists:effect(packet) end)
-                                end
-                            end
-                        end)
-                        if root==liveCharacterRoot and connection then
-                            characterConnections[remote]=connection
-                        end
-                    end
-                end
+                if not remote then continue end
+                live[remote]=true
+                if subscribed[remote] then continue end
+                local signal=U.get(remote,"OnClientEvent")
+                if not signal then continue end
+                local connection=on(signal,function(packet)
+                    if not state.running or not host.alive or type(packet)~="table" then return end
+                    local key
+                    if name=="Effects" or name=="EffectsUnreliable" then key=packet.EffectName else key=name end
+                    local target=key=="TrafficLight" and "assists" or key=="MingleGUI" and "navigation" or
+                        key=="GlassShatter" and "glass" or (key=="LunchboxRecovery" or key=="JumpRopeRating") and "checks"
+                    if not target and typeof(packet.Rope)=="Instance" then key="Rope" target="assists" end
+                    if not target then return end
+                    -- Coalesce known fields only. Event storms never execute an
+                    -- adapter or retain arbitrary server payloads in the signal.
+                    pendingFeedback[key]={target=target,name=name,round=state.round,
+                        character=player.Character,at=os.clock(),packet={EffectName=packet.EffectName,
+                        RedLight=packet.RedLight,GreenLight=packet.GreenLight,Over=packet.Over,Setup=packet.Setup,
+                        Rope=packet.Rope,RoomAmountRequired=packet.RoomAmountRequired,CountdownTime=packet.CountdownTime,
+                        GlassPart=packet.GlassPart,Action=packet.Action,Success=packet.Success}}
+                end)
+                subscribed[remote]=connection
+            end
+        end
+        for remote,connection in pairs(subscribed) do
+            if not live[remote] then
+                pcall(connection.Disconnect,connection)
+                local i=table.find(connections,connection)
+                if i then table.remove(connections,i) end
+                subscribed[remote]=nil
+            end
+        end
+    end
+    local function feedbackWork()
+        for key,row in pairs(pendingFeedback) do
+            if row.round~=state.round or row.character~=context.character or os.clock()-row.at>2 then
+                pendingFeedback[key]=nil
+            elseif loadedAdapters[row.target] and desired[row.target] then
+                pendingFeedback[key]=nil
+                local value=loadedAdapters[row.target]
+                if row.target=="checks" then call("feedback",value.feedback,value,row.name,row.packet)
+                else call("feedback",value.effect,value,row.packet) end
             end
         end
     end
@@ -465,11 +482,12 @@ function Engine.start(host,stillCurrent)
         if needsPointerOwnership() then sender:observe(event,"end") end
     end)
     on(UserInput.WindowFocusReleased,function()
+        focused=false
         sender:setFocused(false)
         cookie:stop("Unfocused")
         assists:brake(false)
     end)
-    on(UserInput.WindowFocused,function() sender:setFocused(true) end)
+    on(UserInput.WindowFocused,function() focused=true sender:setFocused(true) end)
     on(player.Idled,function()
         if not state.running or not host.alive or not config.antiidle or not sender.focused
           or host.menuOpen or UserInput:GetFocusedTextBox() or qte.busy or cookie.holding then return end
@@ -483,29 +501,6 @@ function Engine.start(host,stillCurrent)
         end)
         if ok then telemetry:record("antiidle","idle_gesture",{}) end
     end)
-    -- Prime only the immediately time-critical Red Light adapter when the
-    -- current match begins during engine startup. Other adapters stay lazy.
-    -- This avoids missing an initial TrafficLight packet while retaining the
-    -- old time-sensitive brake behavior and focus-loss cleanup guarantees.
-    local values=World:FindFirstChild("Values")
-    local activeFlag=values and values:FindFirstChild("GameStarted")
-    local gameName=values and values:FindFirstChild("CurrentGame")
-    if config.redlight and activeFlag and activeFlag.Value==true and
-       gameName and type(gameName.Value)=="string" and
-       gameName.Value:find("RedLightGreenLight",1,true) then
-        sender=stage("sender",function()
-            return Sender.new(type(getgenv)=="function" and getgenv() or _G,UserInput,game,telemetry)
-        end)
-        sender.permitted=function()
-            return state.running and host.alive and config.autoRun~=false and not host.menuOpen
-        end
-        loadedAdapters.sender=true
-        state.input=sender
-        assists=stage("assists",function()
-            return Assists.new(World,Rep,sender,telemetry,Actions,recorder)
-        end)
-        loadedAdapters.assists=true
-    end
     subscribe()
     local function indexWork()
         -- No array allocations, no irrelevant world index maintenance.
@@ -576,14 +571,16 @@ function Engine.start(host,stillCurrent)
         end
         if not state.running or not host.alive then return end
         local isMatch=context.started==true and context.round~="" and context.round~="Lobby"
-        if isMatch~=match or (isMatch and round~=context.round) then
+        if isMatch~=match or (isMatch and round~=context.round) or state.character~=context.character then
             leaveRound()
             match=isMatch
             round=isMatch and context.round or "Lobby"
             if match then state.mode="active" subscribe() end
         end
         state.round=round or "Lobby"
-        if match then activateOne() end
+        state.character=context.character
+        if now-lastSubscribe>=0.55 then lastSubscribe=now subscribe() end
+        if match then activateOne() feedbackWork() end
         runtime.interval=not match and 0.45 or round=="RedLightGreenLight" and 1/30 or 1/40
         -- All gameplay subsystems stay idle in the lobby, including ESP creation.
         if not match then
@@ -603,7 +600,7 @@ function Engine.start(host,stillCurrent)
             sender.paused=false
             -- Fast native checks take priority; lower-priority work is shed when
             -- this tick has already spent the configured CPU budget.
-            if not lightRound and config.qte and now-lastQte>=1/40 then
+            if loadedAdapters.qte and not lightRound and config.qte and now-lastQte>=1/40 then
                 lastQte=now
                 call("qte",qte.poll,qte,context,true)
             elseif not config.qte and qte.busy then
@@ -614,7 +611,7 @@ function Engine.start(host,stillCurrent)
                 sender:releaseOwner("qte")
             end
             if context.round=="Dalgona" then
-                if now-lastCookie>=1/30 and budgetAvailable() then
+                if loadedAdapters.cookie and now-lastCookie>=1/30 and budgetAvailable() then
                     lastCookie=now
                     call("cookie",cookie.step,cookie,context,config.cookie,false,qte.busy)
                 end
@@ -627,14 +624,14 @@ function Engine.start(host,stillCurrent)
                or context.round=="Pentathlon" and (config.pentathlon or config.ddakjiGuide)
                or context.round=="JumpRope" and config.balance)
               or recoveryGUI and U.visible(recoveryGUI,context.pg)
-            if needsChecks and now-lastChecks>=1/30 and budgetAvailable() then
+            if loadedAdapters.checks and needsChecks and now-lastChecks>=1/30 and budgetAvailable() then
                 lastChecks=now
                 call("checks",checks.step,checks,context,config,qte.busy,false)
             end
             local needsAssists=assists.braking or context.round=="RedLightGreenLight" and config.redlight
                or context.round=="Dalgona" and config.breathing
                or context.round=="JumpRope" and (config.balance or config.jump)
-            if needsAssists and now-lastAssist>=1/30 and budgetAvailable() then
+            if loadedAdapters.assists and needsAssists and now-lastAssist>=1/30 and budgetAvailable() then
                 lastAssist=now
                 call("assists",assists.step,assists,context,config,qte.busy,cookie,checks)
             end
@@ -732,11 +729,13 @@ function Engine.start(host,stillCurrent)
             peakAdapterMs=self.peakAdapterMs,lastCostMs=self.lastCost,
             errors=self.errors,quarantined=self.quarantined,
             adapterProfile=adapterProfile,
-            adapters=table.clone(loadedAdapters),adapterFailures=table.clone(adapterErrors),
+            adapters=(function() local keys={} for k in pairs(loadedAdapters) do keys[k]=true end return keys end)(),
+            adapterPending=activating,adapterFailures=table.clone(adapterErrors),
             runtime=runtime:diagnostics(),activeAdapter=self.activeAdapter,
             stalledAdapter=self.stalledAdapter,
             lightweightRound=self.lightweightRound==true,
             lastAdapterFailure=self.lastAdapterFailure,
+            lastAdapterError=self.lastAdapterError,
             events=self.counts,ticks=self.tickCount,input=held.." held key(s)",
             qte={status=clean(qte.status),detected=qte.inputs,passes=qte.passes,
                  failures=qte.failures,busy=qte.busy==true},

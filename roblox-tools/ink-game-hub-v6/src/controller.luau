@@ -1,7 +1,7 @@
 -- VEXED / INK 5 automatic supervisor. Imported at the end of SAFE UI source.
 -- One slow Heartbeat monitor and bounded staggered module loading. No all-at-once
 -- compilation or gameplay input in the lobby. No user ACTIVATE action.
-local VERSION_COMPONENT="6.1.0"
+local VERSION_COMPONENT="6.3.0"
 local SETTINGS_PATH="VEXED_INK_SETTINGS_V5.json"
 local SAFETY_PATH="VEXED_INK_V5_LAST_START.flag"
 local TRACE_PATH="VEXED_INK_V5_TRACE.txt"
@@ -82,7 +82,8 @@ local function emitFlightBoot(phase)
   pcall(print,"[VEXED INK FLIGHT] "..encoded)
  end
 end
-emitFlightBoot("startup")
+local ENABLE_CONSOLE_TELEMETRY=false
+if ENABLE_CONSOLE_TELEMETRY then emitFlightBoot("startup") end
 local function playingNow()
  local values=World:FindFirstChild("Values")
  local started=values and values:FindFirstChild("GameStarted")
@@ -90,6 +91,7 @@ local function playingNow()
  return started and started.Value==true and current and current.Value~="" and current.Value~="Lobby"
 end
 local function externalBoundary(item)
+ if not ENABLE_CONSOLE_TELEMETRY then return end
  local key=item.section.."/"..item.step
  local serial=boundaries[key]
  if item.phase=="enter" or not serial then boundarySerial+=1 serial=boundarySerial end
@@ -355,8 +357,12 @@ local function beginEngine()
  autoAttempts+=1
  startingEngine=true
  local token=generation
+ local startingRound=roundName
+ local startingCharacter=player.Character
  local function current()
-  return state.alive and token==generation and config.autoRun and matched and not state.engine
+  local playing,currentRound=nativeRound()
+  return state.alive and token==generation and config.autoRun and playing and currentRound==startingRound
+   and player.Character==startingCharacter and not state.engine
  end
  -- A pending crash marker lets the *next* launch fall back to safe mode if Roblox
  -- dies or freezes immediately after starting the optional engine.
@@ -392,6 +398,7 @@ local function beginEngine()
 end
 local function monitor(dt)
  if not state.alive then return end
+ if type(state.ensureUI)=="function" then pcall(state.ensureUI) end
  local now=os.clock()
  if now-lastPoll<0.55 then return end
  lastPoll=now
@@ -430,7 +437,15 @@ local function monitor(dt)
  end
  if state.ready and not state.engine then beginEngine() end
 end
-local function loadPart()
+local loadPart
+local function retryPart(symbol,phase)
+ checkpoint("Module_"..symbol,phase,"error","Lobby")
+ stageFails+=1
+ state.moduleError="Unable to "..phase.." "..symbol.." · retry "..stageFails
+ state.publish("preparing",state.moduleError)
+ if state.alive then task.delay(math.min(30,2^math.min(stageFails,5)),loadPart) end
+end
+loadPart=function()
  if not state.alive then return end
  -- If the user has paused everything, or a previous startup froze, do not
  -- download or compile any components in the lobby.
@@ -458,15 +473,7 @@ local function loadPart()
  if not config.autoRun then task.delay(0.6,loadPart) return end
  if not fetched or type(body)~="string" or #body<100 or #body>32000
    or not body:find("-- Vexed Ink V6 module",1,true) then
-  checkpoint("Module_"..symbol,"download","error","Lobby")
-  stageFails+=1
-  if stageFails<=2 then
-   state.moduleError="Retrying "..symbol.." component"
-   task.delay(3*stageFails,loadPart)
-  else
-   state.moduleError="Unable to load "..symbol.." · safe recovery"
-   state.publish("armed",state.moduleError)
-  end
+  retryPart(symbol,"download")
   return
  end
  checkpoint("Module_"..symbol,"download","ok","Lobby")
@@ -475,23 +482,21 @@ local function loadPart()
  if not state.alive then return end
  if not config.autoRun then task.delay(0.6,loadPart) return end
  if not ok or type(chunk)~="function" then
-  state.moduleError="Component compilation failed · "..symbol
-  checkpoint("Module_"..symbol,"compile","error","Lobby")
-  state.publish("armed",state.moduleError) return
+  retryPart(symbol,"compile") return
  end
  checkpoint("Module_"..symbol,"compile","ok","Lobby")
  checkpoint("Module_"..symbol,"initialize","enter","Lobby")
  local valid,factory=pcall(chunk)
+ if not state.alive then return end
+ if not config.autoRun then task.delay(0.6,loadPart) return end
  if not valid or type(factory)~="function" then
-  state.moduleError="Component export rejected · "..symbol
-  checkpoint("Module_"..symbol,"initialize","error","Lobby")
-  state.publish("armed",state.moduleError) return
+  retryPart(symbol,"initialize") return
  end
  local loaded,module=pcall(factory,modules)
+ if not state.alive then return end
+ if not config.autoRun then task.delay(0.6,loadPart) return end
  if not loaded or type(module)~="table" then
-  state.moduleError="Component validation failed · "..symbol
-  checkpoint("Module_"..symbol,"initialize","error","Lobby")
-  state.publish("armed",state.moduleError) return
+  retryPart(symbol,"initialize") return
  end
  checkpoint("Module_"..symbol,"initialize","ok","Lobby")
  modules[symbol]=module
@@ -543,4 +548,37 @@ task.delay(2.2,loadPart)
 state.publish("preparing",
  state.priorInterrupted and "Last interrupted section recorded · auto mode preserved"
  or "Auto ON · preparing optional components")
+-- One small independent telemetry task. Never run console/disk transport from
+-- Heartbeat, event handlers, native input dispatch, or adapter constructors.
+-- A stalled producer is explicit missing coverage, not a claimed culprit.
+local pulseSequence=0
+local pulseEnabled=true
+local function incidentPulse()
+ if not state.alive or not pulseEnabled then return end
+ pulseSequence+=1
+ local gameplay
+ if state.engine and state.engine.running then
+  local ok,value=pcall(state.engine.diagnostics,state.engine)
+  if ok then gameplay=value end
+ end
+ local packet={schema="VEXED_INK_FLIGHT_V1",universe=7008097940,version=VERSION_COMPONENT,
+  kind="pulse",session=session,clock=os.clock(),at=os.time(),sequence=pulseSequence,
+  round=roundName,mode=state.mode,active=state.liveAdapter,trace=state.freezeTrace,
+  worker=gameplay and gameplay.runtime or nil,adapters=gameplay and gameplay.adapters or {},
+  error=gameplay and gameplay.lastAdapterError or nil,
+  moduleCommit=moduleCommit,coverage="sampled_1Hz_not_instruction_trace"}
+ local ok,encoded=pcall(Http.JSONEncode,Http,packet)
+ if ok and type(encoded)=="string" and #encoded<=4096 then
+  local before=os.clock()
+  local sent=pcall(print,"[VEXED INK FLIGHT] "..encoded)
+  if not sent or os.clock()-before>0.05 then
+   pulseEnabled=false
+   state.incidentTelemetry="Transport stopped · slow or failed console call"
+   return
+  end
+ end
+ if state.alive then task.delay(1,incidentPulse) end
+end
+state.incidentTelemetry="Independent sampled activity · 1 Hz"
+task.delay(1,incidentPulse)
 return state

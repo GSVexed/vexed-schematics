@@ -1,4 +1,4 @@
--- Vexed Ink V6 module Index / 6.1.0.
+-- Vexed Ink V6 module Index / 6.3.0.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
@@ -53,11 +53,13 @@ function Index:inspect(object)
     end
 end
 function Index:enqueue(object)
+    if self.destroyed then return end
     if self.queued[object] or self.visited[object] then return end
-    if self.last-self.first>=4096 then self.rescan=true return end
+    if self.last-self.first+1>=4096 then self.rescan=true return end
     self.last+=1 self.pending[self.last]=object self.queued[object]=true self.complete=false
 end
 function Index:setRoots(roots)
+    if self.destroyed then return false end
     local same=#roots==#self.roots
     if same then for i,root in ipairs(roots) do if root~=self.roots[i] then same=false break end end end
     if same then return false end
@@ -65,21 +67,25 @@ function Index:setRoots(roots)
     self.connections={} self.roots=table.clone(roots) self.rootSet={}
     self.items={} self.order={} self.slots={} self.count=0 self.visited=U.weak() self.queued=U.weak()
     self.pending={} self.first=1 self.last=0 self.stack={} self.capped=false self.rescan=false self.generation+=1 self.revision=(self.revision or 0)+1 self.compact=nil
+    local generation=self.generation
     for _,root in ipairs(roots) do
         self.rootSet[root]=true
         self.connections[#self.connections+1]=root.DescendantAdded:Connect(function(object)
             -- Event handlers must never call user-defined predicates or walk
             -- child hierarchies. Roblox may stream thousands of instances in
             -- one burst; all matching is done by the next budgeted step.
-            if self.rootSet[root] then self:enqueue(object) end
+            if generation==self.generation and self.rootSet[root] then self:enqueue(object) end
         end)
-        self.connections[#self.connections+1]=root.DescendantRemoving:Connect(function(object) self:remove(object) end)
+        self.connections[#self.connections+1]=root.DescendantRemoving:Connect(function(object)
+            if generation==self.generation then self:remove(object) end
+        end)
         self:enqueue(root)
     end
     self.complete=#roots==0
     return true
 end
 function Index:step(maxWork,budget)
+    if self.destroyed then return 0 end
     local started=os.clock()
     self.work=0
     while self.work<(maxWork or 64) and (self.work==0 or os.clock()-started<(budget or 0.0005)) do
@@ -113,6 +119,6 @@ function Index:step(maxWork,budget)
     self.totalWork+=self.work self.maxWork=math.max(self.maxWork,self.work)
     return self.work
 end
-function Index:Destroy() self:setRoots({}) end
+function Index:Destroy() self:setRoots({}) self.destroyed=true end
 return Index
 end

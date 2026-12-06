@@ -1,4 +1,4 @@
--- Vexed Ink V6 module Assists / 6.1.0.
+-- Vexed Ink V6 module Assists / 6.3.0.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
@@ -142,7 +142,7 @@ function Assists:step(context,config,qteBusy,cookie,checks)
             elseif green and indicator.Image==green.Image then self.red=false self.redAt=os.clock() end
         end
     end
-    local stop=config.redlight and context.round=="RedLightGreenLight" and context.alive and context.started and self.red==true and os.clock()-self.redAt<12
+    local stop=config.redlight and context.round=="RedLightGreenLight" and context.alive and not context.guard and context.participant~=false and context.started and self.red==true and os.clock()-self.redAt<12
     self:brake(stop,context.humanoid)
     if stop then
         local velocity=context.root and context.root.AssemblyLinearVelocity
@@ -153,11 +153,15 @@ function Assists:step(context,config,qteBusy,cookie,checks)
             self.status.redlight="Red · native movement control unavailable"
         end
     end
-    if not context.alive or qteBusy then return end
+    if not context.alive or context.guard or context.participant==false or qteBusy then return end
     if context.round=="Dalgona" and config.breathing then
         local breathing=U.path(context.pg,"DalgonaUI","Breathing")
         if breathing and U.visible(breathing,context.pg) then
             local fear=cookie:fear(context)
+            if not U.finite(fear) then
+                self.status.breathing="Fear value unavailable · use native meter"
+                return
+            end
             if self.lastFear and fear<self.lastFear-2 then self.lastBreath=os.clock() self.breathPending=nil end
             self.lastFear=fear
             local since=math.max(self.lastBreath,self.manualBreath or -10,self.breathPending or -10)
