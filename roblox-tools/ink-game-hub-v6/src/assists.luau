@@ -18,11 +18,28 @@ end
 -- continuously at 30 Hz. The prior high-priority CAS input sink was a
 -- plausible source of the user's Red Light freeze, not a confirmed cause.
 function Assists:brake(value,humanoid)
-    if value and self.destroyed then return false end
+    -- A native call may still be in flight when focus/unload requests release.
+    -- Serialize transitions; cancellation is observed before any further native action.
+    if not value then self.brakeGeneration=(self.brakeGeneration or 0)+1 end
+    local generation=self.brakeGeneration or 0
+    if value and self.brakeMoving then return false end
+    if self.brakeBusy then
+        if not value then self.brakeCancelled=true end
+        return false
+    end
+    local function permitted()
+        if generation~=(self.brakeGeneration or 0) or self.destroyed or self.brakeCancelled
+            or self.sender.running==false or self.sender.paused or self.sender.focused==false then return false end
+        if type(self.sender.permitted)~="function" then return true end
+        local ok,allowed=pcall(self.sender.permitted,"redlight")
+        return ok and allowed==true
+    end
+    if value and not permitted() then return false end
     if value and (not humanoid or U.get(humanoid,"Health")==nil or humanoid.Health<=0) then value=false end
     if self.braking and humanoid and self.brakeHumanoid~=humanoid then
         self:brake(false)
         if self.braking then return false end
+        generation=self.brakeGeneration or 0
     end
     if value and self.releasePending then return false end
     if self.braking==value then return self.braking end
@@ -34,35 +51,64 @@ function Assists:brake(value,humanoid)
     end
     local function native(step,fn)
         mark(step,"enter")
-        local ok=pcall(fn)
+        local ok,reason=pcall(fn)
+        if not ok then
+            local failure={call="RedLightBrake:"..step,error=tostring(reason):sub(1,700),at=os.clock()}
+            self.lastNativeFailure=failure
+            if self.telemetry and type(self.telemetry.nativeFailure)=="function" then
+                pcall(self.telemetry.nativeFailure,self.telemetry,failure)
+            end
+        end
         mark(step,ok and "ok" or "error")
-        return ok
+        return ok,reason
     end
     if value then
-        local speed=U.get(humanoid,"WalkSpeed")
+        local readOK,speed=native("WalkSpeed_read",function() return humanoid.WalkSpeed end)
+        if not readOK then
+            self.status.redlight="Native speed unavailable · see Diagnostics"
+            return false
+        end
+        if not permitted() then return false end
         if not U.finite(speed) or speed<=0 then
             self.status.redlight="Native movement already stopped · no override"
             return false
         end
-        mark("engage","enter")
-        local speedOK=native("WalkSpeed_zero",function() humanoid.WalkSpeed=0 end)
-        if not speedOK then
-            mark("engage","error")
-            self.status.redlight="Brake speed latch failed · native movement retained"
-            return false
-        end
+        self.brakeBusy=true
+        self.brakeCancelled=false
+        -- Own the restoration value before crossing a native boundary, including
+        -- backends that mutate a property and then report an error.
         self.brakeHumanoid=humanoid
         self.originalSpeed=speed
         self.braking=true
+        mark("engage","enter")
+        local speedOK=native("WalkSpeed_zero",function() humanoid.WalkSpeed=0 end)
+        if not speedOK then
+            self.brakeBusy=false
+            self:brake(false)
+            mark("engage","error")
+            self.status.redlight=self.braking and "Movement restore pending · see Diagnostics"
+                or "Brake speed latch failed · native movement retained"
+            return false
+        end
+        if not permitted() then
+            self.brakeBusy=false
+            self:brake(false)
+            return false
+        end
+        -- A suspended Move must not delay releasing the independent speed lease.
+        -- Its generation cannot engage again once release/focus/unload cancels it.
+        self.brakeBusy=false
+        self.brakeMoving=true
         local moveOK=native("Humanoid_Move_zero",function() humanoid:Move(Vector3.zero,false) end)
+        self.brakeMoving=false
         if not moveOK then
             self:brake(false)
             mark("engage","error")
-            self.status.redlight="Brake movement clear failed · native movement retained"
+            self.status.redlight=self.braking and "Movement restore pending · see Diagnostics"
+                or "Brake movement clear failed · native movement retained"
             return false
         end
-        if self.destroyed or self.sender.running==false or self.sender.paused or
-          self.sender.focused==false or type(self.sender.permitted)=="function" and not self.sender.permitted() then
+        if not permitted() then
             self:brake(false)
             return false
         end
@@ -73,11 +119,17 @@ function Assists:brake(value,humanoid)
     local previous=self.brakeHumanoid
     local restore=self.originalSpeed
     if self.releasePending and os.clock()<(self.releaseRetryAt or 0) then return false end
+    self.brakeBusy=true
     if not self.releasePending then mark("release","enter") end
     local ok=true
-    if previous and previous.Parent and U.get(previous,"WalkSpeed")==0 and U.finite(restore) then
-        ok=native("WalkSpeed_restore",function() previous.WalkSpeed=restore end)
+    if previous and U.get(previous,"Parent") and U.finite(restore) then
+        local readOK,current=native("WalkSpeed_release_read",function() return previous.WalkSpeed end)
+        ok=readOK
+        if readOK and current==0 then
+            ok=native("WalkSpeed_restore",function() previous.WalkSpeed=restore end)
+        end
     end
+    self.brakeBusy=false
     if not ok then
         local first=not self.releasePending
         self.releasePending=true
@@ -100,6 +152,7 @@ function Assists:brake(value,humanoid)
     self.releasePending=nil
     self.releaseAttempts=nil
     self.releaseRetryAt=nil
+    self.brakeCancelled=nil
     mark("release","ok")
     self.telemetry:record("redlight","local_brake_released",{})
     return false

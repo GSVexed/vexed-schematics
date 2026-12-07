@@ -1,7 +1,7 @@
 -- Vexed Ink v4 lightweight SAFE core. No RunService listeners, world indexes or simulated input at startup.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="6.3.1"
+local VERSION="6.3.2"
 local env=type(getgenv)=="function" and getgenv() or _G
 local priorHub=env.VEXED_INK_V4
 if type(priorHub)=="table" and priorHub.alive and type(priorHub.shutdown)=="function" then
@@ -278,9 +278,12 @@ local function diagnosticsRows()
   {"Settings saved",tostring(state.saveStatus or "Waiting")},
   {"Freeze evidence",tostring(state.freezeReport or "No incident")},
   {"Last error",tostring(state.freezeLastError or "None")},
-  {"Current component",tostring(state.liveAdapter or "None")},
+  {"Executing helper",tostring(e.activeAdapter or "idle")},
   {"Trace storage",tostring(state.traceStorage or "Not checked")},
-  {"Last suspect",tostring(state.freezeSuspect or "None")},
+  {"Activity recorder",state.incidentProducer and
+   (tostring(state.incidentProducer.status).." · "..tostring(state.incidentProducer.reason or "1 Hz")..
+    " · "..tostring(state.incidentProducer.journal)) or "Starting"},
+  {"Last trace section",tostring(state.freezeSuspect or "None")},
   {"Frame peak",tostring(math.floor((e.maxFrameMs or 0)+0.5)).." ms"},
   {"Scheduler",tostring(e.ticks or 0).." ticks · "..tostring(e.slowCycles or 0).." slow"},
   {"Worker recovery",tostring(e.runtime and e.runtime.skipped or 0).." overlaps suppressed · "..
@@ -701,5 +704,5 @@ task.defer(function()
   warn("[VEXED INK V4] Menu startup failed: "..tostring(err):sub(1,120))
  end
 end)
-print("[VEXED INK V5] Menu ready · automatic supervisor stages small modules and preserves user settings.")
+pcall(print,"[VEXED INK V5] Menu ready · automatic supervisor stages small modules and preserves user settings.")
 -- V5_CONTROLLER_FOLLOWS

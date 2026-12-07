@@ -5,8 +5,8 @@ on:
     paths:
       - 'roblox-tools/ink-game-hub-v6/**'
       - 'roblox-tools/ink-game-v6-components/**'
-      - 'roblox-tools/ink-game-autoexec-v6.3.1.lua'
-      - 'roblox-tools/ink-game-hub-v6.3.1.lua'
+      - 'roblox-tools/ink-game-autoexec-v6.3.2.lua'
+      - 'roblox-tools/ink-game-hub-v6.3.2.lua'
       - '.github/workflows/ink-v6-runtime-validate.yml'
   workflow_dispatch:
 permissions:
@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 roblox-tools/ink-game-hub-v6/build.py
-          git diff --exit-code -- roblox-tools/ink-game-v6-components roblox-tools/ink-game-hub-v6.3.1.lua roblox-tools/ink-game-autoexec-v6.3.1.lua roblox-tools/ink-game-hub-v6/release-manifest.json
+          git diff --exit-code -- roblox-tools/ink-game-v6-components roblox-tools/ink-game-hub-v6.3.2.lua roblox-tools/ink-game-autoexec-v6.3.2.lua roblox-tools/ink-game-hub-v6/release-manifest.json
           pin="$(cat roblox-tools/ink-game-hub-v6/src/COMPONENTS_COMMIT)"
           git fetch --no-tags --depth=1 origin "$pin"
           python3 roblox-tools/ink-game-hub-v6/tests/verify_release.py
@@ -40,8 +40,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$INK_COMPILE" --null roblox-tools/ink-game-hub-v6.3.1.lua
-          "$INK_COMPILE" --null roblox-tools/ink-game-autoexec-v6.3.1.lua
+          "$INK_COMPILE" --null roblox-tools/ink-game-hub-v6.3.2.lua
+          "$INK_COMPILE" --null roblox-tools/ink-game-autoexec-v6.3.2.lua
           for file in roblox-tools/ink-game-v6-components/*.lua; do "$INK_COMPILE" --null "$file"; done
       - name: Execute lifecycle, long-session, race and minigame regressions
         shell: bash
@@ -53,9 +53,9 @@ jobs:
           python3 roblox-tools/ink-game-hub-v6/tests/tiered_isolation.py --luau "$INK_LUAU"
       - uses: actions/upload-artifact@v4
         with:
-          name: ink-v6.3.1-validated-release
+          name: ink-v6.3.2-validated-release
           path: |
-            roblox-tools/ink-game-autoexec-v6.3.1.lua
+            roblox-tools/ink-game-autoexec-v6.3.2.lua
             roblox-tools/ink-game-hub-v6/release-manifest.json
-            roblox-tools/ink-game-hub-v6/RELEASE-6.3.1.md
+            roblox-tools/ink-game-hub-v6/RELEASE-6.3.2.md
             roblox-tools/ink-game-hub-v6/FEATURES-6.3.md

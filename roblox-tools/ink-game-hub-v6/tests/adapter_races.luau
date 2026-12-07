@@ -21,6 +21,8 @@ local d=h.engine:diagnostics()
 assert(not d.adapters.sender and not d.adapters.assists and not d.adapters.cookie and not d.adapters.qte,
  "An input consumer initialized against the missing sender")
 assert(h.settings.cookie and h.settings.breathing and h.settings.qte,"Recovery changed saved feature switches")
+assert(d.lastAdapterFailure=="sender initialization" and d.lastAdapterError:find("fixture_sender_failure",1,true)
+ and type(d.lastAdapterFailureAt)=="number","Constructor failure lost its original error and occurrence time")
 k.env.failSender=false
 for _=1,45 do k:frame(.1) end
 d=h.engine:diagnostics()

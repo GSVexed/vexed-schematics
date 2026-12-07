@@ -1,7 +1,7 @@
 -- VEXED / INK 5 automatic supervisor. Imported at the end of SAFE UI source.
 -- One slow Heartbeat monitor and bounded staggered module loading. No all-at-once
 -- compilation or gameplay input in the lobby. No user ACTIVATE action.
-local VERSION_COMPONENT="6.3.1"
+local VERSION_COMPONENT="6.3.2"
 local SETTINGS_PATH="VEXED_INK_SETTINGS_V5.json"
 local SAFETY_PATH="VEXED_INK_V5_LAST_START.flag"
 local TRACE_PATH="VEXED_INK_V5_TRACE.txt"
@@ -315,7 +315,7 @@ function state.diagnostics()
   trace=state.freezeTrace,previous=state.freezePrevious,
   suspect=state.freezeSuspect,report=state.freezeReport,
   lastError=state.freezeLastError,storage=state.traceStorage,
-  liveAdapter=state.liveAdapter}
+  liveAdapter=state.liveAdapter,producer=state.incidentProducer and table.clone(state.incidentProducer) or nil}
  return data
 end
 local function clearEngine()
@@ -398,6 +398,7 @@ local function beginEngine()
 end
 local function monitor(dt)
  if not state.alive then return end
+ if state.incidentProducer then state.incidentProducer.supervisorAt=os.clock() end
  if type(state.ensureUI)=="function" then pcall(state.ensureUI) end
  local now=os.clock()
  if now-lastPoll<0.55 then return end
@@ -553,32 +554,81 @@ state.publish("preparing",
 -- A stalled producer is explicit missing coverage, not a claimed culprit.
 local pulseSequence=0
 local pulseEnabled=true
+local producer={status="starting",sequence=0,session=session,supervisorAt=os.clock(),journal="Not needed"}
+state.incidentProducer=producer
+local function stopProducer(reason)
+ if not pulseEnabled then return end
+ pulseEnabled=false
+ producer.status="stopped"
+ producer.reason=reason
+ producer.stoppedAt=os.clock()
+ state.incidentTelemetry="Transport stopped · "..reason
+ -- Fault-only journal: one deferred write/readback for this producer, no retry,
+ -- no frame/event/worker I/O, and no recurring filesystem heartbeat.
+ local record={schema="VEXED_INK_PRODUCER_V1",version=VERSION_COMPONENT,moduleCommit=moduleCommit,
+  session=session,at=os.time(),clock=os.clock(),sequence=pulseSequence,reason=reason,
+  transportMs=producer.transportMs or 0,supervisorAt=producer.supervisorAt,
+  coverage="producer_stop_only_not_freeze_cause"}
+ producer.journal="Queued"
+ task.defer(function()
+  if env.VEXED_INK_V5 and env.VEXED_INK_V5~=state then producer.journal="Superseded" return end
+  local ok,encoded=pcall(Http.JSONEncode,Http,record)
+  local write=storageFunction("writefile")
+  local read=storageFunction("readfile")
+  if not ok or type(encoded)~="string" or #encoded>2048 or not write then
+   producer.journal="Unavailable" return
+  end
+  local saved=pcall(write,"VEXED_INK_V6_PRODUCER.json",encoded)
+  local checked,value=false,nil
+  if saved and read then checked,value=pcall(read,"VEXED_INK_V6_PRODUCER.json") end
+  producer.journal=saved and checked and value==encoded and "Bytes verified" or "Not verified"
+ end)
+end
 local function incidentPulse()
  if not state.alive or not pulseEnabled then return end
  pulseSequence+=1
+ producer.sequence=pulseSequence
+ producer.status="sampling"
+ producer.attemptAt=os.clock()
  local gameplay
  if state.engine and state.engine.running then
   local ok,value=pcall(state.engine.diagnostics,state.engine)
-  if ok then gameplay=value end
+  if ok then gameplay=value else producer.diagnosticsErrors=(producer.diagnosticsErrors or 0)+1 end
+ end
+ -- Preserve both categories: a previous adapter error must not hide a later
+ -- native failure (the private collector retains at most 1400 error characters).
+ local faults={}
+ local nativeFailure=gameplay and gameplay.lastNativeFailure or state.lastNativeFailure
+ if nativeFailure then
+  local f=nativeFailure
+  faults[#faults+1]="Native "..f.call.." at "..string.format("%.3f",f.at).."s: "..f.error:sub(1,600)
+ end
+ local adapterFailure=gameplay and gameplay.lastAdapterError and
+  {call=gameplay.lastAdapterFailure,error=gameplay.lastAdapterError,at=gameplay.lastAdapterFailureAt}
+  or state.lastGameplayFailure
+ if adapterFailure then
+  faults[#faults+1]="Adapter "..tostring(adapterFailure.call).." at "..
+   string.format("%.3f",adapterFailure.at or 0).."s: "..adapterFailure.error:sub(1,600)
  end
  local packet={schema="VEXED_INK_FLIGHT_V1",universe=7008097940,version=VERSION_COMPONENT,
   kind="pulse",session=session,clock=os.clock(),at=os.time(),sequence=pulseSequence,
   round=roundName,mode=state.mode,active=gameplay and gameplay.activeAdapter or "idle",trace=state.freezeTrace,
   worker=gameplay and gameplay.runtime or nil,adapters=gameplay and gameplay.adapters or {},
-  error=gameplay and (gameplay.lastAdapterError or gameplay.lastNativeFailure and
-   ("Native input "..gameplay.lastNativeFailure.call.." at "..
-    string.format("%.3f",gameplay.lastNativeFailure.at).."s: "..gameplay.lastNativeFailure.error)) or nil,
+  error=#faults>0 and table.concat(faults," | "):sub(1,1400) or nil,
+  producer={status="sampling",priorSentAt=producer.sentAt,priorTransportMs=producer.transportMs,
+   supervisorAt=producer.supervisorAt,diagnosticsErrors=producer.diagnosticsErrors or 0},
   moduleCommit=moduleCommit,coverage="sampled_1Hz_not_instruction_trace"}
  local ok,encoded=pcall(Http.JSONEncode,Http,packet)
- if ok and type(encoded)=="string" and #encoded<=4096 then
-  local before=os.clock()
-  local sent=pcall(print,"[VEXED INK FLIGHT] "..encoded)
-  if not sent or os.clock()-before>0.05 then
-   pulseEnabled=false
-   state.incidentTelemetry="Transport stopped · slow or failed console call"
-   return
-  end
- end
+ if not ok then stopProducer("encode_failed") return end
+ if type(encoded)~="string" or #encoded>4096 then stopProducer("packet_bound") return end
+ producer.status="sending"
+ local before=os.clock()
+ local sent=pcall(print,"[VEXED INK FLIGHT] "..encoded)
+ producer.transportMs=(os.clock()-before)*1000
+ if not sent then stopProducer("console_failed") return end
+ producer.sentAt=os.clock()
+ if producer.transportMs>50 then stopProducer("console_slow") return end
+ producer.status="waiting"
  if state.alive then task.delay(1,incidentPulse) end
 end
 state.incidentTelemetry="Independent sampled activity · 1 Hz"

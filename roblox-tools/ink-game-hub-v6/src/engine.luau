@@ -56,9 +56,15 @@ function Engine.start(host,stillCurrent)
     -- infrequent bounded checkpoints and captures constructor boundaries.
     -- Small bounded in-memory event counts for after-the-fact diagnosis.
     local events,byName={},{}
-    local lastNativeFailure
+    local lastNativeFailure=host.lastNativeFailure
+    local function retainAdapterError(name,err)
+        host.lastGameplayFailure={call=name,error=tostring(err):sub(1,1400),at=os.clock()}
+    end
     local telemetry={enabled=true}
-    function telemetry:nativeFailure(failure) lastNativeFailure=table.clone(failure) end
+    function telemetry:nativeFailure(failure)
+        lastNativeFailure=table.clone(failure)
+        host.lastNativeFailure=table.clone(failure)
+    end
     function telemetry:record(name,event,details)
         local label=tostring(name)..":"..tostring(event)
         byName[label]=(byName[label] or 0)+1
@@ -233,6 +239,9 @@ function Engine.start(host,stillCurrent)
                             adapterCooldown[name]=os.clock()+math.min(60,2*adapterErrors[name])
                             state.errors[name]=(state.errors[name] or 0)+1
                             state.lastAdapterFailure=name.." initialization"
+                            retainAdapterError(state.lastAdapterFailure,value)
+                            state.lastAdapterError=tostring(value):sub(1,1400)
+                            state.lastAdapterFailureAt=os.clock()
                         end
                     end
                     activating=false
@@ -312,6 +321,8 @@ function Engine.start(host,stillCurrent)
         else slowCounts[name]=math.max(0,(slowCounts[name] or 0)-1) end
         if not ok then
             state.lastAdapterFailure=name
+            state.lastAdapterFailureAt=os.clock()
+            retainAdapterError(name,value)
             state.lastAdapterError=tostring(value):sub(1,1400)
             state.errors[name]=(state.errors[name] or 0)+1
             blocked[name]=os.clock()+math.min(30,2*(state.errors[name]))
@@ -706,7 +717,11 @@ function Engine.start(host,stillCurrent)
                 (tostring(context.round).." · "..hint):sub(1,112))
         end
     end
-    runtime=Runtime.new(cycle,function()
+    runtime=Runtime.new(cycle,function(err)
+        state.lastAdapterFailure="runtime"
+        state.lastAdapterFailureAt=os.clock()
+        retainAdapterError("runtime",err)
+        state.lastAdapterError=tostring(err):sub(1,1400)
         state.errors.runtime=(state.errors.runtime or 0)+1
         state.mode="recovering"
         state:pauseInput()
@@ -739,6 +754,7 @@ function Engine.start(host,stillCurrent)
             lightweightRound=self.lightweightRound==true,
             lastAdapterFailure=self.lastAdapterFailure,
             lastAdapterError=self.lastAdapterError,
+            lastAdapterFailureAt=self.lastAdapterFailureAt,
             lastNativeFailure=lastNativeFailure and table.clone(lastNativeFailure) or nil,
             events=self.counts,ticks=self.tickCount,input=held.." held key(s)",
             qte={status=clean(qte.status),detected=qte.inputs,passes=qte.passes,

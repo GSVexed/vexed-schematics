@@ -1,4 +1,4 @@
--- Vexed Ink V6 module Sender / 6.3.1.
+-- Vexed Ink V6 module Sender / 6.3.2.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U

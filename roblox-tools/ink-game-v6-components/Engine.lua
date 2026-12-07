@@ -1,4 +1,4 @@
--- Vexed Ink V6 module Engine / 6.3.1.
+-- Vexed Ink V6 module Engine / 6.3.2.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
@@ -63,9 +63,15 @@ type(stillCurrent)=="function" and not stillCurrent() then abort("Ink startup ca
 return value
 end
 local events,byName={},{}
-local lastNativeFailure
+local lastNativeFailure=host.lastNativeFailure
+local function retainAdapterError(name,err)
+host.lastGameplayFailure={call=name,error=tostring(err):sub(1,1400),at=os.clock()}
+end
 local telemetry={enabled=true}
-function telemetry:nativeFailure(failure) lastNativeFailure=table.clone(failure) end
+function telemetry:nativeFailure(failure)
+lastNativeFailure=table.clone(failure)
+host.lastNativeFailure=table.clone(failure)
+end
 function telemetry:record(name,event,details)
 local label=tostring(name)..":"..tostring(event)
 byName[label]=(byName[label] or 0)+1
@@ -232,6 +238,9 @@ adapterErrors[name]=(adapterErrors[name] or 0)+1
 adapterCooldown[name]=os.clock()+math.min(60,2*adapterErrors[name])
 state.errors[name]=(state.errors[name] or 0)+1
 state.lastAdapterFailure=name.." initialization"
+retainAdapterError(state.lastAdapterFailure,value)
+state.lastAdapterError=tostring(value):sub(1,1400)
+state.lastAdapterFailureAt=os.clock()
 end
 end
 activating=false
@@ -307,6 +316,8 @@ end
 else slowCounts[name]=math.max(0,(slowCounts[name] or 0)-1) end
 if not ok then
 state.lastAdapterFailure=name
+state.lastAdapterFailureAt=os.clock()
+retainAdapterError(name,value)
 state.lastAdapterError=tostring(value):sub(1,1400)
 state.errors[name]=(state.errors[name] or 0)+1
 blocked[name]=os.clock()+math.min(30,2*(state.errors[name]))
@@ -677,7 +688,11 @@ host.publish(now<pauseUntil and "recovering" or "active",
 (tostring(context.round).." · "..hint):sub(1,112))
 end
 end
-runtime=Runtime.new(cycle,function()
+runtime=Runtime.new(cycle,function(err)
+state.lastAdapterFailure="runtime"
+state.lastAdapterFailureAt=os.clock()
+retainAdapterError("runtime",err)
+state.lastAdapterError=tostring(err):sub(1,1400)
 state.errors.runtime=(state.errors.runtime or 0)+1
 state.mode="recovering"
 state:pauseInput()
@@ -709,6 +724,7 @@ stalledAdapter=self.stalledAdapter,
 lightweightRound=self.lightweightRound==true,
 lastAdapterFailure=self.lastAdapterFailure,
 lastAdapterError=self.lastAdapterError,
+lastAdapterFailureAt=self.lastAdapterFailureAt,
 lastNativeFailure=lastNativeFailure and table.clone(lastNativeFailure) or nil,
 events=self.counts,ticks=self.tickCount,input=held.." held key(s)",
 qte={status=clean(qte.status),detected=qte.inputs,passes=qte.passes,

@@ -11,7 +11,7 @@ import json
 
 root = Path(__file__).resolve().parent
 tools = root.parent
-name = "6.3.1"
+name = "6.3.2"
 commit = (root / "src" / "COMPONENTS_COMMIT").read_text(encoding="ascii").strip()
 assert re.fullmatch(r"[a-f0-9]{40}", commit)
 packages = [
@@ -78,6 +78,6 @@ for symbol, _ in packages:
 files=[core_path,auto_path]+sorted(module_dest.glob("*.lua"))
 manifest={"version":name,"components_commit":commit,"feature_settings":26,"files":{
     str(p.relative_to(tools)):{"bytes":p.stat().st_size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
-    for p in files},"rollback":{"commit":"76469978b88180df24085fd68e1b16a0ae5f6326",
-    "bootstrap":"ink-game-autoexec-v6.2.0.lua","sha256":"b667388c87921c24407be43db8a30753d6e242174ba7b47ace944973ae8caa31"}}
+    for p in files},"rollback":{"commit":"d6a155bac7e87ff45ed5599840a29deaaca6f529",
+    "bootstrap":"ink-game-autoexec-v6.3.1.lua","sha256":"d1989224775a0e71bd18737f851f07dea304df457e495bfe669f5f34edc002d1"}}
 (root/"release-manifest.json").write_text(json.dumps(manifest,indent=2)+"\n",encoding="utf-8")
