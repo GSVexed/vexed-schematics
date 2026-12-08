@@ -1,5 +1,5 @@
 local Core = {}
-Core.VERSION = "1.0.0-rc5"
+Core.VERSION = "1.0.0-rc6"
 Core.PLACE = 136884392693398
 Core.UNIVERSE = 10780119387
 Core.OWNER = "VexedBirminghamHub"
@@ -29,7 +29,7 @@ local defaults = {
     neutralMode = "Off", range = 3000, tagScale = 1, hud = true, pursuit = true,
     antiIdle = true, zoom = true, zoomDistance = 750, policeMode = "Tag", policePriority = true,
     policeFinder = true, policeRange = 6000, wantedFinder = true, wantedOnly = true,
-    wantedMode = "Tag", wantedRange = 12000, profileChoice = "Auto", profiles = {volt = profileDefault, estate = profileDefault, other = profileDefault},
+    hideNativeTags = true, wantedPriority = "Nearest", wantedMode = "Tag", wantedRange = 12000, profileChoice = "Auto", profiles = {volt = profileDefault, estate = profileDefault, other = profileDefault},
 }
 local modes = {Off = true, Aura = true, Tag = true}
 
@@ -57,9 +57,10 @@ end
 function Core.config(raw)
     local c = Core.copy(defaults)
     if type(raw) ~= "table" or raw.schema ~= 1 then return c end
-    for _, k in {"radar", "hud", "pursuit", "antiIdle", "zoom", "policePriority", "policeFinder", "wantedFinder", "wantedOnly"} do
+    for _, k in {"radar", "hud", "pursuit", "antiIdle", "zoom", "policePriority", "policeFinder", "wantedFinder", "wantedOnly", "hideNativeTags"} do
         if type(raw[k]) == "boolean" then c[k] = raw[k] end
     end
+    if raw.wantedPriority == "Nearest" or raw.wantedPriority == "Most wanted" then c.wantedPriority = raw.wantedPriority end
     if raw.policy == "Sides" or raw.policy == "Wanted" then c.policy = raw.policy end
     if raw.profileChoice == "Auto" or raw.profileChoice == "volt" or raw.profileChoice == "estate" or raw.profileChoice == "other" then
         c.profileChoice = raw.profileChoice
@@ -100,7 +101,7 @@ end
 
 function Core.speedTarget(nativeMph, p)
     if not Core.finite(nativeMph) or nativeMph <= 0 then return nil end
-    return math.min(nativeMph * (1 + p.speedGain / 100), 165)
+    return math.max(nativeMph, math.min(nativeMph * (1 + p.speedGain / 100), 165))
 end
 
 local function emergency(team)

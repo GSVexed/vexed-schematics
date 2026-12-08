@@ -45,7 +45,7 @@ function Vehicle.new(ctx)
     function api:clear()
         if carScope then carScope:close() end
         carScope, current, self.current = nil, nil, nil
-        self.speed, self.ground, self.applied = 0, false, 0
+        self.speed, self.ground, self.applied, self.peak = 0, false, 0, 0
         self.targetSpeed, self.nativeSpeed, self.motorAdjusted = nil, nil, 0
         smoothForward, smoothLateral = 0, 0
         lastVelocity, unsafeUntil = nil, 0

@@ -3,9 +3,9 @@ import hashlib
 import json
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '1.0.0-rc5'
+VERSION = '1.0.0-rc6'
 MODULES = [('Core', 'core'), ('Scope', 'scope'), ('Steering', 'steering'), ('Drivetrain', 'drivetrain'), ('Camera', 'camera'),
-           ('Vehicle', 'vehicle'), ('Visuals', 'visuals'), ('UI', 'ui')]
+           ('Vehicle', 'vehicle'), ('Nameplates', 'nameplates'), ('Visuals', 'visuals'), ('UI', 'ui')]
 
 def build():
     header = f'''-- Vexed Birmingham Vehicle Simulator hub v{VERSION}

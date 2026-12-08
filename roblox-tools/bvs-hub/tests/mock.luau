@@ -49,6 +49,7 @@ local function fixture()
         DescendantRemoving = true, Destroying = true, Loaded = true}
     local methods = {}
     local object
+    local enum
     object = function(class, name, parent, props)
         local o = {props = props or {}, children = {}, attributes = {}, signals = {}}
         o.props.ClassName, o.props.Name = class, name or class
@@ -56,18 +57,26 @@ local function fixture()
             local palette = {['Police Officer']={0.15,0.35,0.8},Civilian={0.85,0.65,0.1},Paramedic={0.1,0.7,0.3}}
             local c = palette[name] or {0.5,0.5,0.5}
             o.props.TeamColor = {Color = {R=c[1],G=c[2],B=c[3],kind="Color3"}}
+        elseif class == "Humanoid" then
+            o.props.DisplayDistanceType = o.props.DisplayDistanceType or enum.HumanoidDisplayDistanceType.None
+            o.props.NameOcclusion = o.props.NameOcclusion or enum.NameOcclusion.OccludeAll
+            o.props.NameDisplayDistance = o.props.NameDisplayDistance or 100
         elseif class == "Player" then
+            o.props.DisplayName = o.props.DisplayName or name
             o.props.CameraMinZoomDistance, o.props.CameraMaxZoomDistance = 0.5, 50
         elseif class == "BodyAngularVelocity" then
             o.props.AngularVelocity, o.props.MaxTorque = o.props.AngularVelocity or vec(0,0,103.4), o.props.MaxTorque or vec(100,100,100)
         end
         if baseParts[class] then
+            o.props.Transparency, o.props.LocalTransparencyModifier = o.props.Transparency or 0, o.props.LocalTransparencyModifier or 0
             o.props.Size, o.props.Position = o.props.Size or vec(2, 2, 2), o.props.Position or vec()
             o.props.CFrame, o.props.AssemblyLinearVelocity = o.props.CFrame or cf(o.props.Position), o.props.AssemblyLinearVelocity or vec()
             o.props.AssemblyAngularVelocity = o.props.AssemblyAngularVelocity or vec()
             o.props.AssemblyMass, o.props.Anchored = o.props.AssemblyMass or 35, o.props.Anchored == true
             o.props.ThrottleFloat, o.props.SteerFloat = 0, 0
         end
+        if class == "BillboardGui" then o.props.MaxDistance, o.props.AlwaysOnTop = o.props.MaxDistance or 100, o.props.AlwaysOnTop == true end
+        if class == "TextLabel" or class == "TextButton" then o.props.TextTransparency = o.props.TextTransparency or 0 end
         if guiObjects[class] or class == "ScreenGui" or class == "BillboardGui" then
             o.props.Size, o.props.Position = o.props.Size or dim(1, 0, 1, 0), o.props.Position or dim()
             o.props.Visible, o.props.Enabled = o.props.Visible ~= false, o.props.Enabled ~= false
@@ -150,7 +159,7 @@ local function fixture()
     function methods:Invoke(...) return self.OnInvoke(...) end
     function methods:ApplyImpulse(impulse) kit.impulses = kit.impulses or {}; table.insert(kit.impulses, impulse) end
     function methods:FireServer() error("Unexpected server remote call") end
-    local enum = setmetatable({}, {__index = function(t, key)
+    enum = setmetatable({}, {__index = function(t, key)
         local category = setmetatable({}, {__index = function(c, name) local value = {Name = name}; rawset(c, name, value); return value end})
         rawset(t, key, category); return category
     end})
@@ -161,6 +170,10 @@ local function fixture()
     for _, name in {"Players", "RunService", "UserInputService", "Workspace", "HttpService", "TextChatService", "VirtualUser"} do services[name] = object(name, name, game) end
     function game:GetService(name) return assert(services[name], "Unexpected service " .. name) end
     local camera = object("Camera", "Camera", services.Workspace, {CFrame = cf(), CameraType = enum.CameraType.Custom, FieldOfView = 70, ViewportSize = vec(1920, 1080)})
+    function camera:WorldToViewportPoint(position)
+        local p = self.CFrame:PointToObjectSpace(position)
+        return vec(960 + p.X, 540 - p.Y, -p.Z), p.Z < 0
+    end
     services.Workspace.CurrentCamera = camera
     local player = object("Player", "Joel", services.Players)
     player.CameraMode = enum.CameraMode.Classic

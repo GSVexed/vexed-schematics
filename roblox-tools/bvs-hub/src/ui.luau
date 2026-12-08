@@ -179,6 +179,16 @@ function UI.new(ctx)
         function(v) local p = ctx.vehicle:profile(); p.response, p.preset = v, "Custom" end, "%.2f×")
     note(pages.Drive, "Road +8%; Pursuit +12% wheel targets (~84/87 mph from 78). Saved tuning is preserved. Launch fades by 18 mph; spins pause assistance.", 58)
 
+    local policeSetup = button(row(pages.Radar, 32), "Set up police tracking")
+    policeSetup.Size = UDim2.fromScale(1, 1)
+    scope:connect(policeSetup.Activated, function()
+        ctx.config.policy, ctx.config.wantedOnly, ctx.config.wantedFinder = "Wanted", true, true
+        ctx.config.radar, ctx.config.wantedMode = true, "Tag"
+        ctx.changed(); api:update()
+    end)
+    cycle(pages.Radar, "Wanted target priority", {"Nearest", "Most wanted"}, {},
+        function() return ctx.config.wantedPriority end, function(v) ctx.config.wantedPriority = v end)
+    toggle(pages.Radar, "Hide tags beside native names", function() return ctx.config.hideNativeTags end, function(v) ctx.config.hideNativeTags = v end)
     toggle(pages.Radar, "Wanted finder · police team", function() return ctx.config.wantedFinder end, function(v) ctx.config.wantedFinder = v end)
     toggle(pages.Radar, "Hide non-wanted civilians", function() return ctx.config.wantedOnly end, function(v) ctx.config.wantedOnly = v end)
     cycle(pages.Radar, "Wanted world visuals", {"Off", "Aura", "Tag"}, {Off = "OFF", Aura = "Outline", Tag = "Outline + tag"},
@@ -291,7 +301,8 @@ function UI.new(ctx)
         cameraStatus.Text = ctx.camera.status
         footer.Text = if ctx.notice and ctx.now() < ctx.noticeUntil then ctx.notice else "Right Shift · " .. ctx.persistenceStatus
         hud.Visible = ctx.config.hud
-        hudTop.Text = string.format("%.0f mph  ·  %s  ·  %s", ctx.vehicle.speed, ctx.vehicle.name, ctx.vehicle.status)
+        hudTop.Text = if ctx.vehicle.current then string.format("%.0f mph  ·  %s  ·  %s", ctx.vehicle.speed, ctx.vehicle.name, ctx.vehicle.status)
+            else "On foot · " .. (ctx.player.Team and ctx.player.Team.Name or "No team")
         hudBottom.Text = if ctx.config.wantedFinder and Core.isPolice(ctx.player.Team and ctx.player.Team.Name) then ctx.visuals.wantedCue
             elseif ctx.config.policeFinder then ctx.visuals.policeCue
             elseif ctx.config.pursuit then ctx.visuals.threat else ctx.vehicle.steeringStatus

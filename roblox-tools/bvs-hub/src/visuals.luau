@@ -44,6 +44,7 @@ function Visuals.new(ctx)
         policeTotal = 0, policeContacts = 0, policeCue = "Checking police positions",
         wantedTotal = 0, wantedContacts = 0, wantedCue = "Checking wanted players",
         wantedRosterText = "Police-only wanted roster"}
+    local nameplates = Nameplates.new(ctx)
     local roster, mapCandidates, worldPool, mapPool = {}, {}, {}, {}
     local poolRoot = scope:own(Instance.new("Folder"))
     poolRoot.Name, poolRoot.Parent = "VexedBVSTargets", s.Workspace
@@ -186,6 +187,7 @@ function Visuals.new(ctx)
                             + (if police then 100 else 0) + (if seat and seat.Name == "DriveSeat" then 10 else 0)
                         if score > group.primaryScore then
                             group.name, group.color, group.team, group.primaryScore, group.mapPart = player.Name, teamColor(player), teamName, score, root
+                            group.player, group.character, group.humanoid = player, character, hum
                         end
                     end
                 end
@@ -218,7 +220,11 @@ function Visuals.new(ctx)
         end
         table.sort(ordered, function(a, b)
             local ra, rb = worldRank(a), worldRank(b)
-            return if ra == rb then a.distance < b.distance else ra < rb
+            if ra ~= rb then return ra < rb end
+            if ra == 0 and policeLocal and ctx.config.wantedPriority == "Most wanted" and a.wanted ~= b.wanted then
+                return (a.wanted or 0) > (b.wanted or 0)
+            end
+            return a.distance < b.distance
         end)
         self.groups, self.count, self.threat = ordered, #ordered, "No streamed opponents nearby"
         local worldIndex, nearest, nearestPolice, nearestWanted = 0, nil, nil, nil
@@ -226,7 +232,11 @@ function Visuals.new(ctx)
             if (group.wanted or 0) == 0 and group.unknownWanted then group.wanted = nil end
             if group.relation == "enemy" and (not nearest or group.distance < nearest.distance) then nearest = group end
             if policeLocal and Core.finite(group.wanted) and group.wanted >= 1
-                and (not nearestWanted or group.distance < nearestWanted.distance) then nearestWanted = group end
+                and group.distance <= ctx.config.wantedRange then
+                local higher = nearestWanted and ctx.config.wantedPriority == "Most wanted" and group.wanted ~= nearestWanted.wanted
+                if not nearestWanted or (higher and group.wanted > nearestWanted.wanted)
+                    or (not higher and group.distance < nearestWanted.distance) then nearestWanted = group end
+            end
             if group.police then
                 self.policeContacts += 1
                 if not nearestPolice or group.distance < nearestPolice.distance then nearestPolice = group end
@@ -243,7 +253,7 @@ function Visuals.new(ctx)
                 local item = worldItem(worldIndex)
                 item.group = group
                 item.highlight.Adornee, item.highlight.OutlineColor, item.highlight.Enabled = group.target, color, true
-                item.tag.Adornee, item.tag.MaxDistance, item.tag.Enabled = group.part, worldRange, mode == "Tag"
+                item.tag.Adornee, item.tag.MaxDistance, item.tag.Enabled = group.part, worldRange, mode == "Tag" and not nameplates:visible(group, now)
                 item.label.TextColor3, item.label.TextSize = color, 12 * ctx.config.tagScale
                 item.role.TextSize = 10 * ctx.config.tagScale
                 item.role.Text = (if isWanted then "WANTED · " .. tostring(group.wanted) .. " STAR"
@@ -274,8 +284,14 @@ function Visuals.new(ctx)
             self.wantedCue = string.format("WANTED %d★ %s · %.0f studs · %s · %d/%d located",
                 nearestWanted.wanted, nearestWanted.name, nearestWanted.distance,
                 direction(frame, nearestWanted.part.Position - selfPosition), self.wantedContacts, self.wantedTotal)
+            if ctx.config.pursuit then
+                local relative = nearestWanted.part.Position - selfPosition
+                local velocity = nearestWanted.part.AssemblyLinearVelocity - selfVelocity
+                local _, closing = Core.closing(relative.X, relative.Z, velocity.X, velocity.Z)
+                self.wantedCue ..= string.format(" · %s %.0f mph", if closing >= 0 then "closing" else "opening", math.abs(closing) / Core.SPEED_DIVISOR)
+            end
         elseif policeLocal then
-            self.wantedCue = string.format("WANTED · %d confirmed · %d positions streamed", self.wantedTotal, self.wantedContacts)
+            self.wantedCue = string.format("WANTED · %d confirmed · %d positions streamed · none within tracking range", self.wantedTotal, self.wantedContacts)
         else
             self.wantedCue = "Wanted finder available on police team"
         end

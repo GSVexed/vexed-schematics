@@ -27,7 +27,7 @@ function Drivetrain.new(wheels, layout)
                 end
             end
         end
-        if cap then self.nativeMph = cap end
+        self.nativeMph = cap -- Zero/deleted motor commands must not retain a stale speed target.
         return self.nativeMph
     end
     function api:restore()

@@ -1,11 +1,11 @@
-name: Birmingham Vehicle Simulator rc5 validation
+name: Birmingham Vehicle Simulator rc6 validation
 on:
   push:
     branches: [feat/birmingham-hub-v1-20261205]
     paths:
       - 'roblox-tools/bvs-hub/**'
-      - 'roblox-tools/bvs-hub-v1.0.0-rc5.lua'
-      - 'roblox-tools/bvs-autoexec-v1.0.0-rc5.lua'
+      - 'roblox-tools/bvs-hub-v1.0.0-rc6.lua'
+      - 'roblox-tools/bvs-autoexec-v1.0.0-rc6.lua'
       - '.github/workflows/bvs-rc3-validate.yml'
   workflow_dispatch:
 permissions:
@@ -32,8 +32,8 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          hub=Path('roblox-tools/bvs-hub-v1.0.0-rc5.lua')
-          auto=Path('roblox-tools/bvs-autoexec-v1.0.0-rc5.lua')
+          hub=Path('roblox-tools/bvs-hub-v1.0.0-rc6.lua')
+          auto=Path('roblox-tools/bvs-autoexec-v1.0.0-rc6.lua')
           old_hub,old_auto=hub.read_bytes(),auto.read_bytes()
           import subprocess
           subprocess.run(['python3','roblox-tools/bvs-hub/build.py'],check=True)
@@ -43,15 +43,15 @@ jobs:
           assert 'ApplyImpulse(' not in text, 'curb hop returned'
           assert 'AssemblyLinearVelocity =' not in text, 'velocity override returned'
           import hashlib
-          print('BVS_RC5_REPRODUCIBLE_BUNDLE_PASS')
-          print('BVS_RC5_AUTOEXEC_SHA256='+hashlib.sha256(auto.read_bytes()).hexdigest())
+          print('BVS_RC6_REPRODUCIBLE_BUNDLE_PASS')
+          print('BVS_RC6_AUTOEXEC_SHA256='+hashlib.sha256(auto.read_bytes()).hexdigest())
           PY
       - name: Compile Luau releases
         shell: bash
         run: |
           set -euo pipefail
-          "$BVS_COMPILE" --null roblox-tools/bvs-hub-v1.0.0-rc5.lua
-          "$BVS_COMPILE" --null roblox-tools/bvs-autoexec-v1.0.0-rc5.lua
+          "$BVS_COMPILE" --null roblox-tools/bvs-hub-v1.0.0-rc6.lua
+          "$BVS_COMPILE" --null roblox-tools/bvs-autoexec-v1.0.0-rc6.lua
       - name: Execute mocked regression suites
         shell: bash
         run: |

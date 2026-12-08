@@ -48,7 +48,7 @@ local scope = Scope.new()
 local ctx = {scope = scope, services = services, player = player, guiParent = guiParent,
     capabilities = capabilities, config = Core.config(rawSettings), now = os.clock,
     persistenceStatus = if capabilities.writefile then "settings ready" else "session settings",
-    faults = {}, errors = {}, dirty = false, saveAt = math.huge, focused = true, noticeUntil = 0,
+    faults = {}, errors = {}, lastErrors = {}, dirty = false, saveAt = math.huge, focused = true, noticeUntil = 0,
     started = os.clock(), updates = 0, physics = 0, running = true}
 local gui = scope:own(Instance.new("ScreenGui"))
 gui.Name, gui.ResetOnSpawn, gui.ZIndexBehavior, gui.DisplayOrder = "VexedBVSHub", false, Enum.ZIndexBehavior.Sibling, 90
@@ -100,7 +100,7 @@ function ctx.report()
         wantedConfirmed = ctx.visuals and ctx.visuals.wantedTotal, wantedLocated = ctx.visuals and ctx.visuals.wantedContacts,
         wantedCue = ctx.visuals and ctx.visuals.wantedCue,
         colours = "Actual team colours", zoom = ctx.camera and ctx.camera.status,
-        profileSettings = v and Core.profile(v:profile()), faults = ctx.faults, errors = ctx.errors,
+        profileSettings = v and Core.profile(v:profile()), faults = ctx.faults, errors = ctx.errors, lastErrors = ctx.lastErrors,
         updates = ctx.updates, physicsSteps = ctx.physics, saving = ctx.persistenceStatus,
         serverAcceptance = "unmeasured"})
 end
@@ -115,6 +115,7 @@ local function guarded(name, callback)
     if ctx.faults[name] then return end
     local ok, message = pcall(callback)
     if not ok then
+        ctx.lastErrors[name] = string.sub(tostring(message), 1, 180)
         if name == "driving" and ctx.vehicle then pcall(function() ctx.vehicle:halt() end) end
         ctx.errors[name] = (ctx.errors[name] or 0) + 1
         if ctx.errors[name] >= 3 then
