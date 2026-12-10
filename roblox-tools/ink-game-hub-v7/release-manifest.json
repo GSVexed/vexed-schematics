@@ -1,0 +1,87 @@
+{
+  "version": "7.0.0",
+  "components_commit": "0000000000000000000000000000000000000000",
+  "feature_settings": 9,
+  "files": {
+    "ink-game-core-v7.0.0.lua": {
+      "bytes": 21888,
+      "sha256": "7e70266e6749a20f5fbc11ae8ad6f93eeec283f8cbde326c1c38ca7940829774"
+    },
+    "ink-game-autoexec-v7.0.0.lua": {
+      "bytes": 22092,
+      "sha256": "dcecd0679cfdd31e70206a246d017d9c75c1c87878de086aac9061c77959aede"
+    },
+    "ink-game-v7-components/Context.lua": {
+      "bytes": 3141,
+      "sha256": "bd8fd6293e7ad826d7080fc5c8589930fc5e252d656893e65500fd8c8cf8dde2"
+    },
+    "ink-game-v7-components/Cookie.lua": {
+      "bytes": 6869,
+      "sha256": "114e8095f3795cce2e949ce77875ed758e04ce39c9a945941d384d64154f317b"
+    },
+    "ink-game-v7-components/Engine.lua": {
+      "bytes": 13178,
+      "sha256": "bb29511ff93b0266930888d656ee23598f821c125d766178ffbb869c69153085"
+    },
+    "ink-game-v7-components/Glass.lua": {
+      "bytes": 4434,
+      "sha256": "0aea184b052b702ca16f1441cb598313c0b44241d90a09f718bd5c21cda16146"
+    },
+    "ink-game-v7-components/HNS.lua": {
+      "bytes": 3394,
+      "sha256": "8c6f0bf09ab39a813945cf805e16071438c6ceca8dbdc26df5807aadc829e0c8"
+    },
+    "ink-game-v7-components/Index.lua": {
+      "bytes": 4730,
+      "sha256": "996b1fbebd51d8716808d5c63e61814ef6f43b270bdeee00bc7e495bec6a6cfd"
+    },
+    "ink-game-v7-components/Jump.lua": {
+      "bytes": 5129,
+      "sha256": "fe679ce4716f2bec5f686a2f03ff674b52d2aa541846ff779a8a72975b557679"
+    },
+    "ink-game-v7-components/Logic.lua": {
+      "bytes": 1373,
+      "sha256": "25a0fea64db94dd2e5fb8e37fee70f607cd581df370853cd856580b6e5048c7a"
+    },
+    "ink-game-v7-components/QTE.lua": {
+      "bytes": 6029,
+      "sha256": "5e154dabd0579002b1fdf9e773998237488e73feaa8e02efb499a85ce7c9d1b6"
+    },
+    "ink-game-v7-components/Runtime.lua": {
+      "bytes": 2122,
+      "sha256": "751627c8504ac06f5ddcfb856e131a7cc04e468d15d49facb29e2fd7f851c7ff"
+    },
+    "ink-game-v7-components/Scope.lua": {
+      "bytes": 1998,
+      "sha256": "629d9354fbd5310718e0274a2a40e14b9e4fe5bd9ab0e6889235adbcd0379436"
+    },
+    "ink-game-v7-components/Sender.lua": {
+      "bytes": 11246,
+      "sha256": "e43b8105c5166e1564b3ddc2c517a3ffcbb2bff79e5ee87b7a7d4f4adcafe655"
+    },
+    "ink-game-v7-components/Tug.lua": {
+      "bytes": 5226,
+      "sha256": "b819d4fa7e816d5b753aa39db3ce9ea87333c66437e5abf07287f457a3724c71"
+    },
+    "ink-game-v7-components/U.lua": {
+      "bytes": 2695,
+      "sha256": "330e4c2916cf2248ea832f86c4afd3c16e1d28c9e369f36c4dd720609efd70c5"
+    },
+    "ink-game-v7-components/Visuals.lua": {
+      "bytes": 5409,
+      "sha256": "1d080be08fdc8ba7ddb2681067178264996364e27649ec81c3b03c3600d961fc"
+    }
+  },
+  "rollback": {
+    "version": "6.3.2",
+    "commit": "88b99452959243bbce14589bd1cffb393408f564",
+    "bootstrap": "ink-game-autoexec-v6.3.2.lua",
+    "sha256": "6fe5ca56da8ac416cb8d8c0b1b8491cfb14d1ad79f4ffeca2c915647c79ce2d0"
+  },
+  "secondary_rollback": {
+    "version": "6.3.1",
+    "commit": "d6a155bac7e87ff45ed5599840a29deaaca6f529",
+    "bootstrap": "ink-game-autoexec-v6.3.1.lua",
+    "sha256": "d1989224775a0e71bd18737f851f07dea304df457e495bfe669f5f34edc002d1"
+  }
+}

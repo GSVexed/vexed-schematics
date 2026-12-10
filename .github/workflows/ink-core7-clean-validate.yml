@@ -1,0 +1,58 @@
+name: Ink Core 7 clean runtime verification
+on:
+  push:
+    branches: [feat/ink-core7-clean-20261210]
+    paths:
+      - 'roblox-tools/ink-game-hub-v7/**'
+      - 'roblox-tools/ink-game-v7-components/**'
+      - 'roblox-tools/ink-game-autoexec-v7.0.0.lua'
+      - 'roblox-tools/ink-game-core-v7.0.0.lua'
+      - '.github/workflows/ink-core7-clean-validate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned official Luau compiler and interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --retry 3 --max-time 90 https://github.com/luau-lang/luau/releases/download/0.747/luau-ubuntu.zip -o /tmp/ink-core7-luau.zip
+          mkdir -p /tmp/ink-core7-luau
+          unzip -q /tmp/ink-core7-luau.zip -d /tmp/ink-core7-luau
+          find /tmp/ink-core7-luau -type f \( -name luau -o -name luau-compile \) -exec chmod +x {} \;
+          echo "INK_LUAU=$(find /tmp/ink-core7-luau -type f -name luau | head -1)" >> "$GITHUB_ENV"
+          echo "INK_COMPILE=$(find /tmp/ink-core7-luau -type f -name luau-compile | head -1)" >> "$GITHUB_ENV"
+      - name: Verify reproducible release and immutable hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/ink-game-hub-v7/build.py
+          git diff --exit-code -- roblox-tools/ink-game-v7-components roblox-tools/ink-game-core-v7.0.0.lua roblox-tools/ink-game-autoexec-v7.0.0.lua roblox-tools/ink-game-hub-v7/release-manifest.json
+          pin="$(cat roblox-tools/ink-game-hub-v7/src/COMPONENTS_COMMIT)"
+          test "$pin" != "0000000000000000000000000000000000000000"
+          git fetch --no-tags --depth=1 origin "$pin"
+          python3 roblox-tools/ink-game-hub-v7/tests/static_contract.py
+      - name: Compile both bootstraps and every isolated module
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$INK_COMPILE" --null roblox-tools/ink-game-core-v7.0.0.lua
+          "$INK_COMPILE" --null roblox-tools/ink-game-autoexec-v7.0.0.lua
+          for file in roblox-tools/ink-game-v7-components/*.lua; do "$INK_COMPILE" --null "$file"; done
+      - name: Execute lifecycle, streaming and long-session regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/ink-game-hub-v7/tests/run_tests.py --luau "$INK_LUAU"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ink-core7-clean-validated-release
+          path: |
+            roblox-tools/ink-game-autoexec-v7.0.0.lua
+            roblox-tools/ink-game-hub-v7/release-manifest.json
+            roblox-tools/ink-game-hub-v7/DESIGN.md
