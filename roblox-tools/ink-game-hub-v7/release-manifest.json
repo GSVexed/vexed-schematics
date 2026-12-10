@@ -1,15 +1,15 @@
 {
   "version": "7.0.0",
-  "components_commit": "0000000000000000000000000000000000000000",
+  "components_commit": "87798847bf2ae16f88bc683e35ab8f92d8746576",
   "feature_settings": 9,
   "files": {
     "ink-game-core-v7.0.0.lua": {
       "bytes": 21888,
-      "sha256": "7e70266e6749a20f5fbc11ae8ad6f93eeec283f8cbde326c1c38ca7940829774"
+      "sha256": "a7a9a75267f48e0f6b25f2e6c93cb1c1aabba51da60b5af665e8a7df21c30ec9"
     },
     "ink-game-autoexec-v7.0.0.lua": {
       "bytes": 22092,
-      "sha256": "dcecd0679cfdd31e70206a246d017d9c75c1c87878de086aac9061c77959aede"
+      "sha256": "596a54cb1dd2ced153924b15e6b21a1e1e3e531eb495591679b50717c6c5a75c"
     },
     "ink-game-v7-components/Context.lua": {
       "bytes": 3141,

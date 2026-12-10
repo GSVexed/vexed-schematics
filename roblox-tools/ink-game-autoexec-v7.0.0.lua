@@ -184,7 +184,7 @@ state.ensureUI(true)
 state.publish("preparing","Loading the clean selected runtime")
 -- CORE7_CONTROLLER_FOLLOWS
 local VERSION_COMPONENT="7.0.0"
-local moduleCommit="0000000000000000000000000000000000000000"
+local moduleCommit="87798847bf2ae16f88bc683e35ab8f92d8746576"
 local Http=game:GetService("HttpService")
 local env=type(getgenv)=="function" and getgenv() or _G
 local modules={}
