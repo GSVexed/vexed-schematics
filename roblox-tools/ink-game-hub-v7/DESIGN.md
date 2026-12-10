@@ -1,4 +1,4 @@
-# Ink Core 7 — clean-sheet stability design
+# Ink Core 7.0.1 — clean-sheet stability design
 
 Ink Core 7 is intentionally not a feature-complete successor to Ink 6.3.2. It is
 a smaller runtime for the features the user selected, with 6.3.2 retained as
@@ -6,8 +6,8 @@ the installed rollback until this release passes validation.
 
 ## Selected scope
 
-- Fight/Brawl QTE
-- Dalgona tracing
+- Fight/Brawl QTE, plus the same QTE adapter for Dalgona monkey bars
+- Dalgona tracing, composed with QTE through the single input arbiter
 - Tug of War timing
 - Jump Rope balance and automatic jump
 - Glass Bridge replicated evidence and next-panel guidance

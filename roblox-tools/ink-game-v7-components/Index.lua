@@ -1,4 +1,4 @@
--- Vexed Ink Core 7 module Index / 7.0.0.
+-- Vexed Ink Core 7 module Index / 7.0.1.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U

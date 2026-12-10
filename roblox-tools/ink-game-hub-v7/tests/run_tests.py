@@ -11,7 +11,7 @@ args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 tools = root.parent
 mock = (tools / "ink-game-hub-v3/tests/mock.luau").read_text(encoding="utf-8")
-autoexec = (tools / "ink-game-autoexec-v7.0.0.lua").read_text(encoding="utf-8")
+autoexec = (tools / "ink-game-autoexec-v7.0.1.lua").read_text(encoding="utf-8")
 components = {
     path.stem: path.read_text(encoding="utf-8")
     for path in (tools / "ink-game-v7-components").glob("*.lua")
@@ -23,7 +23,7 @@ def literal(value: str) -> str:
     return "[================[" + value + "]================]"
 
 prefix = "local fixture=assert(loadstring(" + literal(mock) + "))()\n"
-prefix += 'local RELEASE_VERSION="7.0.0"\n'
+prefix += 'local RELEASE_VERSION="7.0.1"\n'
 prefix += 'local COMPONENTS_PIN="' + (root / "src/COMPONENTS_COMMIT").read_text().strip() + '"\n'
 prefix += "local AUTOEXEC=" + literal(autoexec) + "\n"
 prefix += "local SOURCES={\n"

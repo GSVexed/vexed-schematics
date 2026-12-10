@@ -5,8 +5,8 @@ on:
     paths:
       - 'roblox-tools/ink-game-hub-v7/**'
       - 'roblox-tools/ink-game-v7-components/**'
-      - 'roblox-tools/ink-game-autoexec-v7.0.0.lua'
-      - 'roblox-tools/ink-game-core-v7.0.0.lua'
+      - 'roblox-tools/ink-game-autoexec-v7.0.1.lua'
+      - 'roblox-tools/ink-game-core-v7.0.1.lua'
       - '.github/workflows/ink-core7-clean-validate.yml'
   workflow_dispatch:
 permissions:
@@ -41,8 +41,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$INK_COMPILE" --null roblox-tools/ink-game-core-v7.0.0.lua
-          "$INK_COMPILE" --null roblox-tools/ink-game-autoexec-v7.0.0.lua
+          "$INK_COMPILE" --null roblox-tools/ink-game-core-v7.0.1.lua
+          "$INK_COMPILE" --null roblox-tools/ink-game-autoexec-v7.0.1.lua
           for file in roblox-tools/ink-game-v7-components/*.lua; do "$INK_COMPILE" --null "$file"; done
       - name: Execute lifecycle, streaming and long-session regressions
         shell: bash
@@ -53,6 +53,6 @@ jobs:
         with:
           name: ink-core7-clean-validated-release
           path: |
-            roblox-tools/ink-game-autoexec-v7.0.0.lua
+            roblox-tools/ink-game-autoexec-v7.0.1.lua
             roblox-tools/ink-game-hub-v7/release-manifest.json
             roblox-tools/ink-game-hub-v7/DESIGN.md

@@ -1,4 +1,4 @@
-local VERSION_COMPONENT="7.0.0"
+local VERSION_COMPONENT="7.0.1"
 local moduleCommit="__PIN_COMPONENT_COMMIT__"
 local Http=game:GetService("HttpService")
 local env=type(getgenv)=="function" and getgenv() or _G
@@ -6,7 +6,7 @@ local modules={}
 local loadNames={"U","Logic","Scope","Runtime","Index","Sender","Context","QTE","Cookie","Tug","Jump","Glass","HNS","Visuals","Engine"}
 local ROUND_ALIAS={HideNSeek="HideAndSeek",HideAndSeekHalloween="HideAndSeek",HideAndSeekChristmas="HideAndSeek",
     GlassSteppingStones="GlassBridge",SkySquidGames="SkySquidGame"}
-local QTE_ROUND={Brawl=true,Fight=true,LightsOut=true,Dinner=true,Rebel=true,SquidGame=true,SkySquidGame=true}
+local QTE_ROUND={Brawl=true,Fight=true,LightsOut=true,Dinner=true,Rebel=true,SquidGame=true,SkySquidGame=true,Dalgona=true}
 local generation=0 local loadIndex=0 local loadFailures=0 local monitorBusy=false
 local SETTINGS_PATH="VEXED_INK_CORE7_SETTINGS.json"
 local function storageFunction(name)

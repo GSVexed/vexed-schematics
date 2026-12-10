@@ -6,7 +6,7 @@ import re
 
 root = Path(__file__).resolve().parent
 tools = root.parent
-version = "7.0.0"
+version = "7.0.1"
 commit = (root / "src" / "COMPONENTS_COMMIT").read_text(encoding="ascii").strip()
 assert re.fullmatch(r"[a-f0-9]{40}", commit)
 
@@ -57,8 +57,8 @@ for symbol, filename in packages:
 core = (root / "src" / "core.luau").read_text(encoding="utf-8").rstrip()
 controller = (root / "src" / "controller.luau").read_text(encoding="utf-8").rstrip()
 assert core.endswith("-- CORE7_CONTROLLER_FOLLOWS")
-assert 'local VERSION="7.0.0"' in core
-assert 'local VERSION_COMPONENT="7.0.0"' in controller
+assert 'local VERSION="7.0.1"' in core
+assert 'local VERSION_COMPONENT="7.0.1"' in controller
 assert "__PIN_COMPONENT_COMMIT__" in controller
 controller = controller.replace("__PIN_COMPONENT_COMMIT__", commit)
 joined = "-- Vexed Ink Core 7 clean selected runtime.\n" + core + "\n" + controller + "\n"

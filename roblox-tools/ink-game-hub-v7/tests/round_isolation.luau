@@ -7,7 +7,7 @@ host.setMenu(false)
 k.services.Workspace.Values.GameStarted.Value=true
 local cases={
     {"LightsOut",{qte=true}},
-    {"Dalgona",{cookie=true}},
+    {"Dalgona",{qte=true,cookie=true}},
     {"TugOfWar",{tug=true}},
     {"JumpRope",{jump=true}},
     {"GlassBridge",{glass=true,visuals=true}},
@@ -29,4 +29,4 @@ for _=1,10 do k:frame(0.10) end
 assert(not host.engine,"Unselected RLGL retained a gameplay runtime")
 for _,connection in ipairs(k.services.RunService.Heartbeat.handlers) do assert(not connection.Connected) end
 host.shutdown()
-print("PASS: only the selected round owns modules, transitions destroy old modules, and unselected RLGL owns no worker")
+print("PASS: selected rounds own only intended modules, Dalgona composes QTE plus tracing, and unselected RLGL owns no worker")

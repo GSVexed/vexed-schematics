@@ -1,6 +1,6 @@
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId~=7008097940 then return end
-local VERSION="7.0.0"
+local VERSION="7.0.1"
 local env=type(getgenv)=="function" and getgenv() or _G
 local previous=env.VEXED_INK_CORE7
 if type(previous)=="table" and previous.alive and previous.version==VERSION and previous.job==game.JobId then return previous end

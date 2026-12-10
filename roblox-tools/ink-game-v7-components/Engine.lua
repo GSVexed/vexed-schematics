@@ -1,4 +1,4 @@
--- Vexed Ink Core 7 module Engine / 7.0.0.
+-- Vexed Ink Core 7 module Engine / 7.0.1.
 if game.GameId~=7008097940 then return end
 return function(deps)
 local U=deps.U
@@ -16,7 +16,7 @@ local Glass=deps.Glass
 local HNS=deps.HNS
 local Visuals=deps.Visuals
 local Engine={}
-local QTE_ROUND={Brawl=true,Fight=true,LightsOut=true,Dinner=true,Rebel=true,SquidGame=true,SkySquidGame=true}
+local QTE_ROUND={Brawl=true,Fight=true,LightsOut=true,Dinner=true,Rebel=true,SquidGame=true,SkySquidGame=true,Dalgona=true}
 local OWNER_MODULE={qte="QTE",cookie="Cookie",tug="Tug",balance="Jump",jump="Jump"}
 function Engine.start(host)
 local World=game:GetService("Workspace")
