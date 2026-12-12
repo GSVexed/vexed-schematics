@@ -34,6 +34,7 @@ local S = {
     ShowPlayerDistance = true,
     ShowPlayerHealth = false,
     WorldDistance = 1800,
+    OtherBedsOnly = true,
     Categories = {
         Beds = true,
         Zombies = true,
@@ -241,9 +242,28 @@ local function trackObject(obj)
     if not obj or S.Seen[obj] then return end
     S.Seen[obj] = true
     local target, cat = bestTarget(obj)
-    if target and cat then
+    if target and cat and S.Categories[cat] then
         makeWorldEntry(target, cat)
     end
+end
+
+local function scanCategory(category)
+    task.spawn(function()
+        local list = Workspace:GetDescendants()
+        for i,obj in ipairs(list) do
+            local target,cat = bestTarget(obj)
+            if cat == category and target then makeWorldEntry(target,cat) end
+            if i % 220 == 0 then task.wait() end
+        end
+    end)
+end
+
+local function clearCategory(category)
+    local doomed={}
+    for obj,e in pairs(S.WorldEntries) do
+        if e.Category==category then table.insert(doomed,obj) end
+    end
+    for _,obj in ipairs(doomed) do removeWorldEntry(obj) end
 end
 
 local function untrackObject(obj)
@@ -325,10 +345,13 @@ local function refreshWorld()
             local enabled = S.WorldEspEnabled and S.Categories[e.Category]
             local d = distanceTo(e.Adornee)
             if d > S.WorldDistance then enabled = false end
+            local owner = e.Category == "Beds" and getOwner(obj) or nil
+            if enabled and e.Category=="Beds" and S.OtherBedsOnly and owner and string.lower(owner)==string.lower(LP.Name) then
+                enabled=false
+            end
             e.Highlight.Enabled = enabled
             e.Billboard.Enabled = enabled
             if enabled then
-                local owner = e.Category == "Beds" and getOwner(obj) or nil
                 local label = safeText(obj.Name)
                 if e.Category == "Beds" then label = "BED" end
                 if owner then label = label.." · "..owner end
@@ -364,8 +387,9 @@ end
 local function initialScan()
     local list = Workspace:GetDescendants()
     for i,obj in ipairs(list) do
-        trackObject(obj)
-        if i % 250 == 0 then task.wait() end
+        local target,cat = bestTarget(obj)
+        if target and cat and S.Categories[cat] then makeWorldEntry(target,cat) end
+        if i % 220 == 0 then task.wait() end
     end
 end
 
@@ -385,8 +409,8 @@ gui.Parent = PG
 S.Gui = gui
 
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(360, 430)
-main.Position = UDim2.new(0, 26, .5, -215)
+main.Size = UDim2.fromOffset(360, 505)
+main.Position = UDim2.new(0, 26, .5, -252)
 main.BackgroundColor3 = Color3.fromRGB(18,21,25)
 main.BackgroundTransparency = .05
 main.BorderSizePixel = 0
@@ -468,7 +492,7 @@ catFrame.BackgroundTransparency=1
 catFrame.Visible=false
 catFrame.Parent=body
 local catLayout=Instance.new("UIListLayout")
-catLayout.Padding=UDim.new(0,5)
+catLayout.Padding=UDim.new(0,3)
 catLayout.Parent=catFrame
 
 local catButtons={}
@@ -476,14 +500,14 @@ local open=false
 local function syncCatFrame()
     open=not open
     catFrame.Visible=open
-    catFrame.Size=UDim2.new(1,0,0, open and 8*29+7*5 or 0)
+    catFrame.Size=UDim2.new(1,0,0, open and 8*26+7*3 or 0)
     drop.Text="World ESP Categories   "..(open and "▲" or "▼")
 end
 drop.MouseButton1Click:Connect(syncCatFrame)
 
 for _,cat in ipairs({"Beds","Zombies","Animals","Loot","Resources","Structures","Vehicles","Projectiles"}) do
     local b=Instance.new("TextButton")
-    b.Size=UDim2.new(1,0,0,29)
+    b.Size=UDim2.new(1,0,0,26)
     b.BackgroundColor3=Color3.fromRGB(25,29,33)
     b.BorderSizePixel=0
     b.Font=Enum.Font.Gotham
@@ -496,11 +520,14 @@ for _,cat in ipairs({"Beds","Zombies","Animals","Loot","Resources","Structures",
     end
     b.MouseButton1Click:Connect(function()
         S.Categories[cat]=not S.Categories[cat]
+        if S.Categories[cat] then scanCategory(cat) else clearCategory(cat) end
         paint()
     end)
     paint()
     catButtons[cat]=paint
 end
+
+local bedsBtn=toggleButton("Beds: other players only",function() return S.OtherBedsOnly end,function(v) S.OtherBedsOnly=v end)
 
 local distLabel=Instance.new("TextLabel")
 distLabel.Size=UDim2.new(1,0,0,26)
@@ -556,7 +583,10 @@ task.spawn(function()
 end)
 
 connect(Workspace.DescendantAdded, function(obj)
-    task.defer(trackObject,obj)
+    task.defer(function()
+        local target,cat=bestTarget(obj)
+        if target and cat and S.Categories[cat] then makeWorldEntry(target,cat) end
+    end)
 end)
 connect(Workspace.DescendantRemoving, function(obj)
     untrackObject(obj)
