@@ -1,0 +1,1665 @@
+-- Vexed Walls Hub 4.1.8 - verifiable rebuild.
+-- Scope: Walls by Hook Inc (universe 10771328092).
+if not game:IsLoaded() then game.Loaded:Wait() end
+if game.GameId ~= 10771328092 then return end
+
+local VERSION = "4.1.8"
+local BUILD = "2026-12-12"
+local ENV = type(getgenv) == "function" and getgenv() or _G
+if type(ENV.VEXED_WALLS_HUB) == "table" and type(ENV.VEXED_WALLS_HUB.unload) == "function" then
+    pcall(ENV.VEXED_WALLS_HUB.unload, ENV.VEXED_WALLS_HUB, "reload")
+end
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+local CollectionService = game:GetService("CollectionService")
+local ContextActionService = game:GetService("ContextActionService")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+local hub = {
+    active = true,
+    version = VERSION,
+    build = BUILD,
+    connections = {},
+    drawings = {},
+    highlights = {},
+    tags = {},
+    trackedWorld = setmetatable({}, {__mode = "k"}),
+    combatCandidates = setmetatable({}, {__mode = "k"}),
+    combatTargets = setmetatable({}, {__mode = "k"}),
+    wildlifeSpeciesById = {},
+    factionMates = {},
+    factionGuiMates = {},
+    lastTarget = nil,
+    lastTargetAt = 0,
+    shotStats = {seen = 0, adjusted = 0, unsupported = 0, blocked = 0},
+    capability = {namecall = false, shootRemote = false, persistence = false},
+}
+ENV.VEXED_WALLS_HUB = hub
+
+local defaults = {
+    settingsRevision = 4,
+    menuVisible = true,
+    page = "Visuals",
+    visuals = {
+        worldESP = true,
+        players = true,
+        playerTags = true,
+        sleepingBags = true,
+        hostiles = true,
+        hostileTags = true,
+        airdrops = true,
+        worldTags = true,
+        maxDistance = 2500,
+        playerDistance = 2500,
+        preset = "Clean",
+    },
+    combat = {
+        -- v4.1.8 retires the network Shoot hook. Aim helper is camera/input only.
+        silentAim = false,
+        aimAssist = true,
+        aimWhileFiring = true,
+        targetMode = "Smart", -- Smart / Players / PvE
+        headPriority = true,
+        radius = 650,
+        maxDistance = 1800,
+        prediction = true,
+        stickiness = true,
+        aimStrength = 22,
+        predictionScale = 1.0,
+    },
+    camera = {
+        zoom = true,
+        zoomDistance = 1000,
+        fov = false,
+        fovValue = 90,
+        freeView = false,
+        freecamSpeed = 90,
+    },
+}
+
+local function deepCopy(value)
+    if type(value) ~= "table" then return value end
+    local out = {}
+    for k,v in pairs(value) do out[k] = deepCopy(v) end
+    return out
+end
+local cfg = deepCopy(defaults)
+hub.cfg = cfg
+
+local function merge(dst, src)
+    if type(src) ~= "table" then return end
+    for k,v in pairs(src) do
+        if type(v) == "table" and type(dst[k]) == "table" then merge(dst[k], v)
+        elseif dst[k] ~= nil then dst[k] = v end
+    end
+end
+
+local settingsFolder = "Vexed"
+-- Stable across hub versions: future Walls builds should keep using this file.
+local settingsPath = settingsFolder.."/Walls.json"
+local legacySettingsPaths = {
+    settingsFolder.."/Walls-v4.1.1.json",
+    settingsFolder.."/Walls-v4.1.0.json",
+}
+local migratedLegacySettings = false
+local loadedSettingsRevision = 0
+local lastSettingsJson = nil
+if type(isfolder) == "function" and type(makefolder) == "function" and type(readfile) == "function" and type(writefile) == "function" then
+    hub.capability.persistence = true
+    pcall(function() if not isfolder(settingsFolder) then makefolder(settingsFolder) end end)
+    pcall(function()
+        local loaded = false
+        if type(isfile) == "function" and isfile(settingsPath) then
+            local decoded = HttpService:JSONDecode(readfile(settingsPath))
+            loadedSettingsRevision = tonumber(decoded.settingsRevision) or 0
+            merge(cfg, decoded)
+            loaded = true
+        elseif type(isfile) == "function" then
+            for _,legacyPath in ipairs(legacySettingsPaths) do
+                if isfile(legacyPath) then
+                    local decoded = HttpService:JSONDecode(readfile(legacyPath))
+                    loadedSettingsRevision = tonumber(decoded.settingsRevision) or 0
+                    merge(cfg, decoded)
+                    migratedLegacySettings = true
+                    loaded = true
+                    break
+                end
+            end
+        end
+
+        -- v4.1.8 one-time combat migration: retire silent aim/network hooking and
+        -- make the visible weapon-aware aim helper the automatic baseline.
+        if loadedSettingsRevision < 2 then
+            cfg.combat.silentAim = false
+            cfg.combat.aimAssist = true
+            cfg.combat.aimWhileFiring = true
+            cfg.combat.prediction = true
+            cfg.combat.stickiness = true
+            cfg.combat.radius = math.max(tonumber(cfg.combat.radius) or 0, 520)
+            cfg.combat.aimStrength = 16
+            cfg.combat.predictionScale = 1.0
+            cfg.settingsRevision = 2
+        end
+        -- v4.1.8 polish migration: strong visible assistance, without ever moving
+        -- the camera for melee/held throwables such as a spear.
+        if loadedSettingsRevision < 3 then
+            cfg.combat.silentAim = false
+            cfg.combat.aimAssist = true
+            cfg.combat.aimWhileFiring = true
+            cfg.combat.prediction = true
+            cfg.combat.stickiness = true
+            cfg.combat.radius = math.max(tonumber(cfg.combat.radius) or 0, 650)
+            cfg.combat.aimStrength = math.max(tonumber(cfg.combat.aimStrength) or 0, 22)
+            cfg.combat.predictionScale = tonumber(cfg.combat.predictionScale) or 1.0
+            cfg.visuals.worldESP = cfg.visuals.worldESP ~= false
+            cfg.settingsRevision = 3
+        end
+        if loadedSettingsRevision < 4 then
+            cfg.visuals.worldESP = cfg.visuals.worldESP ~= false
+            cfg.settingsRevision = 4
+        end
+        if migratedLegacySettings or not loaded then
+            cfg.camera.zoom = true
+            cfg.camera.freeView = false
+        end
+        local persisted = deepCopy(cfg)
+        -- Active freecam is session state; keep speed/options, but never spawn into freecam next join.
+        if persisted.camera then persisted.camera.freeView = false end
+        lastSettingsJson = HttpService:JSONEncode(persisted)
+        writefile(settingsPath, lastSettingsJson)
+    end)
+end
+local function saveSettings(force)
+    if not hub.capability.persistence then return end
+    pcall(function()
+        local persisted = deepCopy(cfg)
+        if persisted.camera then persisted.camera.freeView = false end
+        local encoded = HttpService:JSONEncode(persisted)
+        if force or encoded ~= lastSettingsJson then
+            writefile(settingsPath, encoded)
+            lastSettingsJson = encoded
+        end
+    end)
+end
+
+-- Also catches settings changed programmatically, not only UI button presses.
+task.spawn(function()
+    while hub.active do
+        task.wait(12)
+        if hub.active then saveSettings(false) end
+    end
+end)
+
+local function connect(signal, fn)
+    local c = signal:Connect(fn)
+    hub.connections[#hub.connections+1] = c
+    return c
+end
+local function destroyObject(obj)
+    if typeof(obj) == "Instance" then pcall(function() obj:Destroy() end) end
+end
+local function now() return os.clock() end
+local function clampNumber(v, lo, hi, fallback)
+    v = tonumber(v)
+    if not v or v ~= v then return fallback end
+    return math.clamp(v, lo, hi)
+end
+
+-- ---------- relationship / faction safety ----------
+local relationAttrs = {"FactionId","FactionID","Faction","SquadId","SquadID","PartyId","PartyID","ClanId","ClanID","Clan","TribeId","TribeID","Tribe"}
+local function relationValue(player)
+    if not player then return nil end
+    for _,name in ipairs(relationAttrs) do
+        local value = player:GetAttribute(name)
+        if value ~= nil and value ~= "" and value ~= 0 then return name, tostring(value) end
+    end
+    local character = player.Character
+    if character then
+        for _,name in ipairs(relationAttrs) do
+            local value = character:GetAttribute(name)
+            if value ~= nil and value ~= "" and value ~= 0 then return name, tostring(value) end
+        end
+    end
+end
+local function isFriendly(player)
+    if not player or player == LocalPlayer then return true end
+    if hub.factionMates[player.UserId] or hub.factionGuiMates[player.UserId] then return true end
+    if LocalPlayer.Team and player.Team and not LocalPlayer.Neutral and not player.Neutral and LocalPlayer.Team == player.Team then return true end
+    local lk,lv = relationValue(LocalPlayer)
+    local pk,pv = relationValue(player)
+    if lk and pk and lk == pk and lv == pv then return true end
+    return false
+end
+hub.isFriendly = isFriendly
+
+local function absorbFactionValue(value, hint, depth)
+    depth = depth or 0
+    if depth > 5 then return end
+    if typeof(value) == "Instance" and value:IsA("Player") then
+        hub.factionMates[value.UserId] = true
+        return
+    end
+    if type(value) == "number" and type(hint) == "string" then
+        local h = hint:lower()
+        if h:find("userid",1,true) or h:find("playerid",1,true) or h:find("member",1,true) or h:find("mate",1,true) or h:find("player",1,true) then
+            hub.factionMates[value] = true
+        end
+        return
+    end
+    if type(value) ~= "table" then return end
+    for k,v in pairs(value) do
+        local ks = tostring(k)
+        local low = ks:lower()
+        if low:find("member",1,true) or low:find("mate",1,true) or low:find("player",1,true) or low:find("faction",1,true) then
+            absorbFactionValue(v, ks, depth+1)
+        elseif depth < 2 then
+            absorbFactionValue(v, hint, depth+1)
+        end
+    end
+end
+
+local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+if not Remotes then
+    for _,d in ipairs(ReplicatedStorage:GetDescendants()) do
+        if d:IsA("Folder") and d.Name == "Remotes" then Remotes = d break end
+    end
+end
+local ShootRemote = Remotes and Remotes:FindFirstChild("Shoot")
+local FactionSyncRemote = Remotes and Remotes:FindFirstChild("FactionSync")
+local MapMatesRemote = Remotes and Remotes:FindFirstChild("MapMates")
+local AnimalEventRemote = Remotes and Remotes:FindFirstChild("AnimalEvent")
+hub.capability.shootRemote = ShootRemote ~= nil
+
+-- Passive only: Walls tells the client which streamed wildlife IDs/species exist.
+-- This lets numeric zombie models be identified without firing or mutating remotes.
+local function absorbAnimalEvent(value,depth)
+    if type(value)~="table" or (depth or 0)>3 then return end
+    local id=value.id or value.Id or value.entityId or value.EntityId or value.animalId or value.AnimalId
+    local species=value.species or value.Species or value.animal or value.Animal or value.mob or value.Mob
+    local kind=tostring(value.kind or value.Kind or ""):lower()
+    if id~=nil then
+        local key=tostring(id)
+        if kind=="despawn" or kind=="remove" or kind=="removed" then
+            hub.wildlifeSpeciesById[key]=nil
+        elseif type(species)=="string" and species~="" then
+            hub.wildlifeSpeciesById[key]=species:lower()
+        end
+    end
+    for _,child in pairs(value) do
+        if type(child)=="table" then absorbAnimalEvent(child,(depth or 0)+1) end
+    end
+end
+if AnimalEventRemote and AnimalEventRemote:IsA("RemoteEvent") then
+    connect(AnimalEventRemote.OnClientEvent,function(...)
+        local args=table.pack(...)
+        for i=1,args.n do absorbAnimalEvent(args[i],0) end
+    end)
+end
+for _,remote in ipairs({FactionSyncRemote, MapMatesRemote}) do
+    if remote and remote:IsA("RemoteEvent") then
+        connect(remote.OnClientEvent, function(...)
+            local args = table.pack(...)
+            for i=1,args.n do absorbFactionValue(args[i], remote.Name, 0) end
+            hub.factionMates[LocalPlayer.UserId] = true
+        end)
+    end
+end
+
+-- The capture did not include a live FactionSync/MapMates payload.  Walls does,
+-- however, keep a FactionScreen in PlayerGui.  Treat exact player-name labels
+-- inside faction/member UI as a second, deliberately conservative source of
+-- friendly evidence.  False positives here only make silent aim refuse a PvP
+-- target; they never make it attack somebody.
+local function factionUiContext(guiObject)
+    local node = guiObject
+    local sawFaction = false
+    local sawMemberList = false
+    for _=1,7 do
+        if not node or node == LocalPlayer.PlayerGui then break end
+        local low = node.Name:lower()
+        if low:find("faction",1,true) or low:find("clan",1,true) or low:find("tribe",1,true) then sawFaction = true end
+        if low:find("member",1,true) or low:find("roster",1,true) or low:find("mate",1,true)
+            or low:find("party",1,true) or low:find("squad",1,true) or low:find("list",1,true) then
+            sawMemberList = true
+        end
+        node = node.Parent
+    end
+    return sawFaction and sawMemberList
+end
+local function refreshFactionGuiMates()
+    table.clear(hub.factionGuiMates)
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return end
+    local byText = {}
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            byText[player.Name:lower()] = player
+            local display = tostring(player.DisplayName or ""):lower()
+            if display ~= "" and display ~= player.Name:lower() then byText[display] = player end
+        end
+    end
+    for _,obj in ipairs(pg:GetDescendants()) do
+        if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and factionUiContext(obj) then
+            local text = tostring(obj.Text or ""):gsub("^%s+",""):gsub("%s+$",""):lower()
+            local player = byText[text]
+            if player then hub.factionGuiMates[player.UserId] = true end
+        end
+    end
+end
+hub.refreshFactionGuiMates = refreshFactionGuiMates
+refreshFactionGuiMates()
+connect(Players.PlayerAdded, function() task.defer(refreshFactionGuiMates) end)
+connect(Players.PlayerRemoving, function(player)
+    hub.factionMates[player.UserId] = nil
+    hub.factionGuiMates[player.UserId] = nil
+    task.defer(refreshFactionGuiMates)
+end)
+task.spawn(function()
+    while hub.active do
+        task.wait(4)
+        if not hub.active then break end
+        pcall(refreshFactionGuiMates)
+    end
+end)
+
+-- ---------- entity classification ----------
+local knownZombieTokens = {
+    "zombie","cavezombie","zombiearcher","zombiebloom","zombiebrute","zombiechief","zombiecustodian",
+    "zombieforeman","zombieharbourmaster","zombielode","zombielunger","zombiematron","zombiemire",
+    "zombiepatient","zombierunner","zombiespear","zombiespecimen","zombiespitter","zombiesunken",
+    "zombiethawed","zombiethunderhead","zombiewalker"
+}
+local bossTokens = {"lamplighter","frozendeer","frozen deer","colossus","collosus","boss"}
+local eliteTokens = {"brute","chief","matron","harbourmaster","foreman","thunderhead","specimen","spitter","archer"}
+local function containsAny(text, list)
+    text = tostring(text or ""):lower()
+    for _,token in ipairs(list) do if text:find(token,1,true) then return true end end
+    return false
+end
+local function getHealthObject(model)
+    if not model then return nil end
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    if hum then return hum end
+    for _,name in ipairs({"Health","HP","HitPoints","health","hp"}) do
+        local v = model:FindFirstChild(name)
+        if v and (v:IsA("NumberValue") or v:IsA("IntValue")) then return v end
+    end
+end
+local function alive(model)
+    if not model or not model.Parent then return false end
+    local h = getHealthObject(model)
+    if h and h:IsA("Humanoid") then return h.Health > 0 end
+    if h and h.Value ~= nil then return h.Value > 0 end
+    local a = model:GetAttribute("Health") or model:GetAttribute("HP") or model:GetAttribute("HitPoints")
+    if type(a) == "number" then return a > 0 end
+    return true
+end
+local function playerFromCharacter(model)
+    if not model then return nil end
+    return Players:GetPlayerFromCharacter(model)
+end
+local idAttrs={"Id","ID","EntityId","EntityID","AnimalId","AnimalID","NetworkId","NetworkID"}
+local speciesAttrs={"Species","species","AnimalSpecies","EntitySpecies","MobSpecies","NPCSpecies","AnimalType","MobType","NPCType"}
+local function scalarChild(model,names)
+    for _,name in ipairs(names) do
+        local child=model:FindFirstChild(name)
+        if child and (child:IsA("StringValue") or child:IsA("IntValue") or child:IsA("NumberValue")) then return child.Value end
+    end
+end
+local function modelEntityId(model)
+    for _,name in ipairs(idAttrs) do
+        local v=model:GetAttribute(name)
+        if type(v)=="number" or type(v)=="string" then return tostring(v) end
+    end
+    local child=scalarChild(model,idAttrs)
+    if child~=nil then return tostring(child) end
+    if tostring(model.Name):match("^%d+$") then return tostring(model.Name) end
+end
+local function modelSpecies(model)
+    local node=model
+    for _=1,4 do
+        if not node or node==Workspace then break end
+        for _,name in ipairs(speciesAttrs) do
+            local v=node:GetAttribute(name)
+            if type(v)=="string" and v~="" then return v:lower() end
+        end
+        local child=scalarChild(node,speciesAttrs)
+        if type(child)=="string" and child~="" then return child:lower() end
+        local id=modelEntityId(node)
+        if id and hub.wildlifeSpeciesById[id] then return hub.wildlifeSpeciesById[id] end
+        node=node.Parent
+    end
+end
+
+local function classifyModel(model)
+    if not model or not model:IsA("Model") or not model:IsDescendantOf(Workspace) then return nil end
+    local player = playerFromCharacter(model)
+    if player then
+        if player == LocalPlayer then return nil end
+        return isFriendly(player) and "FriendlyPlayer" or "EnemyPlayer"
+    end
+    local n = model.Name:lower()
+    local species = modelSpecies(model) or ""
+    local hostileAttr = model:GetAttribute("Hostile") or model:GetAttribute("Enemy") or model:GetAttribute("Aggressive")
+    local bossAttr = model:GetAttribute("Boss") or model:GetAttribute("IsBoss")
+    local npcAttr = model:GetAttribute("NPC") or model:GetAttribute("Mob") or model:GetAttribute("IsNPC")
+    local tags = ""
+    pcall(function() tags = table.concat(CollectionService:GetTags(model), " "):lower() end)
+    local identity=n.." "..species.." "..tags
+    if bossAttr or containsAny(identity, bossTokens) or tags:find("boss",1,true) then return "Boss" end
+    if identity:find("zombie",1,true) or containsAny(identity, knownZombieTokens) then
+        return containsAny(identity, eliteTokens) and "Elite" or "Mob"
+    end
+    if species~="" then return containsAny(identity,eliteTokens) and "Elite" or "Mob" end
+    if hostileAttr == true and (getHealthObject(model) or npcAttr) then return "Mob" end
+    if (tags:find("hostile",1,true) or tags:find("enemy",1,true) or tags:find("animal",1,true)
+        or tags:find("wildlife",1,true) or tags:find("npc",1,true) or tags:find("creature",1,true))
+        and (getHealthObject(model) or npcAttr) then return "Mob" end
+    if npcAttr == true then return containsAny(identity, eliteTokens) and "Elite" or "Mob" end
+    return nil
+end
+hub.classifyModel = classifyModel
+
+local function potentialNPC(model)
+    if not model or not model:IsA("Model") or not model:IsDescendantOf(Workspace) then return false end
+    if Players:GetPlayerFromCharacter(model) then return false end
+    local n=model.Name:lower()
+    if containsAny(n,knownZombieTokens) or containsAny(n,bossTokens) then return true end
+    if model:FindFirstChildOfClass("Humanoid") or model:FindFirstChildOfClass("AnimationController") then return true end
+    local id=modelEntityId(model)
+    if id and hub.wildlifeSpeciesById[id] then return true end
+    if modelSpecies(model) then return true end
+    for _,name in ipairs({"Hostile","Enemy","Aggressive","NPC","Mob","IsNPC","Boss","IsBoss"}) do
+        if model:GetAttribute(name)~=nil then return true end
+    end
+    local tagged=false
+    pcall(function()
+        for _,tag in ipairs(CollectionService:GetTags(model)) do
+            local low=tag:lower()
+            if low:find("zombie",1,true) or low:find("npc",1,true) or low:find("mob",1,true)
+                or low:find("enemy",1,true) or low:find("hostile",1,true) or low:find("animal",1,true)
+                or low:find("wildlife",1,true) then tagged=true break end
+        end
+    end)
+    return tagged
+end
+local function refreshCombatModel(model)
+    if not model or not model.Parent then
+        hub.combatCandidates[model]=nil
+        hub.combatTargets[model]=nil
+        return
+    end
+    if not potentialNPC(model) then return end
+    hub.combatCandidates[model]=true
+    local cat=classifyModel(model)
+    if cat=="Boss" or cat=="Elite" or cat=="Mob" then hub.combatTargets[model]=cat else hub.combatTargets[model]=nil end
+end
+
+-- Prefer the game's player-facing wildlife name instead of internal names like
+-- EliteBull/ZombieSpear. Pinned Billboard labels are strongest, followed by
+-- explicit metadata/species, then a cleaned internal fallback.
+local displayNames=setmetatable({}, {__mode="k"})
+local displayAttrNames={"DisplayName","displayName","SpeciesName","speciesName","AnimalName","animalName","CommonName","commonName","Title","title","Label","label","TargetName","targetName"}
+local function cleanDisplayText(value)
+    if type(value)~="string" then return nil end
+    local s=value:gsub("^%s+",""):gsub("%s+$","")
+    if s=="" or #s>60 then return nil end
+    if s:match("^%d+[%s%.]*$") or s:lower():find("stud",1,true) then return nil end
+    return s
+end
+local function humanizeName(value)
+    local s=tostring(value or "")
+    s=s:gsub("_"," "):gsub("%-"," ")
+    s=s:gsub("(%l)(%u)","%1 %2")
+    s=s:gsub("(%a)(%d)","%1 %2"):gsub("(%d)(%a)","%1 %2")
+    s=s:gsub("%s+"," "):gsub("^%s+",""):gsub("%s+$","")
+    return s
+end
+local function explicitDisplayName(model)
+    local node=model
+    for _=1,3 do
+        if not node or node==Workspace then break end
+        for _,name in ipairs(displayAttrNames) do
+            local v=cleanDisplayText(node:GetAttribute(name))
+            if v then return v end
+            local child=node:FindFirstChild(name)
+            if child and child:IsA("StringValue") then
+                v=cleanDisplayText(child.Value)
+                if v then return v end
+            end
+        end
+        node=node.Parent
+    end
+end
+local function billboardModel(gui)
+    if not gui:IsA("BillboardGui") then return nil end
+    local adornee=gui.Adornee
+    if not adornee then return nil end
+    if adornee:IsA("Model") then return adornee end
+    return adornee:FindFirstAncestorOfClass("Model")
+end
+local function refreshPinnedDisplayNames()
+    local roots={Workspace}
+    local pg=LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then roots[#roots+1]=pg end
+    for _,root in ipairs(roots) do
+        for _,gui in ipairs(root:GetDescendants()) do
+            if gui:IsA("BillboardGui") then
+                local model=billboardModel(gui)
+                if model and model:IsDescendantOf(Workspace) and potentialNPC(model) then
+                    local context=(gui.Name.." "..(gui.Parent and gui.Parent.Name or "")):lower()
+                    local best
+                    for _,d in ipairs(gui:GetDescendants()) do
+                        if d:IsA("TextLabel") or d:IsA("TextButton") then
+                            local txt=cleanDisplayText(d.Text)
+                            if txt and not txt:find("HP",1,true) and not txt:find("%",1,true) then
+                                local low=txt:lower()
+                                local useful=context:find("pin",1,true) or context:find("track",1,true)
+                                    or context:find("marker",1,true) or context:find("animal",1,true)
+                                    or context:find("wild",1,true) or low:find("bull",1,true)
+                                    or low:find("zombie",1,true) or low:find("deer",1,true)
+                                    or low:find("horse",1,true) or low:find("cow",1,true)
+                                if useful and (not best or #txt>#best) then best=txt end
+                            end
+                        end
+                    end
+                    if best then displayNames[model]=best end
+                end
+            end
+        end
+    end
+end
+local function creatureDisplayName(model)
+    if not model then return "Unknown" end
+    local pinned=displayNames[model]
+    if pinned then return pinned end
+    local explicit=explicitDisplayName(model)
+    if explicit then return explicit end
+    local species=modelSpecies(model)
+    if species and species~="" then return humanizeName(species) end
+    return humanizeName(model.Name)
+end
+hub.creatureDisplayName=creatureDisplayName
+
+local function getRoot(model)
+    if not model then return nil end
+    return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+end
+local function targetParts(model, headFirst)
+    local out, used = {}, {}
+    local order = headFirst
+        and {"Head","Skull","Face","Neck","UpperTorso","Torso","HumanoidRootPart"}
+        or {"UpperTorso","Torso","HumanoidRootPart","Neck","Head","Skull","Face"}
+    for _,name in ipairs(order) do
+        local p = model:FindFirstChild(name, true)
+        if p and p:IsA("BasePart") and not used[p] then used[p] = true out[#out+1] = p end
+    end
+    if #out == 0 then
+        local root = getRoot(model)
+        if root then out[#out+1] = root used[root] = true end
+    end
+    if headFirst and not model:FindFirstChild("Head", true) then
+        local best, bestY
+        for _,p in ipairs(model:GetDescendants()) do
+            if p:IsA("BasePart") and not used[p] and p.Transparency < 1 then
+                if not bestY or p.Position.Y > bestY then best,bestY = p,p.Position.Y end
+            end
+        end
+        if best then table.insert(out,1,best) end
+    end
+    return out
+end
+
+local function categoryPriority(category)
+    if category == "EnemyPlayer" then return -85 end
+    if category == "Boss" then return -70 end
+    if category == "Elite" then return -35 end
+    if category == "Mob" then return 0 end
+    return 1000
+end
+local function modeAllows(category)
+    local mode = cfg.combat.targetMode
+    if mode == "Players" then return category == "EnemyPlayer" end
+    if mode == "PvE" then return category == "Boss" or category == "Elite" or category == "Mob" end
+    return category == "EnemyPlayer" or category == "Boss" or category == "Elite" or category == "Mob"
+end
+
+local function lineVisible(origin, part, targetModel)
+    local own = LocalPlayer.Character
+    local delta = part.Position - origin
+    if delta.Magnitude < 0.01 then return true end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.IgnoreWater = true
+    params.FilterDescendantsInstances = own and {own} or {}
+    local hit = Workspace:Raycast(origin, delta, params)
+    return not hit or hit.Instance:IsDescendantOf(targetModel)
+end
+
+local function collectTargets()
+    local list = {}
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and not isFriendly(player) then
+            local model = player.Character
+            if model and alive(model) and model:IsDescendantOf(Workspace) then
+                list[#list+1] = {model=model, category="EnemyPlayer", player=player}
+            end
+        end
+    end
+    for model,category in pairs(hub.combatTargets) do
+        if model and model.Parent and (category == "Boss" or category == "Elite" or category == "Mob") and alive(model) then
+            list[#list+1] = {model=model, category=category}
+        end
+    end
+    return list
+end
+
+local function currentOrigin()
+    Camera = Workspace.CurrentCamera or Camera
+    local char = LocalPlayer.Character
+    local root = char and getRoot(char)
+    return Camera and Camera.CFrame.Position or (root and root.Position)
+end
+
+local bowWeaponTokens = {"bow","crossbow","longbow","blowgun"}
+local gunWeaponTokens = {"rifle","pistol","gun","shotgun","revolver","carbine","musket","smg","flintlock"}
+local heldThrowableTokens = {"spear","javelin","throwingknife","throwing knife"}
+local function objectMatchesTokens(obj,tokens)
+    if typeof(obj) ~= "Instance" then return false end
+    local n=obj.Name:lower()
+    for _,token in ipairs(tokens) do
+        if n:find(token,1,true) then return true end
+    end
+    return false
+end
+local function isBowWeaponObject(obj)
+    return objectMatchesTokens(obj,bowWeaponTokens)
+end
+local function isGunWeaponObject(obj)
+    return objectMatchesTokens(obj,gunWeaponTokens)
+end
+local function descendantMatchesTokens(obj,tokens)
+    for _,d in ipairs(obj:GetDescendants()) do
+        if objectMatchesTokens(d,tokens) then return true end
+    end
+    return false
+end
+local function itemIdentity(obj)
+    local out={obj.Name}
+    for _,name in ipairs({"Item","ItemName","Weapon","WeaponName","Type","WeaponType"}) do
+        local v=obj:GetAttribute(name)
+        if type(v)=="string" and v~="" then out[#out+1]=v end
+    end
+    return table.concat(out," "):lower()
+end
+local function isRangedWeaponObject(obj)
+    if typeof(obj)~="Instance" then return false end
+    local identity=itemIdentity(obj)
+    if containsAny(identity,heldThrowableTokens) or descendantMatchesTokens(obj,heldThrowableTokens) then return false end
+    if containsAny(identity,bowWeaponTokens) or containsAny(identity,gunWeaponTokens)
+        or descendantMatchesTokens(obj,bowWeaponTokens) or descendantMatchesTokens(obj,gunWeaponTokens) then return true end
+    for _,name in ipairs({"IsRanged","Ranged"}) do if obj:GetAttribute(name)==true then return true end end
+    for _,name in ipairs({"ProjectileSpeed","ProjectileVelocity","BulletSpeed","ArrowSpeed","MuzzleVelocity"}) do
+        local v=obj:GetAttribute(name)
+        if type(v)=="number" and v>0 then return true end
+    end
+    return false
+end
+local function weaponObject()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    for _,child in ipairs(char:GetChildren()) do
+        if (child:IsA("Tool") or child:IsA("Model")) and isRangedWeaponObject(child) then return child end
+    end
+    for _,child in ipairs(char:GetDescendants()) do
+        if child:IsA("Tool") and isRangedWeaponObject(child) then return child end
+    end
+    return nil
+end
+local speedAttrs = {"ProjectileSpeed","ProjectileVelocity","BulletSpeed","ArrowSpeed","MuzzleVelocity","Velocity","Speed"}
+local gravityAttrs = {"ProjectileGravity","Gravity","DropGravity","BulletGravity","ArrowGravity"}
+local function numberFromObject(obj, names)
+    local cursor = obj
+    for _=1,3 do
+        if not cursor then break end
+        for _,name in ipairs(names) do
+            local value = cursor:GetAttribute(name)
+            if type(value) == "number" and value > 0 then return value end
+            local child = cursor:FindFirstChild(name)
+            if child and (child:IsA("NumberValue") or child:IsA("IntValue")) and child.Value > 0 then return child.Value end
+        end
+        cursor = cursor.Parent
+    end
+end
+local function weaponProfile(preferred)
+    local obj = preferred or weaponObject()
+    local name = obj and obj.Name or ""
+    local low = name:lower()
+    local speed = obj and numberFromObject(obj, speedAttrs)
+    local gravity = obj and numberFromObject(obj, gravityAttrs)
+    local projectile = low:find("bow",1,true) or low:find("crossbow",1,true) or low:find("blowgun",1,true) or low:find("arrow",1,true)
+    local firearm = obj and isGunWeaponObject(obj) or false
+    if not speed then
+        if low:find("crossbow",1,true) then speed = 330
+        elseif low:find("longbow",1,true) then speed = 300
+        elseif low:find("bow",1,true) then speed = 265
+        elseif firearm then speed = 1500 end
+    end
+    if not gravity and projectile then gravity = Workspace.Gravity * 0.55 end
+    return {object=obj,name=name,speed=speed,gravity=gravity or 0,projectile=projectile,firearm=firearm}
+end
+
+local motionCache=setmetatable({}, {__mode="k"})
+local function smoothedVelocity(part)
+    local raw=part.AssemblyLinearVelocity
+    if raw.Magnitude>220 then raw=raw.Unit*220 end
+    local t=now()
+    local state=motionCache[part]
+    if not state or t-state.t>0.4 then
+        state={v=raw,t=t}
+    else
+        local blend=math.clamp((t-state.t)*8,0.18,0.62)
+        state.v=state.v:Lerp(raw,blend)
+        state.t=t
+    end
+    motionCache[part]=state
+    return state.v
+end
+
+local function predictedPoint(part, origin, profile)
+    if not cfg.combat.prediction or not profile or not profile.speed or profile.speed <= 1 then return part.Position end
+    local velocity = smoothedVelocity(part)
+    local distance = (part.Position-origin).Magnitude
+    local scale=math.clamp(tonumber(cfg.combat.predictionScale) or 1,0.5,1.6)
+    local t = math.clamp((distance/profile.speed)*scale, 0, 2.5)
+    local point = part.Position + velocity*t
+    if profile.gravity and profile.gravity > 0 and not profile.firearm then
+        point += Vector3.new(0, 0.5*profile.gravity*t*t, 0)
+    end
+    return point
+end
+
+local function selectTarget(fresh, preferredWeapon)
+    Camera = Workspace.CurrentCamera or Camera
+    if not Camera then return nil end
+    local origin = currentOrigin()
+    if not origin then return nil end
+    local centre = Camera.ViewportSize*0.5
+    local best,bestScore
+    local profile = weaponProfile(preferredWeapon)
+    for _,entry in ipairs(collectTargets()) do
+        if modeAllows(entry.category) then
+            local root = getRoot(entry.model)
+            if root and (root.Position-origin).Magnitude <= cfg.combat.maxDistance then
+                local parts = targetParts(entry.model, cfg.combat.headPriority)
+                for index,part in ipairs(parts) do
+                    local screen,onScreen = Camera:WorldToViewportPoint(part.Position)
+                    if onScreen and screen.Z > 0 then
+                        local screenDist = (Vector2.new(screen.X,screen.Y)-centre).Magnitude
+                        if screenDist <= cfg.combat.radius and lineVisible(origin,part,entry.model) then
+                            local distance=(part.Position-origin).Magnitude
+                            local score=screenDist + distance*0.018 + categoryPriority(entry.category) + (index-1)*18
+                            if cfg.combat.stickiness and hub.lastTarget == entry.model and now()-hub.lastTargetAt < 1.25 then score -= 145 end
+                            if not bestScore or score < bestScore then
+                                bestScore=score
+                                best={model=entry.model,part=part,player=entry.player,category=entry.category,
+                                    origin=origin,distance=distance,screenDistance=screenDist,profile=profile}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if best then
+        best.point = predictedPoint(best.part,best.origin,best.profile)
+        if not lineVisible(best.origin, best.part, best.model) then best.point = best.part.Position end
+        local predictedDelta = best.point - best.origin
+        if predictedDelta.Magnitude > 0.01 then
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            params.IgnoreWater = true
+            params.FilterDescendantsInstances = LocalPlayer.Character and {LocalPlayer.Character} or {}
+            local predictedHit = Workspace:Raycast(best.origin, predictedDelta, params)
+            if predictedHit and not predictedHit.Instance:IsDescendantOf(best.model) then best.point = best.part.Position end
+        end
+        best.direction = (best.point-best.origin).Unit
+        hub.lastTarget,best.selectedAt = best.model,now()
+        hub.lastTargetAt = now()
+    elseif fresh then
+        hub.lastTarget=nil
+    end
+    return best
+end
+hub.selectTarget = selectTarget
+
+-- ---------- visual system ----------
+local colours = {
+    FriendlyPlayer = Color3.fromRGB(92,174,255),
+    EnemyPlayer = Color3.fromRGB(255,92,106),
+    Boss = Color3.fromRGB(255,174,64),
+    Elite = Color3.fromRGB(235,111,255),
+    Mob = Color3.fromRGB(255,214,94),
+    SleepingBag = Color3.fromRGB(120,220,184),
+    Airdrop = Color3.fromRGB(107,190,255),
+    AirdropOpened = Color3.fromRGB(132,139,151),
+}
+local function addHighlight(model, category)
+    if hub.highlights[model] then return hub.highlights[model] end
+    local h=Instance.new("Highlight")
+    h.Name="VexedWallsOutline"
+    h.Adornee=model
+    h.FillTransparency=1
+    h.OutlineTransparency=0
+    h.OutlineColor=colours[category] or Color3.new(1,1,1)
+    h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+    h.Parent=model
+    hub.highlights[model]=h
+    return h
+end
+local function removeHighlight(model)
+    destroyObject(hub.highlights[model])
+    hub.highlights[model]=nil
+end
+local function tagAnchor(model)
+    if model:IsA("Model") then return model:FindFirstChild("Head",true) or getRoot(model) end
+    if model:IsA("BasePart") then return model end
+end
+local function addTag(model, category, text)
+    local existing=hub.tags[model]
+    if existing and existing.Parent then
+        local label=existing:FindFirstChild("Text")
+        if label then label.Text=text label.TextColor3=colours[category] or Color3.new(1,1,1) end
+        existing.MaxDistance=cfg.visuals.maxDistance
+        return existing
+    end
+    local anchor=tagAnchor(model)
+    if not anchor then return nil end
+    local gui=Instance.new("BillboardGui")
+    gui.Name="VexedWallsTag"
+    gui.AlwaysOnTop=true
+    gui.Size=UDim2.fromOffset(180,24)
+    gui.StudsOffset=Vector3.new(0,2.7,0)
+    gui.MaxDistance=cfg.visuals.maxDistance
+    gui.Adornee=anchor
+    gui.Parent=anchor
+    local label=Instance.new("TextLabel")
+    label.Name="Text"
+    label.BackgroundTransparency=1
+    label.Size=UDim2.fromScale(1,1)
+    label.Font=Enum.Font.GothamMedium
+    label.TextSize=12
+    label.TextColor3=colours[category] or Color3.new(1,1,1)
+    label.TextStrokeTransparency=0.45
+    label.Text=text
+    label.Parent=gui
+    hub.tags[model]=gui
+    return gui
+end
+local function removeTag(model)
+    destroyObject(hub.tags[model])
+    hub.tags[model]=nil
+end
+local function clearVisual(model)
+    removeHighlight(model)
+    removeTag(model)
+end
+
+local function isSleepingBag(obj)
+    local n=obj.Name:lower()
+    return n=="sleepingbag" or n=="sleeping bag" or n:find("sleepingbag",1,true)~=nil
+end
+local function hasAirdropEvidence(obj)
+    local cursor=obj
+    for _=1,5 do
+        if not cursor or cursor==Workspace then break end
+        local n=cursor.Name:lower()
+        if n=="airdrop" or n=="air drop" or n=="supplydrop" or n=="supply drop"
+            or n:find("airdrop",1,true) or n:find("supplydrop",1,true) then
+            return true
+        end
+        for _,attr in ipairs({"AirDrop","Airdrop","IsAirDrop","SupplyDrop","IsSupplyDrop"}) do
+            if cursor:GetAttribute(attr)==true then return true end
+        end
+        local tagged=false
+        pcall(function()
+            for _,tag in ipairs(CollectionService:GetTags(cursor)) do
+                local low=tag:lower()
+                if low:find("airdrop",1,true) or low:find("supplydrop",1,true) then tagged=true break end
+            end
+        end)
+        if tagged then return true end
+        cursor=cursor.Parent
+    end
+    return false
+end
+local function isAirdrop(obj)
+    local n=obj.Name:lower()
+    if n=="airdrop" or n=="air drop" or n=="supplydrop" or n=="supply drop" then return true end
+    if n:find("airdrop",1,true) or n:find("supplydrop",1,true) then return true end
+    -- Generic SupplyCrate/Crate objects are common at POIs (including the mine);
+    -- require explicit drop evidence so static loot boxes are never labelled AIRDROP.
+    if n=="supplycrate" or n=="supply crate" then return hasAirdropEvidence(obj) end
+    return false
+end
+local airdropStateCache=setmetatable({}, {__mode="k"})
+local openedStateAttrs={"Opened","IsOpened","Open","IsOpen","Looted","IsLooted","Claimed","IsClaimed","Empty","IsEmpty","Depleted","IsDepleted"}
+local unopenedStateAttrs={"Closed","IsClosed","Sealed","IsSealed","Full","IsFull","Unopened","IsUnopened"}
+local function stateWord(value)
+    if type(value)~="string" then return nil end
+    local s=value:lower()
+    if s:find("opened",1,true) or s=="open" or s:find("looted",1,true)
+        or s:find("empty",1,true) or s:find("depleted",1,true) or s:find("claimed",1,true) then return "OPENED" end
+    if s:find("closed",1,true) or s:find("sealed",1,true) or s:find("unopened",1,true)
+        or s=="full" or s=="ready" then return "UNOPENED" end
+end
+local function computeAirdropState(obj)
+    local scope=obj
+    if not scope:IsA("Model") then scope=scope:FindFirstAncestorOfClass("Model") or scope end
+    local opened=false
+    local unopened=false
+    local function inspect(node)
+        local low=node.Name:lower():gsub("[%s_%-]","")
+        if low=="crateempty" or low=="emptycrate" or low=="openedcrate" or low=="opencrate"
+            or low=="lootedcrate" or low=="depletedcrate" then opened=true end
+        for _,name in ipairs(openedStateAttrs) do
+            local v=node:GetAttribute(name)
+            if v==true or stateWord(v)=="OPENED" then opened=true end
+        end
+        for _,name in ipairs(unopenedStateAttrs) do
+            local v=node:GetAttribute(name)
+            if v==true or stateWord(v)=="UNOPENED" then unopened=true end
+        end
+        if node:IsA("BoolValue") then
+            local n=node.Name:lower()
+            if (n:find("open",1,true) or n:find("loot",1,true) or n:find("empty",1,true)
+                or n:find("claim",1,true) or n:find("deplet",1,true)) and node.Value==true then opened=true end
+            if (n:find("closed",1,true) or n:find("sealed",1,true) or n:find("unopened",1,true)) and node.Value==true then unopened=true end
+        elseif node:IsA("StringValue") then
+            local word=stateWord(node.Value)
+            if word=="OPENED" then opened=true elseif word=="UNOPENED" then unopened=true end
+        elseif node:IsA("ProximityPrompt") then
+            local action=(tostring(node.ActionText or "").." "..tostring(node.ObjectText or "")):lower()
+            if node.Enabled and (action:find("open",1,true) or action:find("loot",1,true)
+                or action:find("search",1,true) or action:find("unlock",1,true)) then unopened=true end
+            if action:find("close",1,true) then opened=true end
+        end
+    end
+    inspect(scope)
+    if scope:IsA("Model") or scope:IsA("Folder") then
+        local count=0
+        for _,d in ipairs(scope:GetDescendants()) do
+            inspect(d)
+            count+=1
+            if count>=320 then break end
+        end
+    end
+    if opened then return "OPENED" end
+    if unopened then return "UNOPENED" end
+    return "UNKNOWN"
+end
+local function airdropState(obj)
+    local t=now()
+    local cached=airdropStateCache[obj]
+    if cached and cached.expires>t then return cached.value end
+    local value=computeAirdropState(obj)
+    airdropStateCache[obj]={value=value,expires=t+0.65}
+    return value
+end
+hub.airdropState=airdropState
+
+local function worldCategory(obj)
+    if obj:IsA("Model") then
+        local class=classifyModel(obj)
+        if class == "Boss" or class == "Elite" or class == "Mob" then return class end
+    end
+    if isSleepingBag(obj) then return "SleepingBag" end
+    if isAirdrop(obj) then return "Airdrop" end
+end
+local function registerWorld(obj)
+    if not hub.active or not obj or not obj.Parent then return end
+    local cat=worldCategory(obj)
+    if cat then hub.trackedWorld[obj]=cat end
+end
+local function initialWorldScan()
+    local count=0
+    for _,d in ipairs(Workspace:GetDescendants()) do
+        if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then
+            registerWorld(d)
+            if d:IsA("Model") and potentialNPC(d) then refreshCombatModel(d) end
+            count+=1
+            if count%800==0 then task.wait() end
+        end
+    end
+end
+
+task.spawn(initialWorldScan)
+connect(Workspace.DescendantAdded,function(d)
+    if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then task.defer(registerWorld,d) end
+    task.defer(function()
+        local node=d:IsA("Model") and d or d.Parent
+        for _=1,4 do
+            if not node or node==Workspace then break end
+            if node:IsA("Model") and potentialNPC(node) then refreshCombatModel(node) end
+            node=node.Parent
+        end
+    end)
+end)
+connect(Workspace.DescendantRemoving,function(d)
+    if hub.trackedWorld[d] then hub.trackedWorld[d]=nil clearVisual(d) end
+    hub.combatCandidates[d]=nil
+    hub.combatTargets[d]=nil
+    airdropStateCache[d]=nil
+end)
+
+local function setWorldESP(value)
+    cfg.visuals.worldESP=value~=false
+    if not cfg.visuals.worldESP then
+        for obj,_ in pairs(hub.trackedWorld) do clearVisual(obj) end
+    end
+end
+hub.setWorldESP=setWorldESP
+
+local function updatePlayerVisual(player)
+    local model=player.Character
+    if not model then return end
+    if not cfg.visuals.players then clearVisual(model) return end
+    local root=getRoot(model)
+    local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+    if not root or not ownRoot or (root.Position-ownRoot.Position).Magnitude>cfg.visuals.maxDistance then clearVisual(model) return end
+    local category=isFriendly(player) and "FriendlyPlayer" or "EnemyPlayer"
+    local h=addHighlight(model,category)
+    h.OutlineColor=colours[category]
+    if cfg.visuals.playerTags then
+        local dist=math.floor((root.Position-ownRoot.Position).Magnitude+0.5)
+        addTag(model,category,string.format("%s  %d studs",player.Name,dist))
+    else removeTag(model) end
+end
+local function updateWorldVisual(obj,category)
+    if not obj.Parent then clearVisual(obj) hub.trackedWorld[obj]=nil return end
+    if cfg.visuals.worldESP==false then clearVisual(obj) return end
+    local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+    local root=tagAnchor(obj)
+    if not ownRoot or not root or (root.Position-ownRoot.Position).Magnitude>cfg.visuals.maxDistance then clearVisual(obj) return end
+    local enabled = (category=="SleepingBag" and cfg.visuals.sleepingBags) or (category=="Airdrop" and cfg.visuals.airdrops)
+        or ((category=="Boss" or category=="Elite" or category=="Mob") and cfg.visuals.hostiles)
+    if not enabled then clearVisual(obj) return end
+    local visualCategory=category
+    local dropState=nil
+    if category=="Airdrop" then
+        dropState=airdropState(obj)
+        if dropState=="OPENED" then visualCategory="AirdropOpened" end
+    end
+    local h=addHighlight(obj,visualCategory)
+    h.OutlineColor=colours[visualCategory] or Color3.new(1,1,1)
+    local wantsTag=(category=="SleepingBag" or category=="Airdrop") and cfg.visuals.worldTags or ((category=="Boss" or category=="Elite" or category=="Mob") and cfg.visuals.hostileTags)
+    if wantsTag then
+        local dist=math.floor((root.Position-ownRoot.Position).Magnitude+0.5)
+        local text
+        if category=="SleepingBag" then text="SLEEPING BAG"
+        elseif category=="Airdrop" then text="AIRDROP  "..tostring(dropState or "UNKNOWN")
+        else text=string.upper(creatureDisplayName(obj)) end
+        addTag(obj,visualCategory,string.format("%s  %d studs",text,dist))
+    else removeTag(obj) end
+end
+
+task.spawn(function()
+    local nextCombatRefresh=0
+    local nextNameRefresh=0
+    while hub.active do
+        for _,p in ipairs(Players:GetPlayers()) do if p~=LocalPlayer then updatePlayerVisual(p) end end
+        for obj,cat in pairs(hub.trackedWorld) do updateWorldVisual(obj,cat) end
+        local t=now()
+        if t>=nextCombatRefresh then
+            nextCombatRefresh=t+0.6
+            for model,_ in pairs(hub.combatCandidates) do refreshCombatModel(model) end
+        end
+        if t>=nextNameRefresh then
+            nextNameRefresh=t+2.0
+            pcall(refreshPinnedDisplayNames)
+        end
+        task.wait(0.25)
+    end
+end)
+
+-- ---------- combat compatibility ----------
+-- v4.1.8: network silent aim is retired. Keep a harmless compatibility stub
+-- so older external calls cannot install a __namecall/Shoot hook.
+local silentAimHookInstalled=false
+local function installSilentAimHook()
+    cfg.combat.silentAim=false
+    return false
+end
+hub.installSilentAimHook=installSilentAimHook
+
+-- ---------- visible aim helper ----------
+local freecamActive=false
+local AIM_PRIME_ACTION="VexedWallsAimPrime"
+
+local function activeAimWeapon()
+    if not cfg.combat.aimAssist or cfg.menuVisible or freecamActive then return nil end
+    local weapon=weaponObject()
+    if not weapon then return nil end
+    local rmb=UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+    local lmb=cfg.combat.aimWhileFiring and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+    local hipfire=UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+    return (rmb or lmb or hipfire) and weapon or nil
+end
+
+local function aimAlpha(dt,target,prime)
+    local strength=math.clamp(tonumber(cfg.combat.aimStrength) or 22,4,30)
+    local base=math.clamp(1-math.exp(-dt*strength),0.06,0.62)
+    if prime then
+        local sd=target and target.screenDistance or 999
+        if sd<=80 then return 0.90 end
+        if sd<=180 then return 0.78 end
+        if sd<=320 then return 0.62 end
+        return 0.48
+    end
+    return base
+end
+
+local function applyAimHelper(target,alpha)
+    Camera=Workspace.CurrentCamera or Camera
+    if not target or not Camera or freecamActive or cfg.menuVisible then return false end
+    local delta=target.point-Camera.CFrame.Position
+    if delta.Magnitude<0.01 then return false end
+    local desired=CFrame.lookAt(Camera.CFrame.Position,target.point,Camera.CFrame.UpVector)
+    Camera.CFrame=Camera.CFrame:Lerp(desired,math.clamp(alpha,0,0.9))
+    return true
+end
+
+-- Prime the camera before the same fire input is passed through. This is camera-only:
+-- no Shoot remote rewrite, no __namecall hook, and no packet mutation.
+ContextActionService:BindActionAtPriority(
+    AIM_PRIME_ACTION,
+    function(_,inputState,inputObject)
+        if inputState==Enum.UserInputState.Begin and cfg.combat.aimAssist and cfg.combat.aimWhileFiring
+            and not cfg.menuVisible and not freecamActive then
+            if inputObject.UserInputType==Enum.UserInputType.MouseButton1
+                or inputObject.KeyCode==Enum.KeyCode.ButtonR2
+                or inputObject.KeyCode==Enum.KeyCode.LeftShift then
+                local weapon=weaponObject()
+                if weapon and isRangedWeaponObject(weapon) then
+                    local target=selectTarget(false,weapon)
+                    if target then applyAimHelper(target,aimAlpha(1/60,target,true)) end
+                end
+            end
+        end
+        return Enum.ContextActionResult.Pass
+    end,
+    false,
+    Enum.ContextActionPriority.High.Value+1500,
+    Enum.UserInputType.MouseButton1,
+    Enum.KeyCode.ButtonR2,
+    Enum.KeyCode.LeftShift
+)
+
+-- ---------- camera helpers ----------
+local originalZoomMin,originalZoomMax=LocalPlayer.CameraMinZoomDistance,LocalPlayer.CameraMaxZoomDistance
+local originalFov=Camera and Camera.FieldOfView or 70
+
+-- Real detached freecam. The character stays in place; the camera becomes Scriptable.
+local freecamPosition=nil
+local freecamYaw=0
+local freecamPitch=0
+local freecamRestore={}
+local freecamPartTransparency=setmetatable({}, {__mode="k"})
+local FREECAM_ACTION="VexedWallsFreecamSink"
+local CAMERA_RENDER_ACTION="VexedWallsCameraAssist"
+
+local function captureBodyVisibility()
+    local char=LocalPlayer.Character
+    if not char then return end
+    for _,d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then
+            if freecamPartTransparency[d]==nil then freecamPartTransparency[d]=d.LocalTransparencyModifier end
+            d.LocalTransparencyModifier=0
+        end
+    end
+end
+
+local function restoreBodyVisibility()
+    for part,value in pairs(freecamPartTransparency) do
+        if part and part.Parent then pcall(function() part.LocalTransparencyModifier=value end) end
+    end
+    table.clear(freecamPartTransparency)
+end
+
+local function sinkCharacterMovement()
+    return Enum.ContextActionResult.Sink
+end
+
+local function rotationFromAngles()
+    return CFrame.fromOrientation(freecamPitch,freecamYaw,0)
+end
+
+local function setFreecam(value)
+    value=value==true
+    if value==freecamActive then
+        cfg.camera.freeView=value
+        return
+    end
+    Camera=Workspace.CurrentCamera or Camera
+    if value then
+        if not Camera then return end
+        freecamActive=true
+        cfg.camera.freeView=true
+        captureBodyVisibility()
+        freecamRestore.cameraType=Camera.CameraType
+        freecamRestore.cameraSubject=Camera.CameraSubject
+        freecamRestore.cameraCFrame=Camera.CFrame
+        freecamRestore.mouseBehavior=UserInputService.MouseBehavior
+        freecamRestore.mouseIcon=UserInputService.MouseIconEnabled
+
+        freecamPosition=Camera.CFrame.Position
+        local look=Camera.CFrame.LookVector
+        freecamPitch=math.asin(math.clamp(look.Y,-1,1))
+        freecamYaw=math.atan2(-look.X,-look.Z)
+
+        Camera.CameraType=Enum.CameraType.Scriptable
+        ContextActionService:BindActionAtPriority(
+            FREECAM_ACTION,
+            sinkCharacterMovement,
+            false,
+            Enum.ContextActionPriority.High.Value+1000,
+            Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,
+            Enum.KeyCode.Space,Enum.KeyCode.LeftControl,Enum.KeyCode.LeftShift
+        )
+        if not cfg.menuVisible then
+            UserInputService.MouseIconEnabled=false
+            UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+        end
+    else
+        freecamActive=false
+        cfg.camera.freeView=false
+        ContextActionService:UnbindAction(FREECAM_ACTION)
+        restoreBodyVisibility()
+        Camera=Workspace.CurrentCamera or Camera
+        if Camera then
+            if freecamRestore.cameraCFrame then Camera.CFrame=freecamRestore.cameraCFrame end
+            if freecamRestore.cameraSubject and freecamRestore.cameraSubject.Parent then
+                Camera.CameraSubject=freecamRestore.cameraSubject
+            else
+                local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                if hum then Camera.CameraSubject=hum end
+            end
+            Camera.CameraType=freecamRestore.cameraType or Enum.CameraType.Custom
+        end
+        if not cfg.menuVisible then
+            UserInputService.MouseIconEnabled=freecamRestore.mouseIcon==true
+            UserInputService.MouseBehavior=freecamRestore.mouseBehavior or Enum.MouseBehavior.Default
+        end
+        freecamPosition=nil
+        table.clear(freecamRestore)
+    end
+end
+hub.setFreecam=setFreecam
+
+connect(LocalPlayer.CharacterAdded,function()
+    if freecamActive then setFreecam(false) end
+end)
+
+connect(UserInputService.InputBegan,function(input,gp)
+    if gp then return end
+    if input.KeyCode==Enum.KeyCode.LeftAlt then
+        setFreecam(not freecamActive)
+        saveSettings()
+    end
+end)
+
+RunService:BindToRenderStep(CAMERA_RENDER_ACTION,Enum.RenderPriority.Camera.Value+10,function(dt)
+    if not hub.active then return end
+    Camera=Workspace.CurrentCamera or Camera
+
+    if freecamActive and Camera then
+        Camera.CameraType=Enum.CameraType.Scriptable
+        if not cfg.menuVisible then
+            local mouseDelta=UserInputService:GetMouseDelta()
+            freecamYaw-=mouseDelta.X*0.0025
+            freecamPitch=math.clamp(freecamPitch-mouseDelta.Y*0.0025,-1.52,1.52)
+
+            local rotation=rotationFromAngles()
+            local right=(UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+            local forward=(UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
+            local vertical=(UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and 1 or 0)
+            local speed=cfg.camera.freecamSpeed
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then speed*=3 end
+
+            local move=rotation.RightVector*right + rotation.LookVector*forward + Vector3.new(0,vertical,0)
+            if move.Magnitude>1 then move=move.Unit end
+            freecamPosition+=move*speed*dt
+            UserInputService.MouseIconEnabled=false
+            UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+        end
+        Camera.CFrame=CFrame.new(freecamPosition)*rotationFromAngles()
+    else
+        if cfg.camera.zoom then
+            LocalPlayer.CameraMaxZoomDistance=cfg.camera.zoomDistance
+            LocalPlayer.CameraMinZoomDistance=0.5
+        end
+        if Camera and cfg.camera.fov then Camera.FieldOfView=cfg.camera.fovValue end
+    end
+
+    local weapon=activeAimWeapon()
+    if weapon then
+        local target=selectTarget(false,weapon)
+        if target then
+            applyAimHelper(target,aimAlpha(dt,target,false))
+        else
+            hub.lastTarget=nil
+        end
+    end
+end)
+
+-- ---------- UI ----------
+local function parentForGui()
+    if type(gethui)=="function" then local ok,v=pcall(gethui) if ok and typeof(v)=="Instance" then return v end end
+    return CoreGui
+end
+local oldGui=parentForGui():FindFirstChild("VexedWallsHub")
+if oldGui then oldGui:Destroy() end
+local gui=Instance.new("ScreenGui")
+gui.Name="VexedWallsHub"
+gui.ResetOnSpawn=false
+gui.DisplayOrder=10000
+gui.IgnoreGuiInset=false
+gui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+gui.Parent=parentForGui()
+hub.gui=gui
+
+local C={bg=Color3.fromRGB(17,19,24),panel=Color3.fromRGB(25,28,35),line=Color3.fromRGB(49,54,66),text=Color3.fromRGB(239,242,247),dim=Color3.fromRGB(145,151,164),accent=Color3.fromRGB(99,166,255),on=Color3.fromRGB(50,112,79),off=Color3.fromRGB(53,57,68)}
+local function corner(obj,r) local c=Instance.new("UICorner") c.CornerRadius=UDim.new(0,r or 7) c.Parent=obj return obj end
+local function stroke(obj,col,t) local s=Instance.new("UIStroke") s.Color=col or C.line s.Transparency=t or 0 s.Thickness=1 s.Parent=obj return obj end
+local function label(parent,text,x,y,w,h,size,col)
+    local l=Instance.new("TextLabel") l.BackgroundTransparency=1 l.Text=text l.TextColor3=col or C.text l.Font=Enum.Font.GothamMedium l.TextSize=size or 12 l.TextXAlignment=Enum.TextXAlignment.Left l.Position=UDim2.fromOffset(x,y) l.Size=UDim2.fromOffset(w,h) l.Parent=parent return l
+end
+local function button(parent,text,x,y,w,h)
+    local b=Instance.new("TextButton") b.AutoButtonColor=false b.Text=text b.TextColor3=C.text b.Font=Enum.Font.GothamMedium b.TextSize=11 b.BackgroundColor3=C.off b.BorderSizePixel=0 b.Position=UDim2.fromOffset(x,y) b.Size=UDim2.fromOffset(w,h) b.Parent=parent corner(b,6) stroke(b) return b
+end
+
+local window=corner(Instance.new("Frame"),10)
+window.Name="Window" window.Size=UDim2.fromOffset(472,410) window.AnchorPoint=Vector2.new(.5,.5) window.Position=UDim2.fromScale(.5,.5) window.BackgroundColor3=C.bg window.BorderSizePixel=0 window.Parent=gui stroke(window)
+local title=label(window,"VEXED  /  WALLS",18,14,270,23,16)
+local versionLabel=label(window,"v"..VERSION.."  |  settings auto-save",18,38,300,18,10,C.dim)
+local close=button(window,"X",424,15,30,28)
+local body=Instance.new("Frame") body.BackgroundTransparency=1 body.Position=UDim2.fromOffset(18,104) body.Size=UDim2.fromOffset(436,258) body.Parent=window
+local statusPanel=corner(Instance.new("Frame"),7)
+statusPanel.BackgroundColor3=C.panel statusPanel.BorderSizePixel=0 statusPanel.Position=UDim2.fromOffset(12,373) statusPanel.Size=UDim2.fromOffset(448,28) statusPanel.Parent=window
+stroke(statusPanel,C.line,0.25)
+local status=label(statusPanel,"",10,4,428,20,10,C.dim)
+status.TextXAlignment=Enum.TextXAlignment.Center
+local toastText=""
+local toastUntil=0
+local function announce(text)
+    toastText=tostring(text or "")
+    toastUntil=now()+1.5
+end
+
+local tabs={}
+for i,name in ipairs({"Visuals","Combat","Camera"}) do
+    local b=button(window,name,18+(i-1)*145,70,136,28)
+    tabs[name]=b
+end
+local pageFrames={}
+for _,name in ipairs({"Visuals","Combat","Camera"}) do
+    local f=Instance.new("Frame") f.Name=name f.BackgroundTransparency=1 f.Size=UDim2.fromScale(1,1) f.Visible=false f.Parent=body pageFrames[name]=f
+end
+
+local rows={}
+local function refreshRow(row)
+    local value=row.get()
+    if row.kind=="toggle" then
+        row.button.Text=value and "ON" or "OFF"
+        row.button.BackgroundColor3=value and C.on or C.off
+    elseif row.kind=="choice" then row.button.Text=tostring(value)
+    elseif row.kind=="number" then row.button.Text=tostring(math.floor(value+0.5))..(row.suffix or "") end
+end
+local function addToggle(parent,y,name,get,set,desc)
+    label(parent,name,4,y,270,20,12)
+    if desc then label(parent,desc,4,y+16,315,14,9,C.dim) end
+    local b=button(parent,"OFF",352,y+1,76,26)
+    local row={kind="toggle",button=b,get=get} rows[#rows+1]=row refreshRow(row)
+    connect(b.Activated,function() set(not get()) refreshRow(row) saveSettings() end)
+    return y+(desc and 34 or 30)
+end
+local function addChoice(parent,y,name,get,set,values,desc)
+    label(parent,name,4,y,245,20,12)
+    if desc then label(parent,desc,4,y+16,300,14,9,C.dim) end
+    local b=button(parent,tostring(get()),316,y+1,112,26)
+    local row={kind="choice",button=b,get=get} rows[#rows+1]=row refreshRow(row)
+    connect(b.Activated,function()
+        local cur=get() local idx=table.find(values,cur) or 1 idx=idx%#values+1 set(values[idx])
+        for _,other in ipairs(rows) do refreshRow(other) end
+        saveSettings()
+    end)
+    return y+(desc and 34 or 30)
+end
+local function addNumber(parent,y,name,get,set,lo,hi,step,suffix)
+    label(parent,name,4,y,245,20,12)
+    local minus=button(parent,"-",286,y+1,34,26)
+    local value=button(parent,"",324,y+1,66,26)
+    local plus=button(parent,"+",394,y+1,34,26)
+    local row={kind="number",button=value,get=get,suffix=suffix} rows[#rows+1]=row refreshRow(row)
+    local function change(delta) set(math.clamp(get()+delta,lo,hi)) refreshRow(row) saveSettings() end
+    connect(minus.Activated,function() change(-step) end) connect(plus.Activated,function() change(step) end)
+    return y+30
+end
+
+local function applyVisualPreset(name)
+    cfg.visuals.preset=name
+    if name=="Clean" then
+        cfg.visuals.players=true cfg.visuals.playerTags=true cfg.visuals.sleepingBags=true cfg.visuals.hostiles=true cfg.visuals.hostileTags=false cfg.visuals.airdrops=true cfg.visuals.worldTags=true cfg.visuals.maxDistance=2500
+    elseif name=="Explore" then
+        cfg.visuals.players=true cfg.visuals.playerTags=true cfg.visuals.sleepingBags=true cfg.visuals.hostiles=true cfg.visuals.hostileTags=true cfg.visuals.airdrops=true cfg.visuals.worldTags=true cfg.visuals.maxDistance=5000
+    elseif name=="Raid" then
+        cfg.visuals.players=true cfg.visuals.playerTags=true cfg.visuals.sleepingBags=true cfg.visuals.hostiles=true cfg.visuals.hostileTags=false cfg.visuals.airdrops=false cfg.visuals.worldTags=true cfg.visuals.maxDistance=3000
+    end
+end
+
+local y=2
+local vf=pageFrames.Visuals
+y=addChoice(vf,y,"Visual preset",function()return cfg.visuals.preset end,function(v)applyVisualPreset(v) end,{"Clean","Explore","Raid"})
+
+-- World ESP is a real dropdown: Z remains the master hotkey, while the arrow
+-- exposes the individual world categories without permanently cluttering Visuals.
+local worldRowY=y
+label(vf,"World ESP",4,worldRowY,245,20,12)
+label(vf,"Z master toggle  |  arrow opens categories",4,worldRowY+16,300,14,9,C.dim)
+local worldDropButton=button(vf,"▼",316,worldRowY+1,32,26)
+local worldMasterButton=button(vf,"OFF",352,worldRowY+1,76,26)
+local worldMasterRow={kind="toggle",button=worldMasterButton,get=function()return cfg.visuals.worldESP~=false end}
+rows[#rows+1]=worldMasterRow
+refreshRow(worldMasterRow)
+connect(worldMasterButton.Activated,function()
+    local value=not (cfg.visuals.worldESP~=false)
+    setWorldESP(value)
+    refreshRow(worldMasterRow)
+    announce("World ESP "..(value and "ON" or "OFF"))
+    saveSettings()
+end)
+
+local worldDropdown=corner(Instance.new("Frame"),8)
+worldDropdown.Name="WorldESPDropdown"
+worldDropdown.BackgroundColor3=C.panel worldDropdown.BorderSizePixel=0
+worldDropdown.Position=UDim2.fromOffset(176,worldRowY+31)
+worldDropdown.Size=UDim2.fromOffset(252,184)
+worldDropdown.Visible=false worldDropdown.ZIndex=30 worldDropdown.Parent=vf
+stroke(worldDropdown,C.line,0)
+local ddTitle=label(worldDropdown,"WORLD ESP CATEGORIES",10,8,220,18,10,C.dim) ddTitle.ZIndex=31
+local function addDropToggle(yPos,name,get,set)
+    local l=label(worldDropdown,name,10,yPos,150,22,11,C.text) l.ZIndex=31
+    local b=button(worldDropdown,"OFF",166,yPos,74,24) b.ZIndex=31
+    local row={kind="toggle",button=b,get=get} rows[#rows+1]=row refreshRow(row)
+    connect(b.Activated,function()
+        set(not get()) refreshRow(row) saveSettings()
+    end)
+end
+addDropToggle(32,"Sleeping bags",function()return cfg.visuals.sleepingBags end,function(v)cfg.visuals.sleepingBags=v end)
+addDropToggle(61,"Hostile PvE",function()return cfg.visuals.hostiles end,function(v)cfg.visuals.hostiles=v end)
+local nameHint=label(worldDropdown,"Uses game-facing creature names when available.",10,172,230,12,8,C.dim) nameHint.ZIndex=31
+worldDropdown.Size=UDim2.fromOffset(252,196)
+addDropToggle(90,"Airdrops",function()return cfg.visuals.airdrops end,function(v)cfg.visuals.airdrops=v end)
+addDropToggle(119,"World labels",function()return cfg.visuals.worldTags end,function(v)cfg.visuals.worldTags=v end)
+addDropToggle(148,"Hostile labels",function()return cfg.visuals.hostileTags end,function(v)cfg.visuals.hostileTags=v end)
+connect(worldDropButton.Activated,function()
+    worldDropdown.Visible=not worldDropdown.Visible
+    worldDropButton.Text=worldDropdown.Visible and "▲" or "▼"
+end)
+y=worldRowY+34
+
+y=addToggle(vf,y,"Player ESP",function()return cfg.visuals.players end,function(v)cfg.visuals.players=v end,"Outline-only; faction-safe colouring.")
+y=addToggle(vf,y,"Player tags",function()return cfg.visuals.playerTags end,function(v)cfg.visuals.playerTags=v end)
+label(vf,"Airdrop tags include UNOPENED / OPENED / UNKNOWN; opened drops are dimmed.",4,y+2,420,18,9,C.dim)
+y+=22
+y=addNumber(vf,y,"ESP distance",function()return cfg.visuals.maxDistance end,function(v)cfg.visuals.maxDistance=v end,250,10000,250," studs")
+
+local cf=pageFrames.Combat
+y=2
+y=addToggle(cf,y,"Aim helper",function()return cfg.combat.aimAssist end,function(v)cfg.combat.aimAssist=v end,"Bows/guns only. Hold LEFT SHIFT for hipfire aim, RMB to aim, or simply fire.")
+y=addToggle(cf,y,"Assist while firing",function()return cfg.combat.aimWhileFiring end,function(v)cfg.combat.aimWhileFiring=v end,"First-shot assist stays active; Left Shift can pre-lock before hipfiring.")
+y=addChoice(cf,y,"Target mode",function()return cfg.combat.targetMode end,function(v)cfg.combat.targetMode=v end,{"Smart","Players","PvE"},"Smart covers hostile players plus every live wildlife/zombie/mob/boss target.")
+y=addToggle(cf,y,"Head priority",function()return cfg.combat.headPriority end,function(v)cfg.combat.headPriority=v end,"Head/skull/face first when visible; safe body fallback.")
+y=addToggle(cf,y,"Projectile prediction",function()return cfg.combat.prediction end,function(v)cfg.combat.prediction=v end,"Weapon-aware lead and drop compensation for bows/projectiles; fast guns use minimal lead.")
+y=addNumber(cf,y,"Aim strength",function()return cfg.combat.aimStrength end,function(v)cfg.combat.aimStrength=v end,4,30,1,"")
+y=addNumber(cf,y,"Selection radius",function()return cfg.combat.radius end,function(v)cfg.combat.radius=v end,80,1200,40,"px")
+
+local camf=pageFrames.Camera
+y=2
+y=addToggle(camf,y,"Zoom unlocker",function()return cfg.camera.zoom end,function(v) cfg.camera.zoom=v if not v then LocalPlayer.CameraMinZoomDistance=originalZoomMin LocalPlayer.CameraMaxZoomDistance=originalZoomMax end end)
+y=addNumber(camf,y,"Maximum zoom",function()return cfg.camera.zoomDistance end,function(v)cfg.camera.zoomDistance=v end,50,5000,50," studs")
+y=addToggle(camf,y,"Custom FOV",function()return cfg.camera.fov end,function(v) cfg.camera.fov=v if not v and Camera then Camera.FieldOfView=originalFov end end)
+y=addNumber(camf,y,"Field of view",function()return cfg.camera.fovValue end,function(v)cfg.camera.fovValue=v end,50,120,5,"deg")
+y=addToggle(camf,y,"Freecam",function()return cfg.camera.freeView end,function(v)setFreecam(v) end,"Detached camera. Left Alt also toggles it.")
+y=addNumber(camf,y,"Freecam speed",function()return cfg.camera.freecamSpeed end,function(v)cfg.camera.freecamSpeed=v end,20,300,10," studs/s")
+label(camf,"Freecam: WASD move | Space up | Left Ctrl down | Left Shift boost",4,y+5,420,20,10,C.dim)
+label(camf,"Menu: ` / Right Shift   |   Z world ESP   |   Right Ctrl opens",4,y+21,420,20,10,C.dim)
+
+local function showPage(name)
+    cfg.page=name
+    if name~="Visuals" and worldDropdown then worldDropdown.Visible=false worldDropButton.Text="▼" end
+    for page,frame in pairs(pageFrames) do frame.Visible=page==name tabs[page].BackgroundColor3=page==name and C.accent or C.off end
+    saveSettings()
+end
+for name,b in pairs(tabs) do connect(b.Activated,function() showPage(name) end) end
+showPage(cfg.page)
+
+-- drag window
+local dragging,dragAt,windowAt
+connect(window.InputBegan,function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton1 and input.Position.Y-window.AbsolutePosition.Y<58 then
+        dragging=true dragAt=Vector2.new(input.Position.X,input.Position.Y) windowAt=window.Position
+    end
+end)
+connect(UserInputService.InputChanged,function(input)
+    if dragging and input.UserInputType==Enum.UserInputType.MouseMovement then
+        local delta=Vector2.new(input.Position.X,input.Position.Y)-dragAt
+        Camera=Workspace.CurrentCamera or Camera
+        local viewport=Camera and Camera.ViewportSize or Vector2.new(1920,1080)
+        local centre=Vector2.new(windowAt.X.Scale*viewport.X+windowAt.X.Offset,windowAt.Y.Scale*viewport.Y+windowAt.Y.Offset)+delta
+        local half=window.AbsoluteSize*0.5
+        centre=Vector2.new(
+            math.clamp(centre.X,half.X+8,math.max(half.X+8,viewport.X-half.X-8)),
+            math.clamp(centre.Y,half.Y+8,math.max(half.Y+8,viewport.Y-half.Y-8))
+        )
+        window.Position=UDim2.fromOffset(centre.X,centre.Y)
+    end
+end)
+connect(UserInputService.InputEnded,function(input) if input.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end end)
+
+local priorMouseIcon=UserInputService.MouseIconEnabled
+local priorMouseBehavior=UserInputService.MouseBehavior
+local cameraHold=false
+local function applyCursor()
+    if not hub.active then return end
+    if cfg.menuVisible and not cameraHold then
+        UserInputService.MouseIconEnabled=true
+        UserInputService.MouseBehavior=Enum.MouseBehavior.Default
+    end
+end
+local function setMenu(value)
+    cfg.menuVisible=value
+    window.Visible=value
+    if not value and worldDropdown then worldDropdown.Visible=false worldDropButton.Text="▼" end
+    if value then
+        priorMouseIcon=UserInputService.MouseIconEnabled priorMouseBehavior=UserInputService.MouseBehavior
+        applyCursor()
+    else
+        UserInputService.MouseIconEnabled=priorMouseIcon
+        if priorMouseBehavior~=Enum.MouseBehavior.Default then UserInputService.MouseBehavior=priorMouseBehavior end
+    end
+end
+connect(close.Activated,function() setMenu(false) saveSettings() end)
+connect(UserInputService.InputBegan,function(input,gp)
+    if gp then return end
+    if input.KeyCode==Enum.KeyCode.Backquote or input.KeyCode==Enum.KeyCode.RightShift then setMenu(not cfg.menuVisible) saveSettings()
+    elseif input.KeyCode==Enum.KeyCode.RightControl then setMenu(true) saveSettings()
+    elseif input.KeyCode==Enum.KeyCode.Z then
+        local value=not (cfg.visuals.worldESP~=false)
+        setWorldESP(value)
+        for _,row in ipairs(rows) do refreshRow(row) end
+        announce("World ESP "..(value and "ON" or "OFF"))
+        saveSettings()
+    elseif input.UserInputType==Enum.UserInputType.MouseButton2 and cfg.menuVisible then
+        cameraHold=true UserInputService.MouseIconEnabled=false UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+    end
+end)
+connect(UserInputService.InputEnded,function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton2 and cameraHold then cameraHold=false applyCursor() end
+end)
+local nextStatusAt=0
+local lastStatusText=""
+connect(RunService.RenderStepped,function()
+    if cfg.menuVisible and not cameraHold then applyCursor() end
+    local t=now()
+    if t<nextStatusAt then return end
+    nextStatusAt=t+0.18
+    local value
+    if t<toastUntil then
+        value=toastText
+    else
+        local route=cfg.combat.aimAssist and "AIM: Shift / RMB / fire" or "AIM: off"
+        local world=cfg.visuals.worldESP~=false and "WORLD: on" or "WORLD: off"
+        local targetName=hub.lastTarget and hub.lastTarget.Parent and creatureDisplayName(hub.lastTarget) or "none"
+        local targetCount=0
+        for model,_ in pairs(hub.combatTargets) do if model and model.Parent then targetCount+=1 end end
+        value=string.format("%s   •   %s   •   PvE %d   •   %s",route,world,targetCount,targetName)
+    end
+    if value~=lastStatusText then status.Text=value lastStatusText=value end
+end)
+setMenu(cfg.menuVisible)
+
+function hub:unload(reason)
+    if not self.active then return end
+    self.active=false
+    saveSettings()
+    for _,c in ipairs(self.connections) do pcall(function() c:Disconnect() end) end
+    table.clear(self.connections)
+    for model,_ in pairs(self.highlights) do clearVisual(model) end
+    for model,_ in pairs(self.tags) do clearVisual(model) end
+    if self.gui then destroyObject(self.gui) end
+    pcall(function()
+        ContextActionService:UnbindAction(AIM_PRIME_ACTION)
+        RunService:UnbindFromRenderStep(CAMERA_RENDER_ACTION)
+        if freecamActive then setFreecam(false) end
+        LocalPlayer.CameraMinZoomDistance=originalZoomMin
+        LocalPlayer.CameraMaxZoomDistance=originalZoomMax
+        local cam=Workspace.CurrentCamera
+        if cam then cam.FieldOfView=originalFov end
+        UserInputService.MouseIconEnabled=priorMouseIcon
+        UserInputService.MouseBehavior=priorMouseBehavior
+        local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if hum and self._autoRotate~=nil then hum.AutoRotate=self._autoRotate end
+    end)
+    if ENV.VEXED_WALLS_HUB==self then ENV.VEXED_WALLS_HUB=nil end
+end
+
+return hub
