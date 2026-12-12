@@ -546,36 +546,39 @@ local function billboardModel(gui)
     if adornee:IsA("Model") then return adornee end
     return adornee:FindFirstAncestorOfClass("Model")
 end
-local function refreshPinnedDisplayNames()
-    local roots={Workspace}
-    local pg=LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if pg then roots[#roots+1]=pg end
-    for _,root in ipairs(roots) do
-        for _,gui in ipairs(root:GetDescendants()) do
-            if gui:IsA("BillboardGui") then
-                local model=billboardModel(gui)
-                if model and model:IsDescendantOf(Workspace) and potentialNPC(model) then
-                    local context=(gui.Name.." "..(gui.Parent and gui.Parent.Name or "")):lower()
-                    local best
-                    for _,d in ipairs(gui:GetDescendants()) do
-                        if d:IsA("TextLabel") or d:IsA("TextButton") then
-                            local txt=cleanDisplayText(d.Text)
-                            if txt and not txt:find("HP",1,true) and not txt:find("%",1,true) then
-                                local low=txt:lower()
-                                local useful=context:find("pin",1,true) or context:find("track",1,true)
-                                    or context:find("marker",1,true) or context:find("animal",1,true)
-                                    or context:find("wild",1,true) or low:find("bull",1,true)
-                                    or low:find("zombie",1,true) or low:find("deer",1,true)
-                                    or low:find("horse",1,true) or low:find("cow",1,true)
-                                if useful and (not best or #txt>#best) then best=txt end
-                            end
-                        end
-                    end
-                    if best then displayNames[model]=best end
-                end
+local pinnedBillboards=setmetatable({}, {__mode="k"})
+local function registerPinnedBillboard(obj)
+    if obj and obj:IsA("BillboardGui") then pinnedBillboards[obj]=true end
+end
+local function inspectPinnedBillboard(gui)
+    if not gui or not gui.Parent then pinnedBillboards[gui]=nil return end
+    local model=billboardModel(gui)
+    if not model or not model:IsDescendantOf(Workspace) or not potentialNPC(model) then return end
+    local context=(gui.Name.." "..(gui.Parent and gui.Parent.Name or "")):lower()
+    local best
+    for _,d in ipairs(gui:GetDescendants()) do
+        if d:IsA("TextLabel") or d:IsA("TextButton") then
+            local txt=cleanDisplayText(d.Text)
+            if txt and not txt:find("HP",1,true) and not txt:find("%",1,true) then
+                local low=txt:lower()
+                local useful=context:find("pin",1,true) or context:find("track",1,true)
+                    or context:find("marker",1,true) or context:find("animal",1,true)
+                    or context:find("wild",1,true) or low:find("bull",1,true)
+                    or low:find("zombie",1,true) or low:find("deer",1,true)
+                    or low:find("horse",1,true) or low:find("cow",1,true)
+                if useful and (not best or #txt>#best) then best=txt end
             end
         end
     end
+    if best then displayNames[model]=best end
+end
+local function refreshPinnedDisplayNames()
+    for gui,_ in pairs(pinnedBillboards) do inspectPinnedBillboard(gui) end
+end
+local playerGuiForNames=LocalPlayer:FindFirstChildOfClass("PlayerGui")
+if playerGuiForNames then
+    for _,d in ipairs(playerGuiForNames:GetDescendants()) do registerPinnedBillboard(d) end
+    connect(playerGuiForNames.DescendantAdded,registerPinnedBillboard)
 end
 local function creatureDisplayName(model)
     if not model then return "Unknown" end
@@ -1032,6 +1035,7 @@ end
 local function initialWorldScan()
     local count=0
     for _,d in ipairs(Workspace:GetDescendants()) do
+        if d:IsA("BillboardGui") then registerPinnedBillboard(d) end
         if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then
             registerWorld(d)
             if d:IsA("Model") and potentialNPC(d) then refreshCombatModel(d) end
@@ -1043,6 +1047,7 @@ end
 
 task.spawn(initialWorldScan)
 connect(Workspace.DescendantAdded,function(d)
+    if d:IsA("BillboardGui") then registerPinnedBillboard(d) end
     if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then task.defer(registerWorld,d) end
     task.defer(function()
         local node=d:IsA("Model") and d or d.Parent
