@@ -1,0 +1,64 @@
+tService.MouseIconEnabled
+local priorMouseBehavior=UserInputService.MouseBehavior
+local cameraHold=false
+local function applyCursor()
+    if not hub.active then return end
+    if cfg.menuVisible and not cameraHold then
+        UserInputService.MouseIconEnabled=true
+        UserInputService.MouseBehavior=Enum.MouseBehavior.Default
+    end
+end
+local function setMenu(value)
+    cfg.menuVisible=value
+    window.Visible=value
+    if value then
+        priorMouseIcon=UserInputService.MouseIconEnabled priorMouseBehavior=UserInputService.MouseBehavior
+        applyCursor()
+    else
+        UserInputService.MouseIconEnabled=priorMouseIcon
+        if priorMouseBehavior~=Enum.MouseBehavior.Default then UserInputService.MouseBehavior=priorMouseBehavior end
+    end
+end
+connect(close.Activated,function() setMenu(false) saveSettings() end)
+connect(UserInputService.InputBegan,function(input,gp)
+    if gp then return end
+    if input.KeyCode==Enum.KeyCode.Backquote or input.KeyCode==Enum.KeyCode.RightShift then setMenu(not cfg.menuVisible) saveSettings()
+    elseif input.KeyCode==Enum.KeyCode.RightControl then setMenu(true) saveSettings()
+    elseif input.UserInputType==Enum.UserInputType.MouseButton2 and cfg.menuVisible then
+        cameraHold=true UserInputService.MouseIconEnabled=false UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+    end
+end)
+connect(UserInputService.InputEnded,function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton2 and cameraHold then cameraHold=false applyCursor() end
+end)
+connect(RunService.RenderStepped,function()
+    if cfg.menuVisible and not cameraHold then applyCursor() end
+    local route=hub.capability.namecall and "native Shoot hook active" or (hub.capability.shootRemote and "Shoot found / silent aim idle" or "Shoot remote not found")
+    status.Text=string.format("%s  |  shots %d  adjusted %d  unsupported %d",route,hub.shotStats.seen,hub.shotStats.adjusted,hub.shotStats.unsupported)
+end)
+setMenu(cfg.menuVisible)
+
+function hub:unload(reason)
+    if not self.active then return end
+    self.active=false
+    saveSettings()
+    for _,c in ipairs(self.connections) do pcall(function() c:Disconnect() end) end
+    table.clear(self.connections)
+    for model,_ in pairs(self.highlights) do clearVisual(model) end
+    for model,_ in pairs(self.tags) do clearVisual(model) end
+    if self.gui then destroyObject(self.gui) end
+    pcall(function()
+        if freecamActive then setFreecam(false) end
+        LocalPlayer.CameraMinZoomDistance=originalZoomMin
+        LocalPlayer.CameraMaxZoomDistance=originalZoomMax
+        local cam=Workspace.CurrentCamera
+        if cam then cam.FieldOfView=originalFov end
+        UserInputService.MouseIconEnabled=priorMouseIcon
+        UserInputService.MouseBehavior=priorMouseBehavior
+        local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if hum and self._autoRotate~=nil then hum.AutoRotate=self._autoRotate end
+    end)
+    if ENV.VEXED_WALLS_HUB==self then ENV.VEXED_WALLS_HUB=nil end
+end
+
+return hub

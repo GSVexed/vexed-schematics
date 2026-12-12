@@ -1,28 +1,149 @@
-n return end
-    if input.KeyCode==Enum.KeyCode.LeftAlt and cfg.camera.freeView then
-        freeViewHeld=true
-        local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-        if hum then hub._autoRotate=hum.AutoRotate hum.AutoRotate=false end
+ 70
+
+-- Real detached freecam. The character stays in place; the camera becomes Scriptable.
+local freecamActive=false
+local freecamPosition=nil
+local freecamYaw=0
+local freecamPitch=0
+local freecamRestore={}
+local freecamPartTransparency=setmetatable({}, {__mode="k"})
+local FREECAM_ACTION="VexedWallsFreecamSink"
+
+local function captureBodyVisibility()
+    local char=LocalPlayer.Character
+    if not char then return end
+    for _,d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then
+            if freecamPartTransparency[d]==nil then freecamPartTransparency[d]=d.LocalTransparencyModifier end
+            d.LocalTransparencyModifier=0
+        end
     end
+end
+
+local function restoreBodyVisibility()
+    for part,value in pairs(freecamPartTransparency) do
+        if part and part.Parent then pcall(function() part.LocalTransparencyModifier=value end) end
+    end
+    table.clear(freecamPartTransparency)
+end
+
+local function sinkCharacterMovement()
+    return Enum.ContextActionResult.Sink
+end
+
+local function rotationFromAngles()
+    return CFrame.fromOrientation(freecamPitch,freecamYaw,0)
+end
+
+local function setFreecam(value)
+    value=value==true
+    if value==freecamActive then
+        cfg.camera.freeView=value
+        return
+    end
+    Camera=Workspace.CurrentCamera or Camera
+    if value then
+        if not Camera then return end
+        freecamActive=true
+        cfg.camera.freeView=true
+        freecamRestore.cameraType=Camera.CameraType
+        freecamRestore.cameraSubject=Camera.CameraSubject
+        freecamRestore.cameraCFrame=Camera.CFrame
+        freecamRestore.mouseBehavior=UserInputService.MouseBehavior
+        freecamRestore.mouseIcon=UserInputService.MouseIconEnabled
+
+        freecamPosition=Camera.CFrame.Position
+        local look=Camera.CFrame.LookVector
+        freecamPitch=math.asin(math.clamp(look.Y,-1,1))
+        freecamYaw=math.atan2(-look.X,-look.Z)
+
+        Camera.CameraType=Enum.CameraType.Scriptable
+        ContextActionService:BindActionAtPriority(
+            FREECAM_ACTION,
+            sinkCharacterMovement,
+            false,
+            Enum.ContextActionPriority.High.Value+1000,
+            Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,
+            Enum.KeyCode.Space,Enum.KeyCode.LeftControl,Enum.KeyCode.LeftShift
+        )
+        captureBodyVisibility()
+        if not cfg.menuVisible then
+            UserInputService.MouseIconEnabled=false
+            UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+        end
+    else
+        freecamActive=false
+        cfg.camera.freeView=false
+        ContextActionService:UnbindAction(FREECAM_ACTION)
+        restoreBodyVisibility()
+        Camera=Workspace.CurrentCamera or Camera
+        if Camera then
+            if freecamRestore.cameraCFrame then Camera.CFrame=freecamRestore.cameraCFrame end
+            if freecamRestore.cameraSubject and freecamRestore.cameraSubject.Parent then
+                Camera.CameraSubject=freecamRestore.cameraSubject
+            else
+                local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                if hum then Camera.CameraSubject=hum end
+            end
+            Camera.CameraType=freecamRestore.cameraType or Enum.CameraType.Custom
+        end
+        if not cfg.menuVisible then
+            UserInputService.MouseIconEnabled=freecamRestore.mouseIcon==true
+            UserInputService.MouseBehavior=freecamRestore.mouseBehavior or Enum.MouseBehavior.Default
+        end
+        freecamPosition=nil
+        table.clear(freecamRestore)
+    end
+end
+hub.setFreecam=setFreecam
+
+connect(LocalPlayer.CharacterAdded,function()
+    if freecamActive then setFreecam(false) end
 end)
-connect(UserInputService.InputEnded,function(input)
+
+connect(UserInputService.InputBegan,function(input,gp)
+    if gp then return end
     if input.KeyCode==Enum.KeyCode.LeftAlt then
-        freeViewHeld=false
-        local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-        if hum and hub._autoRotate~=nil then hum.AutoRotate=hub._autoRotate end
-        hub._autoRotate=nil
+        setFreecam(not freecamActive)
+        saveSettings()
     end
 end)
 
 connect(RunService.RenderStepped,function(dt)
     if not hub.active then return end
     Camera=Workspace.CurrentCamera or Camera
-    if cfg.camera.zoom then
-        LocalPlayer.CameraMaxZoomDistance=cfg.camera.zoomDistance
-        LocalPlayer.CameraMinZoomDistance=0.5
+
+    if freecamActive and Camera then
+        Camera.CameraType=Enum.CameraType.Scriptable
+        captureBodyVisibility()
+        if not cfg.menuVisible then
+            local mouseDelta=UserInputService:GetMouseDelta()
+            freecamYaw-=mouseDelta.X*0.0025
+            freecamPitch=math.clamp(freecamPitch-mouseDelta.Y*0.0025,-1.52,1.52)
+
+            local rotation=rotationFromAngles()
+            local right=(UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+            local forward=(UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
+            local vertical=(UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and 1 or 0)
+            local speed=cfg.camera.freecamSpeed
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then speed*=3 end
+
+            local move=rotation.RightVector*right + rotation.LookVector*forward + Vector3.new(0,vertical,0)
+            if move.Magnitude>1 then move=move.Unit end
+            freecamPosition+=move*speed*dt
+            UserInputService.MouseIconEnabled=false
+            UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+        end
+        Camera.CFrame=CFrame.new(freecamPosition)*rotationFromAngles()
+    else
+        if cfg.camera.zoom then
+            LocalPlayer.CameraMaxZoomDistance=cfg.camera.zoomDistance
+            LocalPlayer.CameraMinZoomDistance=0.5
+        end
+        if Camera and cfg.camera.fov then Camera.FieldOfView=cfg.camera.fovValue end
     end
-    if Camera and cfg.camera.fov then Camera.FieldOfView=cfg.camera.fovValue end
-    if cfg.combat.aimAssist and not cfg.menuVisible and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+
+    if cfg.combat.aimAssist and not freecamActive and not cfg.menuVisible and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
         local target=selectTarget(false)
         if target and Camera then
             local desired=CFrame.lookAt(Camera.CFrame.Position,target.point)
@@ -57,83 +178,4 @@ local function button(parent,text,x,y,w,h)
 end
 
 local window=corner(Instance.new("Frame"),10)
-window.Name="Window" window.Size=UDim2.fromOffset(472,390) window.AnchorPoint=Vector2.new(.5,.5) window.Position=UDim2.fromScale(.5,.5) window.BackgroundColor3=C.bg window.BorderSizePixel=0 window.Parent=gui stroke(window)
-local title=label(window,"VEXED  /  WALLS",18,14,270,23,16)
-local versionLabel=label(window,"v"..VERSION.."  -  verifiable rebuild",18,38,300,18,10,C.dim)
-local close=button(window,"X",424,15,30,28)
-local body=Instance.new("Frame") body.BackgroundTransparency=1 body.Position=UDim2.fromOffset(18,104) body.Size=UDim2.fromOffset(436,236) body.Parent=window
-local status=label(window,"",18,352,436,21,10,C.dim)
-
-local tabs={}
-for i,name in ipairs({"Visuals","Combat","Camera"}) do
-    local b=button(window,name,18+(i-1)*145,70,136,28)
-    tabs[name]=b
-end
-local pageFrames={}
-for _,name in ipairs({"Visuals","Combat","Camera"}) do
-    local f=Instance.new("Frame") f.Name=name f.BackgroundTransparency=1 f.Size=UDim2.fromScale(1,1) f.Visible=false f.Parent=body pageFrames[name]=f
-end
-
-local rows={}
-local function refreshRow(row)
-    local value=row.get()
-    if row.kind=="toggle" then
-        row.button.Text=value and "ON" or "OFF"
-        row.button.BackgroundColor3=value and C.on or C.off
-    elseif row.kind=="choice" then row.button.Text=tostring(value)
-    elseif row.kind=="number" then row.button.Text=tostring(math.floor(value+0.5))..(row.suffix or "") end
-end
-local function addToggle(parent,y,name,get,set,desc)
-    label(parent,name,4,y,270,20,12)
-    if desc then label(parent,desc,4,y+16,315,14,9,C.dim) end
-    local b=button(parent,"OFF",352,y+1,76,26)
-    local row={kind="toggle",button=b,get=get} rows[#rows+1]=row refreshRow(row)
-    connect(b.Activated,function() set(not get()) refreshRow(row) saveSettings() end)
-    return y+(desc and 38 or 32)
-end
-local function addChoice(parent,y,name,get,set,values,desc)
-    label(parent,name,4,y,245,20,12)
-    if desc then label(parent,desc,4,y+16,300,14,9,C.dim) end
-    local b=button(parent,tostring(get()),316,y+1,112,26)
-    local row={kind="choice",button=b,get=get} rows[#rows+1]=row refreshRow(row)
-    connect(b.Activated,function()
-        local cur=get() local idx=table.find(values,cur) or 1 idx=idx%#values+1 set(values[idx]) refreshRow(row) saveSettings()
-    end)
-    return y+(desc and 38 or 32)
-end
-local function addNumber(parent,y,name,get,set,lo,hi,step,suffix)
-    label(parent,name,4,y,245,20,12)
-    local minus=button(parent,"-",286,y+1,34,26)
-    local value=button(parent,"",324,y+1,66,26)
-    local plus=button(parent,"+",394,y+1,34,26)
-    local row={kind="number",button=value,get=get,suffix=suffix} rows[#rows+1]=row refreshRow(row)
-    local function change(delta) set(math.clamp(get()+delta,lo,hi)) refreshRow(row) saveSettings() end
-    connect(minus.Activated,function() change(-step) end) connect(plus.Activated,function() change(step) end)
-    return y+32
-end
-
-local function applyVisualPreset(name)
-    cfg.visuals.preset=name
-    if name=="Clean" then
-        cfg.visuals.players=true cfg.visuals.playerTags=true cfg.visuals.sleepingBags=true cfg.visuals.hostiles=true cfg.visuals.hostileTags=false cfg.visuals.airdrops=true cfg.visuals.worldTags=true cfg.visuals.maxDistance=2500
-    elseif name=="Explore" then
-        cfg.visuals.players=true cfg.visuals.playerTags=true cfg.visuals.sleepingBags=true cfg.visuals.hostiles=true cfg.visuals.hostileTags=true cfg.visuals.airdrops=true cfg.visuals.worldTags=true cfg.visuals.maxDistance=5000
-    elseif name=="Raid" then
-        cfg.visuals.players=true cfg.visuals.playerTags=true cfg.visuals.sleepingBags=true cfg.visuals.hostiles=true cfg.visuals.hostileTags=false cfg.visuals.airdrops=false cfg.visuals.worldTags=true cfg.visuals.maxDistance=3000
-    end
-end
-
-local y=2
-local vf=pageFrames.Visuals
-y=addChoice(vf,y,"Visual preset",function()return cfg.visuals.preset end,function(v)applyVisualPreset(v) end,{"Clean","Explore","Raid"})
-y=addToggle(vf,y,"Player ESP",function()return cfg.visuals.players end,function(v)cfg.visuals.players=v end,"Outline-only; faction-safe colouring.")
-y=addToggle(vf,y,"Player tags",function()return cfg.visuals.playerTags end,function(v)cfg.visuals.playerTags=v end)
-y=addToggle(vf,y,"Sleeping bags",function()return cfg.visuals.sleepingBags end,function(v)cfg.visuals.sleepingBags=v end)
-y=addToggle(vf,y,"Hostile PvE",function()return cfg.visuals.hostiles end,function(v)cfg.visuals.hostiles=v end,"Zombies, elites and bosses.")
-y=addToggle(vf,y,"Airdrops / supply crates",function()return cfg.visuals.airdrops end,function(v)cfg.visuals.airdrops=v end)
-y=addNumber(vf,y,"ESP distance",function()return cfg.visuals.maxDistance end,function(v)cfg.visuals.maxDistance=v end,250,10000,250," studs")
-
-local cf=pageFrames.Combat
-y=2
-y=addToggle(cf,y,"Silent aim",function()return cfg.combat.silentAim end,function(v)
-    if v then cfg.combat.sile
+window.Name="Window" window.Size=UDim2.fromOffset(472,390) window.AnchorPoint=Vector2.new(.5,.5) window.Position=UDim2.fromScale(.5,.5) window.

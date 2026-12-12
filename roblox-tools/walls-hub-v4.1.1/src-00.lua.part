@@ -18,6 +18,7 @@ local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
 local CollectionService = game:GetService("CollectionService")
+local ContextActionService = game:GetService("ContextActionService")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
@@ -70,7 +71,8 @@ local defaults = {
         zoomDistance = 1000,
         fov = false,
         fovValue = 90,
-        freeView = true,
+        freeView = false,
+        freecamSpeed = 90,
     },
 }
 
@@ -210,7 +212,4 @@ local function factionUiContext(guiObject)
         local low = node.Name:lower()
         if low:find("faction",1,true) or low:find("clan",1,true) or low:find("tribe",1,true) then sawFaction = true end
         if low:find("member",1,true) or low:find("roster",1,true) or low:find("mate",1,true)
-            or low:find("party",1,true) or low:find("squad",1,true) or low:find("list",1,true) then
-            sawMemberList = true
-        end
-        
+            or low:find("party",1,true) or low:find("squ

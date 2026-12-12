@@ -1,4 +1,7 @@
- drop" or n=="supplycrate" or n:find("airdrop",1,true)~=nil or n:find("supply crate",1,true)~=nil
+end
+local function isAirdrop(obj)
+    local n=obj.Name:lower()
+    return n=="airdrop" or n=="air drop" or n=="supplycrate" or n:find("airdrop",1,true)~=nil or n:find("supply crate",1,true)~=nil
 end
 local function worldCategory(obj)
     if obj:IsA("Model") then
@@ -184,7 +187,4 @@ hub.installSilentAimHook=installSilentAimHook
 
 -- ---------- camera helpers ----------
 local originalZoomMin,originalZoomMax=LocalPlayer.CameraMinZoomDistance,LocalPlayer.CameraMaxZoomDistance
-local originalFov=Camera and Camera.FieldOfView or 70
-local freeViewHeld=false
-connect(UserInputService.InputBegan,function(input,gp)
-    if gp the
+local originalFov=Camera and Camera.FieldOfView or

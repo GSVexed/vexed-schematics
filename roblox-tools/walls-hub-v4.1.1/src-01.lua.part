@@ -1,4 +1,7 @@
-node = node.Parent
+ad",1,true) or low:find("list",1,true) then
+            sawMemberList = true
+        end
+        node = node.Parent
     end
     return sawFaction and sawMemberList
 end
@@ -177,6 +180,4 @@ local function currentOrigin()
 end
 
 local function weaponObject()
-    local char = LocalPlayer.Character
-    if not char then return nil end
-    for _,child in ipair
+  

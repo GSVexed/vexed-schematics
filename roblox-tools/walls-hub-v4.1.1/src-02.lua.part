@@ -1,4 +1,6 @@
-s(char:GetChildren()) do
+  local char = LocalPlayer.Character
+    if not char then return nil end
+    for _,child in ipairs(char:GetChildren()) do
         if child:IsA("Tool") then return child end
     end
     for _,child in ipairs(char:GetChildren()) do
@@ -179,7 +181,3 @@ end
 local function isSleepingBag(obj)
     local n=obj.Name:lower()
     return n=="sleepingbag" or n=="sleeping bag" or n:find("sleepingbag",1,true)~=nil
-end
-local function isAirdrop(obj)
-    local n=obj.Name:lower()
-    return n=="airdrop" or n=="air

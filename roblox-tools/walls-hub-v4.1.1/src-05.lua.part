@@ -1,4 +1,83 @@
-ntAim=installSilentAimHook() else cfg.combat.silentAim=false end
+BackgroundColor3=C.bg window.BorderSizePixel=0 window.Parent=gui stroke(window)
+local title=label(window,"VEXED  /  WALLS",18,14,270,23,16)
+local versionLabel=label(window,"v"..VERSION.."  -  verifiable rebuild",18,38,300,18,10,C.dim)
+local close=button(window,"X",424,15,30,28)
+local body=Instance.new("Frame") body.BackgroundTransparency=1 body.Position=UDim2.fromOffset(18,104) body.Size=UDim2.fromOffset(436,236) body.Parent=window
+local status=label(window,"",18,352,436,21,10,C.dim)
+
+local tabs={}
+for i,name in ipairs({"Visuals","Combat","Camera"}) do
+    local b=button(window,name,18+(i-1)*145,70,136,28)
+    tabs[name]=b
+end
+local pageFrames={}
+for _,name in ipairs({"Visuals","Combat","Camera"}) do
+    local f=Instance.new("Frame") f.Name=name f.BackgroundTransparency=1 f.Size=UDim2.fromScale(1,1) f.Visible=false f.Parent=body pageFrames[name]=f
+end
+
+local rows={}
+local function refreshRow(row)
+    local value=row.get()
+    if row.kind=="toggle" then
+        row.button.Text=value and "ON" or "OFF"
+        row.button.BackgroundColor3=value and C.on or C.off
+    elseif row.kind=="choice" then row.button.Text=tostring(value)
+    elseif row.kind=="number" then row.button.Text=tostring(math.floor(value+0.5))..(row.suffix or "") end
+end
+local function addToggle(parent,y,name,get,set,desc)
+    label(parent,name,4,y,270,20,12)
+    if desc then label(parent,desc,4,y+16,315,14,9,C.dim) end
+    local b=button(parent,"OFF",352,y+1,76,26)
+    local row={kind="toggle",button=b,get=get} rows[#rows+1]=row refreshRow(row)
+    connect(b.Activated,function() set(not get()) refreshRow(row) saveSettings() end)
+    return y+(desc and 38 or 32)
+end
+local function addChoice(parent,y,name,get,set,values,desc)
+    label(parent,name,4,y,245,20,12)
+    if desc then label(parent,desc,4,y+16,300,14,9,C.dim) end
+    local b=button(parent,tostring(get()),316,y+1,112,26)
+    local row={kind="choice",button=b,get=get} rows[#rows+1]=row refreshRow(row)
+    connect(b.Activated,function()
+        local cur=get() local idx=table.find(values,cur) or 1 idx=idx%#values+1 set(values[idx]) refreshRow(row) saveSettings()
+    end)
+    return y+(desc and 38 or 32)
+end
+local function addNumber(parent,y,name,get,set,lo,hi,step,suffix)
+    label(parent,name,4,y,245,20,12)
+    local minus=button(parent,"-",286,y+1,34,26)
+    local value=button(parent,"",324,y+1,66,26)
+    local plus=button(parent,"+",394,y+1,34,26)
+    local row={kind="number",button=value,get=get,suffix=suffix} rows[#rows+1]=row refreshRow(row)
+    local function change(delta) set(math.clamp(get()+delta,lo,hi)) refreshRow(row) saveSettings() end
+    connect(minus.Activated,function() change(-step) end) connect(plus.Activated,function() change(step) end)
+    return y+32
+end
+
+local function applyVisualPreset(name)
+    cfg.visuals.preset=name
+    if name=="Clean" then
+        cfg.visuals.players=true cfg.visuals.playerTags=true cfg.visuals.sleepingBags=true cfg.visuals.hostiles=true cfg.visuals.hostileTags=false cfg.visuals.airdrops=true cfg.visuals.worldTags=true cfg.visuals.maxDistance=2500
+    elseif name=="Explore" then
+        cfg.visuals.players=true cfg.visuals.playerTags=true cfg.visuals.sleepingBags=true cfg.visuals.hostiles=true cfg.visuals.hostileTags=true cfg.visuals.airdrops=true cfg.visuals.worldTags=true cfg.visuals.maxDistance=5000
+    elseif name=="Raid" then
+        cfg.visuals.players=true cfg.visuals.playerTags=true cfg.visuals.sleepingBags=true cfg.visuals.hostiles=true cfg.visuals.hostileTags=false cfg.visuals.airdrops=false cfg.visuals.worldTags=true cfg.visuals.maxDistance=3000
+    end
+end
+
+local y=2
+local vf=pageFrames.Visuals
+y=addChoice(vf,y,"Visual preset",function()return cfg.visuals.preset end,function(v)applyVisualPreset(v) end,{"Clean","Explore","Raid"})
+y=addToggle(vf,y,"Player ESP",function()return cfg.visuals.players end,function(v)cfg.visuals.players=v end,"Outline-only; faction-safe colouring.")
+y=addToggle(vf,y,"Player tags",function()return cfg.visuals.playerTags end,function(v)cfg.visuals.playerTags=v end)
+y=addToggle(vf,y,"Sleeping bags",function()return cfg.visuals.sleepingBags end,function(v)cfg.visuals.sleepingBags=v end)
+y=addToggle(vf,y,"Hostile PvE",function()return cfg.visuals.hostiles end,function(v)cfg.visuals.hostiles=v end,"Zombies, elites and bosses.")
+y=addToggle(vf,y,"Airdrops / supply crates",function()return cfg.visuals.airdrops end,function(v)cfg.visuals.airdrops=v end)
+y=addNumber(vf,y,"ESP distance",function()return cfg.visuals.maxDistance end,function(v)cfg.visuals.maxDistance=v end,250,10000,250," studs")
+
+local cf=pageFrames.Combat
+y=2
+y=addToggle(cf,y,"Silent aim",function()return cfg.combat.silentAim end,function(v)
+    if v then cfg.combat.silentAim=installSilentAimHook() else cfg.combat.silentAim=false end
 end,"Off by default. Installs the narrow Shoot hook only when enabled.")
 y=addChoice(cf,y,"Target mode",function()return cfg.combat.targetMode end,function(v)cfg.combat.targetMode=v end,{"Smart","Players","PvE"},"Smart prioritises threats, elites and bosses.")
 y=addToggle(cf,y,"Head priority",function()return cfg.combat.headPriority end,function(v)cfg.combat.headPriority=v end,"Uses a real Head/head-equivalent; body fallback if blocked.")
@@ -12,8 +91,10 @@ y=addToggle(camf,y,"Zoom unlocker",function()return cfg.camera.zoom end,function
 y=addNumber(camf,y,"Maximum zoom",function()return cfg.camera.zoomDistance end,function(v)cfg.camera.zoomDistance=v end,50,5000,50," studs")
 y=addToggle(camf,y,"Custom FOV",function()return cfg.camera.fov end,function(v) cfg.camera.fov=v if not v and Camera then Camera.FieldOfView=originalFov end end)
 y=addNumber(camf,y,"Field of view",function()return cfg.camera.fovValue end,function(v)cfg.camera.fovValue=v end,50,120,5,"deg")
-y=addToggle(camf,y,"Left Alt free view",function()return cfg.camera.freeView end,function(v)cfg.camera.freeView=v end,"Temporarily disables character auto-rotation.")
-label(camf,"Menu: ` or Right Shift   |   Right Ctrl force-opens",4,y+5,410,20,10,C.dim)
+y=addToggle(camf,y,"Freecam",function()return cfg.camera.freeView end,function(v)setFreecam(v) end,"Detached camera. Left Alt also toggles it.")
+y=addNumber(camf,y,"Freecam speed",function()return cfg.camera.freecamSpeed end,function(v)cfg.camera.freecamSpeed=v end,20,300,10," studs/s")
+label(camf,"Freecam: WASD move | Space up | Left Ctrl down | Left Shift boost",4,y+5,420,20,10,C.dim)
+label(camf,"Menu: ` or Right Shift   |   Right Ctrl force-opens",4,y+21,410,20,10,C.dim)
 
 local function showPage(name)
     cfg.page=name
@@ -38,66 +119,4 @@ connect(UserInputService.InputChanged,function(input)
 end)
 connect(UserInputService.InputEnded,function(input) if input.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end end)
 
-local priorMouseIcon=UserInputService.MouseIconEnabled
-local priorMouseBehavior=UserInputService.MouseBehavior
-local cameraHold=false
-local function applyCursor()
-    if not hub.active then return end
-    if cfg.menuVisible and not cameraHold then
-        UserInputService.MouseIconEnabled=true
-        UserInputService.MouseBehavior=Enum.MouseBehavior.Default
-    end
-end
-local function setMenu(value)
-    cfg.menuVisible=value
-    window.Visible=value
-    if value then
-        priorMouseIcon=UserInputService.MouseIconEnabled priorMouseBehavior=UserInputService.MouseBehavior
-        applyCursor()
-    else
-        UserInputService.MouseIconEnabled=priorMouseIcon
-        if priorMouseBehavior~=Enum.MouseBehavior.Default then UserInputService.MouseBehavior=priorMouseBehavior end
-    end
-end
-connect(close.Activated,function() setMenu(false) saveSettings() end)
-connect(UserInputService.InputBegan,function(input,gp)
-    if gp then return end
-    if input.KeyCode==Enum.KeyCode.Backquote or input.KeyCode==Enum.KeyCode.RightShift then setMenu(not cfg.menuVisible) saveSettings()
-    elseif input.KeyCode==Enum.KeyCode.RightControl then setMenu(true) saveSettings()
-    elseif input.UserInputType==Enum.UserInputType.MouseButton2 and cfg.menuVisible then
-        cameraHold=true UserInputService.MouseIconEnabled=false UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
-    end
-end)
-connect(UserInputService.InputEnded,function(input)
-    if input.UserInputType==Enum.UserInputType.MouseButton2 and cameraHold then cameraHold=false applyCursor() end
-end)
-connect(RunService.RenderStepped,function()
-    if cfg.menuVisible and not cameraHold then applyCursor() end
-    local route=hub.capability.namecall and "native Shoot hook active" or (hub.capability.shootRemote and "Shoot found / silent aim idle" or "Shoot remote not found")
-    status.Text=string.format("%s  |  shots %d  adjusted %d  unsupported %d",route,hub.shotStats.seen,hub.shotStats.adjusted,hub.shotStats.unsupported)
-end)
-setMenu(cfg.menuVisible)
-
-function hub:unload(reason)
-    if not self.active then return end
-    self.active=false
-    saveSettings()
-    for _,c in ipairs(self.connections) do pcall(function() c:Disconnect() end) end
-    table.clear(self.connections)
-    for model,_ in pairs(self.highlights) do clearVisual(model) end
-    for model,_ in pairs(self.tags) do clearVisual(model) end
-    if self.gui then destroyObject(self.gui) end
-    pcall(function()
-        LocalPlayer.CameraMinZoomDistance=originalZoomMin
-        LocalPlayer.CameraMaxZoomDistance=originalZoomMax
-        local cam=Workspace.CurrentCamera
-        if cam then cam.FieldOfView=originalFov end
-        UserInputService.MouseIconEnabled=priorMouseIcon
-        UserInputService.MouseBehavior=priorMouseBehavior
-        local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-        if hum and self._autoRotate~=nil then hum.AutoRotate=self._autoRotate end
-    end)
-    if ENV.VEXED_WALLS_HUB==self then ENV.VEXED_WALLS_HUB=nil end
-end
-
-return hub
+local priorMouseIcon=UserInpu
