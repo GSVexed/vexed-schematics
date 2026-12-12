@@ -46,53 +46,44 @@ local function installSilentAimHook()
 end
 hub.installSilentAimHook=installSilentAimHook
 
--- Silent aim can stay enabled in settings without installing the network hook at join.
+-- Silent aim stays enabled in settings without installing the network hook at join.
 -- Merely spawning with / equipping a bow does NOT install anything.
--- A recognised ranged Tool must actually be used first; that first use is left native.
-local watchedRangedTools=setmetatable({}, {__mode="k"})
-local hookArmSerial=0
-local function scheduleSilentAimHookAfterUse(tool, delaySeconds)
+-- The hook is pre-armed only when the user actually presses the ranged-fire input.
+local SILENT_AIM_ARM_ACTION="VexedWallsSilentAimArm"
+
+local function rangedWeaponReady()
+    local weapon=weaponObject()
+    if not weapon or not isRangedWeaponObject(weapon) then return nil end
+    return weapon
+end
+
+local function armSilentAimBeforeFire()
     if not hub.active or not cfg.combat.silentAim or silentAimHookInstalled then return end
-    if not isRangedWeaponObject(tool) then return end
-    hookArmSerial+=1
-    local serial=hookArmSerial
-    task.delay(delaySeconds or 1.25,function()
-        if serial~=hookArmSerial or not hub.active or not cfg.combat.silentAim or silentAimHookInstalled then return end
-        if not tool or not tool.Parent then return end
-        installSilentAimHook()
-    end)
+    local weapon=rangedWeaponReady()
+    if not weapon then return end
+    installSilentAimHook()
 end
-local function watchRangedTool(tool)
-    if not tool or watchedRangedTools[tool] or not isRangedWeaponObject(tool) then return end
-    watchedRangedTools[tool]=true
-    if tool:IsA("Tool") then
-        -- For bows, prefer release/deactivation so the first charged shot is fully native.
-        connect(tool.Activated,function()
-            if not hub.active or not cfg.combat.silentAim or silentAimHookInstalled then return end
-            -- Firearms normally complete the first native shot immediately; this is only a long fallback.
-            scheduleSilentAimHookAfterUse(tool,4.0)
-        end)
-        connect(tool.Deactivated,function()
-            if not hub.active or not cfg.combat.silentAim or silentAimHookInstalled then return end
-            hookArmSerial+=1
-            local serial=hookArmSerial
-            task.delay(0.35,function()
-                if serial~=hookArmSerial or not hub.active or not cfg.combat.silentAim or silentAimHookInstalled then return end
-                if tool and tool.Parent then installSilentAimHook() end
-            end)
-        end)
-    end
-end
-local function watchCharacterForRangedWeapon(character)
-    if not character then return end
-    for _,child in ipairs(character:GetChildren()) do watchRangedTool(child) end
-    connect(character.ChildAdded, watchRangedTool)
-end
-if LocalPlayer.Character then watchCharacterForRangedWeapon(LocalPlayer.Character) end
-connect(LocalPlayer.CharacterAdded,function(character)
-    hookArmSerial+=1
-    task.defer(watchCharacterForRangedWeapon,character)
-end)
+
+-- High-priority input observation: arm first, then pass the input through unchanged.
+-- This avoids a spawn/equip hook while still allowing the first actual shot to be adjusted.
+ContextActionService:BindActionAtPriority(
+    SILENT_AIM_ARM_ACTION,
+    function(_,inputState,inputObject)
+        if inputState==Enum.UserInputState.Begin and not cfg.menuVisible then
+            if inputObject.UserInputType==Enum.UserInputType.MouseButton1
+                or inputObject.KeyCode==Enum.KeyCode.ButtonR2 then
+                armSilentAimBeforeFire()
+            end
+        end
+        return Enum.ContextActionResult.Pass
+    end,
+    false,
+    Enum.ContextActionPriority.High.Value+1500,
+    Enum.UserInputType.MouseButton1,
+    Enum.KeyCode.ButtonR2
+)
+
+hub.armSilentAimBeforeFire=armSilentAimBeforeFire
 
 -- ---------- camera helpers ----------
 local originalZoomMin,originalZoomMax=LocalPlayer.CameraMinZoomDistance,LocalPlayer.CameraMaxZoomDistance
@@ -200,4 +191,25 @@ connect(LocalPlayer.CharacterAdded,function()
 end)
 
 connect(UserInputService.InputBegan,function(input,gp)
-    if gp th
+    if gp then return end
+    if input.KeyCode==Enum.KeyCode.LeftAlt then
+        setFreecam(not freecamActive)
+        saveSettings()
+    end
+end)
+
+connect(RunService.RenderStepped,function(dt)
+    if not hub.active then return end
+    Camera=Workspace.CurrentCamera or Camera
+
+    if freecamActive and Camera then
+        Camera.CameraType=Enum.CameraType.Scriptable
+        captureBodyVisibility()
+        if not cfg.menuVisible then
+            local mouseDelta=UserInputService:GetMouseDelta()
+            freecamYaw-=mouseDelta.X*0.0025
+            freecamPitch=math.clamp(freecamPitch-mouseDelta.Y*0.0025,-1.52,1.52)
+
+            local rotation=rotationFromAngles()
+            local right=(UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+            local forward=(UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0)-(UserInputService:IsKeyDo
