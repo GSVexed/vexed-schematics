@@ -48,6 +48,7 @@ local S = {
     Connections = {},
     WorldEntries = {},
     PlayerEntries = {},
+    FriendCache = {},
     Seen = setmetatable({}, {__mode="k"}),
     Gui = nil,
     Toast = nil,
@@ -136,10 +137,20 @@ local function classify(obj)
     local n = obj.Name:lower()
     local p = obj.Parent and obj.Parent.Name:lower() or ""
     local gp = obj.Parent and obj.Parent.Parent and obj.Parent.Parent.Name:lower() or ""
+    local sig = n.." "..p.." "..gp
+    for _,k in ipairs({"ItemId","Item","Kind","Type","Head","Prefab","Deployable","Definition"}) do
+        local v=obj:GetAttribute(k)
+        if v~=nil then sig ..= " "..string.lower(tostring(v)) end
+    end
+    local ok,tags=pcall(CollectionService.GetTags,CollectionService,obj)
+    if ok then
+        for _,tag in ipairs(tags) do sig ..= " "..string.lower(tag) end
+    end
 
     if n == "bed" or n == "sleepingbag" or n == "vehiclebed"
-        or n:find("sleepingbag",1,true) or n:find("vehiclebed",1,true)
-        or (n:find("bed",1,true) and not n:find("bedmix",1,true)) then
+        or sig:find("sleepingbag",1,true) or sig:find("vehiclebed",1,true)
+        or (sig:find(" bed",1,true) and not sig:find("bedmix",1,true))
+        or sig:match("^bed[%s_]") then
         return "Beds"
     end
 
@@ -275,7 +286,7 @@ end
 local function playerColour(p)
     if p == LP then return COLORS.Friendly end
     if p.Team ~= nil and LP.Team ~= nil and p.Team == LP.Team then return COLORS.Friendly end
-    if p:IsFriendsWith(LP.UserId) then return COLORS.Friendly end
+    if S.FriendCache[p] == true then return COLORS.Friendly end
     local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
     if hum and hum.MaxHealth > 0 then
         local q = hum.Health / hum.MaxHealth
@@ -296,6 +307,12 @@ end
 
 local function makePlayerEntry(p)
     if p == LP or not p.Character then return end
+    if S.FriendCache[p] == nil then
+        task.spawn(function()
+            local ok,v=pcall(function() return p:IsFriendsWith(LP.UserId) end)
+            S.FriendCache[p]=ok and v or false
+        end)
+    end
     removePlayerEntry(p)
     local char = p.Character
     local head = char:FindFirstChild("Head")
@@ -409,8 +426,8 @@ gui.Parent = PG
 S.Gui = gui
 
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(360, 505)
-main.Position = UDim2.new(0, 26, .5, -252)
+main.Size = UDim2.fromOffset(360, 540)
+main.Position = UDim2.new(0, 26, .5, -270)
 main.BackgroundColor3 = Color3.fromRGB(18,21,25)
 main.BackgroundTransparency = .05
 main.BorderSizePixel = 0
