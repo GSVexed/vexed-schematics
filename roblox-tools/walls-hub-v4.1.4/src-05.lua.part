@@ -1,0 +1,162 @@
+  Camera.CameraType=Enum.CameraType.Scriptable
+        ContextActionService:BindActionAtPriority(
+            FREECAM_ACTION,
+            sinkCharacterMovement,
+            false,
+            Enum.ContextActionPriority.High.Value+1000,
+            Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,
+            Enum.KeyCode.Space,Enum.KeyCode.LeftControl,Enum.KeyCode.LeftShift
+        )
+        captureBodyVisibility()
+        if not cfg.menuVisible then
+            UserInputService.MouseIconEnabled=false
+            UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+        end
+    else
+        freecamActive=false
+        cfg.camera.freeView=false
+        ContextActionService:UnbindAction(FREECAM_ACTION)
+        restoreBodyVisibility()
+        Camera=Workspace.CurrentCamera or Camera
+        if Camera then
+            if freecamRestore.cameraCFrame then Camera.CFrame=freecamRestore.cameraCFrame end
+            if freecamRestore.cameraSubject and freecamRestore.cameraSubject.Parent then
+                Camera.CameraSubject=freecamRestore.cameraSubject
+            else
+                local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                if hum then Camera.CameraSubject=hum end
+            end
+            Camera.CameraType=freecamRestore.cameraType or Enum.CameraType.Custom
+        end
+        if not cfg.menuVisible then
+            UserInputService.MouseIconEnabled=freecamRestore.mouseIcon==true
+            UserInputService.MouseBehavior=freecamRestore.mouseBehavior or Enum.MouseBehavior.Default
+        end
+        freecamPosition=nil
+        table.clear(freecamRestore)
+    end
+end
+hub.setFreecam=setFreecam
+
+connect(LocalPlayer.CharacterAdded,function()
+    if freecamActive then setFreecam(false) end
+end)
+
+connect(UserInputService.InputBegan,function(input,gp)
+    if gp then return end
+    if input.KeyCode==Enum.KeyCode.LeftAlt then
+        setFreecam(not freecamActive)
+        saveSettings()
+    end
+end)
+
+connect(RunService.RenderStepped,function(dt)
+    if not hub.active then return end
+    Camera=Workspace.CurrentCamera or Camera
+
+    if freecamActive and Camera then
+        Camera.CameraType=Enum.CameraType.Scriptable
+        captureBodyVisibility()
+        if not cfg.menuVisible then
+            local mouseDelta=UserInputService:GetMouseDelta()
+            freecamYaw-=mouseDelta.X*0.0025
+            freecamPitch=math.clamp(freecamPitch-mouseDelta.Y*0.0025,-1.52,1.52)
+
+            local rotation=rotationFromAngles()
+            local right=(UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+            local forward=(UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
+            local vertical=(UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and 1 or 0)
+            local speed=cfg.camera.freecamSpeed
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then speed*=3 end
+
+            local move=rotation.RightVector*right + rotation.LookVector*forward + Vector3.new(0,vertical,0)
+            if move.Magnitude>1 then move=move.Unit end
+            freecamPosition+=move*speed*dt
+            UserInputService.MouseIconEnabled=false
+            UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+        end
+        Camera.CFrame=CFrame.new(freecamPosition)*rotationFromAngles()
+    else
+        if cfg.camera.zoom then
+            LocalPlayer.CameraMaxZoomDistance=cfg.camera.zoomDistance
+            LocalPlayer.CameraMinZoomDistance=0.5
+        end
+        if Camera and cfg.camera.fov then Camera.FieldOfView=cfg.camera.fovValue end
+    end
+
+    if aimActive() then
+        local weapon=weaponObject()
+        local target=selectTarget(false,weapon)
+        if target then applyAimHelper(target,aimAlpha(dt,target,false)) end
+    end
+end)
+
+-- ---------- UI ----------
+local function parentForGui()
+    if type(gethui)=="function" then local ok,v=pcall(gethui) if ok and typeof(v)=="Instance" then return v end end
+    return CoreGui
+end
+local oldGui=parentForGui():FindFirstChild("VexedWallsHub")
+if oldGui then oldGui:Destroy() end
+local gui=Instance.new("ScreenGui")
+gui.Name="VexedWallsHub"
+gui.ResetOnSpawn=false
+gui.IgnoreGuiInset=false
+gui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+gui.Parent=parentForGui()
+hub.gui=gui
+
+local C={bg=Color3.fromRGB(17,19,24),panel=Color3.fromRGB(25,28,35),line=Color3.fromRGB(49,54,66),text=Color3.fromRGB(239,242,247),dim=Color3.fromRGB(145,151,164),accent=Color3.fromRGB(99,166,255),on=Color3.fromRGB(50,112,79),off=Color3.fromRGB(53,57,68)}
+local function corner(obj,r) local c=Instance.new("UICorner") c.CornerRadius=UDim.new(0,r or 7) c.Parent=obj return obj end
+local function stroke(obj,col,t) local s=Instance.new("UIStroke") s.Color=col or C.line s.Transparency=t or 0 s.Thickness=1 s.Parent=obj return obj end
+local function label(parent,text,x,y,w,h,size,col)
+    local l=Instance.new("TextLabel") l.BackgroundTransparency=1 l.Text=text l.TextColor3=col or C.text l.Font=Enum.Font.GothamMedium l.TextSize=size or 12 l.TextXAlignment=Enum.TextXAlignment.Left l.Position=UDim2.fromOffset(x,y) l.Size=UDim2.fromOffset(w,h) l.Parent=parent return l
+end
+local function button(parent,text,x,y,w,h)
+    local b=Instance.new("TextButton") b.AutoButtonColor=false b.Text=text b.TextColor3=C.text b.Font=Enum.Font.GothamMedium b.TextSize=11 b.BackgroundColor3=C.off b.BorderSizePixel=0 b.Position=UDim2.fromOffset(x,y) b.Size=UDim2.fromOffset(w,h) b.Parent=parent corner(b,6) stroke(b) return b
+end
+
+local window=corner(Instance.new("Frame"),10)
+window.Name="Window" window.Size=UDim2.fromOffset(472,390) window.AnchorPoint=Vector2.new(.5,.5) window.Position=UDim2.fromScale(.5,.5) window.BackgroundColor3=C.bg window.BorderSizePixel=0 window.Parent=gui stroke(window)
+local title=label(window,"VEXED  /  WALLS",18,14,270,23,16)
+local versionLabel=label(window,"v"..VERSION.."  -  verifiable rebuild",18,38,300,18,10,C.dim)
+local close=button(window,"X",424,15,30,28)
+local body=Instance.new("Frame") body.BackgroundTransparency=1 body.Position=UDim2.fromOffset(18,104) body.Size=UDim2.fromOffset(436,236) body.Parent=window
+local status=label(window,"",18,352,436,21,10,C.dim)
+
+local tabs={}
+for i,name in ipairs({"Visuals","Combat","Camera"}) do
+    local b=button(window,name,18+(i-1)*145,70,136,28)
+    tabs[name]=b
+end
+local pageFrames={}
+for _,name in ipairs({"Visuals","Combat","Camera"}) do
+    local f=Instance.new("Frame") f.Name=name f.BackgroundTransparency=1 f.Size=UDim2.fromScale(1,1) f.Visible=false f.Parent=body pageFrames[name]=f
+end
+
+local rows={}
+local function refreshRow(row)
+    local value=row.get()
+    if row.kind=="toggle" then
+        row.button.Text=value and "ON" or "OFF"
+        row.button.BackgroundColor3=value and C.on or C.off
+    elseif row.kind=="choice" then row.button.Text=tostring(value)
+    elseif row.kind=="number" then row.button.Text=tostring(math.floor(value+0.5))..(row.suffix or "") end
+end
+local function addToggle(parent,y,name,get,set,desc)
+    label(parent,name,4,y,270,20,12)
+    if desc then label(parent,desc,4,y+16,315,14,9,C.dim) end
+    local b=button(parent,"OFF",352,y+1,76,26)
+    local row={kind="toggle",button=b,get=get} rows[#rows+1]=row refreshRow(row)
+    connect(b.Activated,function() set(not get()) refreshRow(row) saveSettings() end)
+    return y+(desc and 38 or 32)
+end
+local function addChoice(parent,y,name,get,set,values,desc)
+    label(parent,name,4,y,245,20,12)
+    if desc then label(parent,desc,4,y+16,300,14,9,C.dim) end
+    local b=button(parent,tostring(get()),316,y+1,112,26)
+    local row={kind="choice",button=b,get=get} rows[#rows+1]=row refreshRow(row)
+    connect(b.Activated,function()
+        local cur=get() local idx=table.find(values,cur) or 1 idx=idx%#values+1 set(values[idx]) refreshRow(row) saveSettings()
+    end)
+    retur

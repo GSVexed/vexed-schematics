@@ -1,0 +1,173 @@
+ctionValue(value, hint, depth)
+    depth = depth or 0
+    if depth > 5 then return end
+    if typeof(value) == "Instance" and value:IsA("Player") then
+        hub.factionMates[value.UserId] = true
+        return
+    end
+    if type(value) == "number" and type(hint) == "string" then
+        local h = hint:lower()
+        if h:find("userid",1,true) or h:find("playerid",1,true) or h:find("member",1,true) or h:find("mate",1,true) or h:find("player",1,true) then
+            hub.factionMates[value] = true
+        end
+        return
+    end
+    if type(value) ~= "table" then return end
+    for k,v in pairs(value) do
+        local ks = tostring(k)
+        local low = ks:lower()
+        if low:find("member",1,true) or low:find("mate",1,true) or low:find("player",1,true) or low:find("faction",1,true) then
+            absorbFactionValue(v, ks, depth+1)
+        elseif depth < 2 then
+            absorbFactionValue(v, hint, depth+1)
+        end
+    end
+end
+
+local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+if not Remotes then
+    for _,d in ipairs(ReplicatedStorage:GetDescendants()) do
+        if d:IsA("Folder") and d.Name == "Remotes" then Remotes = d break end
+    end
+end
+local ShootRemote = Remotes and Remotes:FindFirstChild("Shoot")
+local FactionSyncRemote = Remotes and Remotes:FindFirstChild("FactionSync")
+local MapMatesRemote = Remotes and Remotes:FindFirstChild("MapMates")
+hub.capability.shootRemote = ShootRemote ~= nil
+for _,remote in ipairs({FactionSyncRemote, MapMatesRemote}) do
+    if remote and remote:IsA("RemoteEvent") then
+        connect(remote.OnClientEvent, function(...)
+            local args = table.pack(...)
+            for i=1,args.n do absorbFactionValue(args[i], remote.Name, 0) end
+            hub.factionMates[LocalPlayer.UserId] = true
+        end)
+    end
+end
+
+-- The capture did not include a live FactionSync/MapMates payload.  Walls does,
+-- however, keep a FactionScreen in PlayerGui.  Treat exact player-name labels
+-- inside faction/member UI as a second, deliberately conservative source of
+-- friendly evidence.  False positives here only make silent aim refuse a PvP
+-- target; they never make it attack somebody.
+local function factionUiContext(guiObject)
+    local node = guiObject
+    local sawFaction = false
+    local sawMemberList = false
+    for _=1,7 do
+        if not node or node == LocalPlayer.PlayerGui then break end
+        local low = node.Name:lower()
+        if low:find("faction",1,true) or low:find("clan",1,true) or low:find("tribe",1,true) then sawFaction = true end
+        if low:find("member",1,true) or low:find("roster",1,true) or low:find("mate",1,true)
+            or low:find("party",1,true) or low:find("squad",1,true) or low:find("list",1,true) then
+            sawMemberList = true
+        end
+        node = node.Parent
+    end
+    return sawFaction and sawMemberList
+end
+local function refreshFactionGuiMates()
+    table.clear(hub.factionGuiMates)
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return end
+    local byText = {}
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            byText[player.Name:lower()] = player
+            local display = tostring(player.DisplayName or ""):lower()
+            if display ~= "" and display ~= player.Name:lower() then byText[display] = player end
+        end
+    end
+    for _,obj in ipairs(pg:GetDescendants()) do
+        if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and factionUiContext(obj) then
+            local text = tostring(obj.Text or ""):gsub("^%s+",""):gsub("%s+$",""):lower()
+            local player = byText[text]
+            if player then hub.factionGuiMates[player.UserId] = true end
+        end
+    end
+end
+hub.refreshFactionGuiMates = refreshFactionGuiMates
+refreshFactionGuiMates()
+connect(Players.PlayerAdded, function() task.defer(refreshFactionGuiMates) end)
+connect(Players.PlayerRemoving, function(player)
+    hub.factionMates[player.UserId] = nil
+    hub.factionGuiMates[player.UserId] = nil
+    task.defer(refreshFactionGuiMates)
+end)
+task.spawn(function()
+    while hub.active do
+        task.wait(2)
+        if not hub.active then break end
+        pcall(refreshFactionGuiMates)
+    end
+end)
+
+-- ---------- entity classification ----------
+local knownZombieTokens = {
+    "zombie","cavezombie","zombiearcher","zombiebloom","zombiebrute","zombiechief","zombiecustodian",
+    "zombieforeman","zombieharbourmaster","zombielode","zombielunger","zombiematron","zombiemire",
+    "zombiepatient","zombierunner","zombiespear","zombiespecimen","zombiespitter","zombiesunken",
+    "zombiethawed","zombiethunderhead","zombiewalker"
+}
+local bossTokens = {"lamplighter","frozendeer","frozen deer","colossus","collosus","boss"}
+local eliteTokens = {"brute","chief","matron","harbourmaster","foreman","thunderhead","specimen","spitter","archer"}
+local function containsAny(text, list)
+    text = tostring(text or ""):lower()
+    for _,token in ipairs(list) do if text:find(token,1,true) then return true end end
+    return false
+end
+local function getHealthObject(model)
+    if not model then return nil end
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    if hum then return hum end
+    for _,name in ipairs({"Health","HP","HitPoints","health","hp"}) do
+        local v = model:FindFirstChild(name)
+        if v and (v:IsA("NumberValue") or v:IsA("IntValue")) then return v end
+    end
+end
+local function alive(model)
+    if not model or not model.Parent then return false end
+    local h = getHealthObject(model)
+    if h and h:IsA("Humanoid") then return h.Health > 0 end
+    if h and h.Value ~= nil then return h.Value > 0 end
+    local a = model:GetAttribute("Health") or model:GetAttribute("HP") or model:GetAttribute("HitPoints")
+    if type(a) == "number" then return a > 0 end
+    return true
+end
+local function playerFromCharacter(model)
+    if not model then return nil end
+    return Players:GetPlayerFromCharacter(model)
+end
+local function classifyModel(model)
+    if not model or not model:IsA("Model") or not model:IsDescendantOf(Workspace) then return nil end
+    local player = playerFromCharacter(model)
+    if player then
+        if player == LocalPlayer then return nil end
+        return isFriendly(player) and "FriendlyPlayer" or "EnemyPlayer"
+    end
+    local n = model.Name:lower()
+    local hostileAttr = model:GetAttribute("Hostile") or model:GetAttribute("Enemy") or model:GetAttribute("Aggressive")
+    local bossAttr = model:GetAttribute("Boss") or model:GetAttribute("IsBoss")
+    local npcAttr = model:GetAttribute("NPC") or model:GetAttribute("Mob") or model:GetAttribute("IsNPC")
+    local tags = ""
+    pcall(function() tags = table.concat(CollectionService:GetTags(model), " "):lower() end)
+    if bossAttr or containsAny(n, bossTokens) or tags:find("boss",1,true) then return "Boss" end
+    if containsAny(n, knownZombieTokens) or tags:find("zombie",1,true) then
+        return containsAny(n, eliteTokens) and "Elite" or "Mob"
+    end
+    if hostileAttr == true and (getHealthObject(model) or npcAttr) then return "Mob" end
+    if (tags:find("hostile",1,true) or tags:find("enemy",1,true)) and (getHealthObject(model) or npcAttr) then return "Mob" end
+    if npcAttr == true and (containsAny(n, eliteTokens) or n:find("enemy",1,true)) then return "Elite" end
+    return nil
+end
+hub.classifyModel = classifyModel
+
+local function getRoot(model)
+    if not model then return nil end
+    return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+end
+local function targetParts(model, headFirst)
+    local out, used = {}, {}
+    local order = headFirst
+        and {"Head","Skull","Face","Neck","UpperTorso","Torso","HumanoidRootPart"}
+        or {"UpperTorso","Torso","HumanoidRootPart","Neck","Head","Skull","Face"}
+    for _,name in ipairs(o

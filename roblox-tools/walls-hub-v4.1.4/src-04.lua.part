@@ -1,0 +1,214 @@
+ ((category=="Boss" or category=="Elite" or category=="Mob") and cfg.visuals.hostileTags)
+    if wantsTag then
+        local dist=math.floor((root.Position-ownRoot.Position).Magnitude+0.5)
+        local text
+        if category=="SleepingBag" then text="SLEEPING BAG"
+        elseif category=="Airdrop" then text="AIRDROP"
+        elseif category=="Boss" then text="BOSS  "..obj.Name
+        else text=obj.Name end
+        addTag(obj,category,string.format("%s  %d studs",text,dist))
+    else removeTag(obj) end
+end
+
+task.spawn(function()
+    while hub.active do
+        for _,p in ipairs(Players:GetPlayers()) do if p~=LocalPlayer then updatePlayerVisual(p) end end
+        for obj,cat in pairs(hub.trackedWorld) do updateWorldVisual(obj,cat) end
+        task.wait(0.25)
+    end
+end)
+
+-- ---------- combat hooks ----------
+local function near(a,b,n) return (a-b).Magnitude <= n end
+local function clonePayload(value,depth,seen)
+    if type(value)~="table" then return value end
+    depth=depth or 0
+    if depth>4 then return value end
+    seen=seen or {}
+    if seen[value] then return seen[value] end
+    local out={}
+    seen[value]=out
+    for k,v in pairs(value) do out[k]=clonePayload(v,depth+1,seen) end
+    return out
+end
+local function rewriteTable(tbl,target,depth)
+    if depth>3 then return false end
+    local changed=false
+    for k,v in pairs(tbl) do
+        local key=tostring(k):lower()
+        if typeof(v)=="Vector3" then
+            if key:find("direction",1,true) or key=="dir" or key:find("look",1,true) then tbl[k]=target.direction changed=true
+            elseif key:find("aim",1,true) or key:find("target",1,true) or key:find("point",1,true) then tbl[k]=target.point changed=true end
+        elseif typeof(v)=="CFrame" and (key:find("aim",1,true) or key:find("look",1,true) or key:find("camera",1,true)) then
+            tbl[k]=CFrame.lookAt(v.Position,target.point) changed=true
+        elseif type(v)=="table" then
+            if rewriteTable(v,target,depth+1) then changed=true end
+        end
+    end
+    return changed
+end
+local function rewriteShotArgs(args,target)
+    local changed=false
+    local origin=target.origin
+    local vectorCandidates={}
+    for i=1,args.n do
+        local v=args[i]
+        if typeof(v)=="Vector3" then vectorCandidates[#vectorCandidates+1]={i=i,v=v} end
+        if type(v)=="table" then
+            local copy=clonePayload(v,0,{})
+            if rewriteTable(copy,target,0) then args[i]=copy changed=true end
+        end
+    end
+    if changed then return true end
+    -- Conservative fallback: only replace a clearly normalized direction vector.
+    -- Do not guess arbitrary positions/CFrames; guessing caused item-state desync in 4.1.0.
+    local unitIndex=nil
+    for _,entry in ipairs(vectorCandidates) do
+        local m=entry.v.Magnitude
+        if m>0.75 and m<1.25 then
+            if unitIndex then return false end
+            unitIndex=entry.i
+        end
+    end
+    if unitIndex then
+        args[unitIndex]=target.direction
+        return true
+    end
+    return false
+end
+
+local function inferWeaponFromArgs(args)
+    for i=1,args.n do
+        local v=args[i]
+        if isRangedWeaponObject(v) then return v end
+    end
+end
+
+-- v4.1.4: network silent aim is retired. Keep a harmless compatibility stub
+-- so older external calls cannot install a __namecall/Shoot hook.
+local silentAimHookInstalled=false
+local function installSilentAimHook()
+    cfg.combat.silentAim=false
+    return false
+end
+hub.installSilentAimHook=installSilentAimHook
+
+-- ---------- visible aim helper ----------
+local AIM_PRIME_ACTION="VexedWallsAimPrime"
+
+local function aimActive()
+    if not cfg.combat.aimAssist or cfg.menuVisible or freecamActive then return false end
+    local rmb=UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+    local lmb=cfg.combat.aimWhileFiring and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+    return rmb or lmb
+end
+
+local function aimAlpha(dt,target,prime)
+    local strength=math.clamp(tonumber(cfg.combat.aimStrength) or 16,4,30)
+    local base=math.clamp(dt*strength,0.04,0.46)
+    if prime then
+        local sd=target and target.screenDistance or 999
+        if sd<=80 then return 0.82 end
+        if sd<=180 then return 0.62 end
+        if sd<=320 then return 0.46 end
+        return 0.34
+    end
+    return base
+end
+
+local function applyAimHelper(target,alpha)
+    Camera=Workspace.CurrentCamera or Camera
+    if not target or not Camera or freecamActive or cfg.menuVisible then return false end
+    local delta=target.point-Camera.CFrame.Position
+    if delta.Magnitude<0.01 then return false end
+    local desired=CFrame.lookAt(Camera.CFrame.Position,target.point,Camera.CFrame.UpVector)
+    Camera.CFrame=Camera.CFrame:Lerp(desired,math.clamp(alpha,0,0.9))
+    return true
+end
+
+-- Prime the camera before the same fire input is passed through. This is camera-only:
+-- no Shoot remote rewrite, no __namecall hook, and no packet mutation.
+ContextActionService:BindActionAtPriority(
+    AIM_PRIME_ACTION,
+    function(_,inputState,inputObject)
+        if inputState==Enum.UserInputState.Begin and cfg.combat.aimAssist and cfg.combat.aimWhileFiring
+            and not cfg.menuVisible and not freecamActive then
+            if inputObject.UserInputType==Enum.UserInputType.MouseButton1
+                or inputObject.KeyCode==Enum.KeyCode.ButtonR2 then
+                local weapon=weaponObject()
+                if weapon and isRangedWeaponObject(weapon) then
+                    local target=selectTarget(false,weapon)
+                    if target then applyAimHelper(target,aimAlpha(1/60,target,true)) end
+                end
+            end
+        end
+        return Enum.ContextActionResult.Pass
+    end,
+    false,
+    Enum.ContextActionPriority.High.Value+1500,
+    Enum.UserInputType.MouseButton1,
+    Enum.KeyCode.ButtonR2
+)
+
+-- ---------- camera helpers ----------
+local originalZoomMin,originalZoomMax=LocalPlayer.CameraMinZoomDistance,LocalPlayer.CameraMaxZoomDistance
+local originalFov=Camera and Camera.FieldOfView or 70
+
+-- Real detached freecam. The character stays in place; the camera becomes Scriptable.
+local freecamActive=false
+local freecamPosition=nil
+local freecamYaw=0
+local freecamPitch=0
+local freecamRestore={}
+local freecamPartTransparency=setmetatable({}, {__mode="k"})
+local FREECAM_ACTION="VexedWallsFreecamSink"
+
+local function captureBodyVisibility()
+    local char=LocalPlayer.Character
+    if not char then return end
+    for _,d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then
+            if freecamPartTransparency[d]==nil then freecamPartTransparency[d]=d.LocalTransparencyModifier end
+            d.LocalTransparencyModifier=0
+        end
+    end
+end
+
+local function restoreBodyVisibility()
+    for part,value in pairs(freecamPartTransparency) do
+        if part and part.Parent then pcall(function() part.LocalTransparencyModifier=value end) end
+    end
+    table.clear(freecamPartTransparency)
+end
+
+local function sinkCharacterMovement()
+    return Enum.ContextActionResult.Sink
+end
+
+local function rotationFromAngles()
+    return CFrame.fromOrientation(freecamPitch,freecamYaw,0)
+end
+
+local function setFreecam(value)
+    value=value==true
+    if value==freecamActive then
+        cfg.camera.freeView=value
+        return
+    end
+    Camera=Workspace.CurrentCamera or Camera
+    if value then
+        if not Camera then return end
+        freecamActive=true
+        cfg.camera.freeView=true
+        freecamRestore.cameraType=Camera.CameraType
+        freecamRestore.cameraSubject=Camera.CameraSubject
+        freecamRestore.cameraCFrame=Camera.CFrame
+        freecamRestore.mouseBehavior=UserInputService.MouseBehavior
+        freecamRestore.mouseIcon=UserInputService.MouseIconEnabled
+
+        freecamPosition=Camera.CFrame.Position
+        local look=Camera.CFrame.LookVector
+        freecamPitch=math.asin(math.clamp(look.Y,-1,1))
+        freecamYaw=math.atan2(-look.X,-look.Z)
+
+      

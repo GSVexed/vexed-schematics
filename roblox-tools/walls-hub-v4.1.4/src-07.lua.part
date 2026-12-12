@@ -1,0 +1,27 @@
+uVisible)
+
+function hub:unload(reason)
+    if not self.active then return end
+    self.active=false
+    saveSettings()
+    for _,c in ipairs(self.connections) do pcall(function() c:Disconnect() end) end
+    table.clear(self.connections)
+    for model,_ in pairs(self.highlights) do clearVisual(model) end
+    for model,_ in pairs(self.tags) do clearVisual(model) end
+    if self.gui then destroyObject(self.gui) end
+    pcall(function()
+        ContextActionService:UnbindAction(AIM_PRIME_ACTION)
+        if freecamActive then setFreecam(false) end
+        LocalPlayer.CameraMinZoomDistance=originalZoomMin
+        LocalPlayer.CameraMaxZoomDistance=originalZoomMax
+        local cam=Workspace.CurrentCamera
+        if cam then cam.FieldOfView=originalFov end
+        UserInputService.MouseIconEnabled=priorMouseIcon
+        UserInputService.MouseBehavior=priorMouseBehavior
+        local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if hum and self._autoRotate~=nil then hum.AutoRotate=self._autoRotate end
+    end)
+    if ENV.VEXED_WALLS_HUB==self then ENV.VEXED_WALLS_HUB=nil end
+end
+
+return hub

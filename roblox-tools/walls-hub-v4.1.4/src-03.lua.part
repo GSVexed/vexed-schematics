@@ -1,0 +1,197 @@
+.category,
+                                    origin=origin,distance=distance,screenDistance=screenDist,profile=profile}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if best then
+        best.point = predictedPoint(best.part,best.origin,best.profile)
+        if not lineVisible(best.origin, best.part, best.model) then best.point = best.part.Position end
+        local predictedDelta = best.point - best.origin
+        if predictedDelta.Magnitude > 0.01 then
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            params.IgnoreWater = true
+            params.FilterDescendantsInstances = LocalPlayer.Character and {LocalPlayer.Character} or {}
+            local predictedHit = Workspace:Raycast(best.origin, predictedDelta, params)
+            if predictedHit and not predictedHit.Instance:IsDescendantOf(best.model) then best.point = best.part.Position end
+        end
+        best.direction = (best.point-best.origin).Unit
+        hub.lastTarget,best.selectedAt = best.model,now()
+        hub.lastTargetAt = now()
+    elseif fresh then
+        hub.lastTarget=nil
+    end
+    return best
+end
+hub.selectTarget = selectTarget
+
+-- ---------- visual system ----------
+local colours = {
+    FriendlyPlayer = Color3.fromRGB(92,174,255),
+    EnemyPlayer = Color3.fromRGB(255,92,106),
+    Boss = Color3.fromRGB(255,174,64),
+    Elite = Color3.fromRGB(235,111,255),
+    Mob = Color3.fromRGB(255,214,94),
+    SleepingBag = Color3.fromRGB(120,220,184),
+    Airdrop = Color3.fromRGB(107,190,255),
+}
+local function addHighlight(model, category)
+    if hub.highlights[model] then return hub.highlights[model] end
+    local h=Instance.new("Highlight")
+    h.Name="VexedWallsOutline"
+    h.Adornee=model
+    h.FillTransparency=1
+    h.OutlineTransparency=0
+    h.OutlineColor=colours[category] or Color3.new(1,1,1)
+    h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+    h.Parent=model
+    hub.highlights[model]=h
+    return h
+end
+local function removeHighlight(model)
+    destroyObject(hub.highlights[model])
+    hub.highlights[model]=nil
+end
+local function tagAnchor(model)
+    if model:IsA("Model") then return model:FindFirstChild("Head",true) or getRoot(model) end
+    if model:IsA("BasePart") then return model end
+end
+local function addTag(model, category, text)
+    local existing=hub.tags[model]
+    if existing and existing.Parent then
+        local label=existing:FindFirstChild("Text")
+        if label then label.Text=text label.TextColor3=colours[category] or Color3.new(1,1,1) end
+        existing.MaxDistance=cfg.visuals.maxDistance
+        return existing
+    end
+    local anchor=tagAnchor(model)
+    if not anchor then return nil end
+    local gui=Instance.new("BillboardGui")
+    gui.Name="VexedWallsTag"
+    gui.AlwaysOnTop=true
+    gui.Size=UDim2.fromOffset(180,24)
+    gui.StudsOffset=Vector3.new(0,2.7,0)
+    gui.MaxDistance=cfg.visuals.maxDistance
+    gui.Adornee=anchor
+    gui.Parent=anchor
+    local label=Instance.new("TextLabel")
+    label.Name="Text"
+    label.BackgroundTransparency=1
+    label.Size=UDim2.fromScale(1,1)
+    label.Font=Enum.Font.GothamMedium
+    label.TextSize=12
+    label.TextColor3=colours[category] or Color3.new(1,1,1)
+    label.TextStrokeTransparency=0.45
+    label.Text=text
+    label.Parent=gui
+    hub.tags[model]=gui
+    return gui
+end
+local function removeTag(model)
+    destroyObject(hub.tags[model])
+    hub.tags[model]=nil
+end
+local function clearVisual(model)
+    removeHighlight(model)
+    removeTag(model)
+end
+
+local function isSleepingBag(obj)
+    local n=obj.Name:lower()
+    return n=="sleepingbag" or n=="sleeping bag" or n:find("sleepingbag",1,true)~=nil
+end
+local function hasAirdropEvidence(obj)
+    local cursor=obj
+    for _=1,5 do
+        if not cursor or cursor==Workspace then break end
+        local n=cursor.Name:lower()
+        if n=="airdrop" or n=="air drop" or n=="supplydrop" or n=="supply drop"
+            or n:find("airdrop",1,true) or n:find("supplydrop",1,true) then
+            return true
+        end
+        for _,attr in ipairs({"AirDrop","Airdrop","IsAirDrop","SupplyDrop","IsSupplyDrop"}) do
+            if cursor:GetAttribute(attr)==true then return true end
+        end
+        local tagged=false
+        pcall(function()
+            for _,tag in ipairs(CollectionService:GetTags(cursor)) do
+                local low=tag:lower()
+                if low:find("airdrop",1,true) or low:find("supplydrop",1,true) then tagged=true break end
+            end
+        end)
+        if tagged then return true end
+        cursor=cursor.Parent
+    end
+    return false
+end
+local function isAirdrop(obj)
+    local n=obj.Name:lower()
+    if n=="airdrop" or n=="air drop" or n=="supplydrop" or n=="supply drop" then return true end
+    if n:find("airdrop",1,true) or n:find("supplydrop",1,true) then return true end
+    -- Generic SupplyCrate/Crate objects are common at POIs (including the mine);
+    -- require explicit drop evidence so static loot boxes are never labelled AIRDROP.
+    if n=="supplycrate" or n=="supply crate" then return hasAirdropEvidence(obj) end
+    return false
+end
+local function worldCategory(obj)
+    if obj:IsA("Model") then
+        local class=classifyModel(obj)
+        if class == "Boss" or class == "Elite" or class == "Mob" then return class end
+    end
+    if isSleepingBag(obj) then return "SleepingBag" end
+    if isAirdrop(obj) then return "Airdrop" end
+end
+local function registerWorld(obj)
+    if not hub.active or not obj or not obj.Parent then return end
+    local cat=worldCategory(obj)
+    if cat then hub.trackedWorld[obj]=cat end
+end
+local function initialWorldScan()
+    local count=0
+    for _,d in ipairs(Workspace:GetDescendants()) do
+        if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then
+            registerWorld(d)
+            count+=1
+            if count%800==0 then task.wait() end
+        end
+    end
+end
+
+task.spawn(initialWorldScan)
+connect(Workspace.DescendantAdded,function(d)
+    if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then task.defer(registerWorld,d) end
+end)
+connect(Workspace.DescendantRemoving,function(d)
+    if hub.trackedWorld[d] then hub.trackedWorld[d]=nil clearVisual(d) end
+end)
+
+local function updatePlayerVisual(player)
+    local model=player.Character
+    if not model then return end
+    if not cfg.visuals.players then clearVisual(model) return end
+    local root=getRoot(model)
+    local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+    if not root or not ownRoot or (root.Position-ownRoot.Position).Magnitude>cfg.visuals.playerDistance then clearVisual(model) return end
+    local category=isFriendly(player) and "FriendlyPlayer" or "EnemyPlayer"
+    local h=addHighlight(model,category)
+    h.OutlineColor=colours[category]
+    if cfg.visuals.playerTags then
+        local dist=math.floor((root.Position-ownRoot.Position).Magnitude+0.5)
+        addTag(model,category,string.format("%s  %d studs",player.Name,dist))
+    else removeTag(model) end
+end
+local function updateWorldVisual(obj,category)
+    if not obj.Parent then clearVisual(obj) hub.trackedWorld[obj]=nil return end
+    local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+    local root=tagAnchor(obj)
+    if not ownRoot or not root or (root.Position-ownRoot.Position).Magnitude>cfg.visuals.maxDistance then clearVisual(obj) return end
+    local enabled = (category=="SleepingBag" and cfg.visuals.sleepingBags) or (category=="Airdrop" and cfg.visuals.airdrops)
+        or ((category=="Boss" or category=="Elite" or category=="Mob") and cfg.visuals.hostiles)
+    if not enabled then clearVisual(obj) return end
+    local h=addHighlight(obj,category)
+    h.OutlineColor=colours[category] or Color3.new(1,1,1)
+    local wantsTag=(category=="SleepingBag" or category=="Airdrop") and cfg.visuals.worldTags or
