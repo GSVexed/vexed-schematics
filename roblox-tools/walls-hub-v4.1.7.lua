@@ -1424,7 +1424,8 @@ y=worldRowY+34
 
 y=addToggle(vf,y,"Player ESP",function()return cfg.visuals.players end,function(v)cfg.visuals.players=v end,"Outline-only; faction-safe colouring.")
 y=addToggle(vf,y,"Player tags",function()return cfg.visuals.playerTags end,function(v)cfg.visuals.playerTags=v end)
-y=addToggle(vf,y,"Airdrop state",function()return cfg.visuals.airdrops end,function(v)cfg.visuals.airdrops=v end,"Tags show UNOPENED / OPENED / UNKNOWN; opened drops are dimmed.")
+label(vf,"Airdrop tags include UNOPENED / OPENED / UNKNOWN; opened drops are dimmed.",4,y+2,420,18,9,C.dim)
+y+=22
 y=addNumber(vf,y,"ESP distance",function()return cfg.visuals.maxDistance end,function(v)cfg.visuals.maxDistance=v end,250,10000,250," studs")
 
 local cf=pageFrames.Combat
