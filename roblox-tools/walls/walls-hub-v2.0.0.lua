@@ -196,6 +196,7 @@ local function overlayParent()
 end
 
 local OverlayParent = overlayParent()
+local AdornerParent = PG
 
 local function rounded(obj, radius)
     local c = Instance.new("UICorner")
@@ -297,7 +298,7 @@ local function ensurePlayerEntry(p)
     h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
     h.FillTransparency = 1
     h.OutlineTransparency = 0
-    h.Parent = OverlayParent
+    h.Parent = AdornerParent
 
     local tag = Instance.new("BillboardGui")
     tag.Name = "VexedPlayerTag"
@@ -306,7 +307,7 @@ local function ensurePlayerEntry(p)
     tag.MaxDistance = 10000
     tag.Size = UDim2.fromOffset(240, 24)
     tag.StudsOffset = Vector3.new(0, 2.85, 0)
-    tag.Parent = OverlayParent
+    tag.Parent = AdornerParent
 
     local text = Instance.new("TextLabel")
     text.Name = "Text"
@@ -404,17 +405,13 @@ local function classify(obj)
 end
 
 local function nearestRenderableAncestor(obj)
-    local best = nil
     local cur = obj
     for _=1,5 do
         if not cur or cur == Workspace then break end
-        if cur:IsA("Model") and rootPart(cur) then best = cur end
+        if cur:IsA("Model") and rootPart(cur) then return cur end
         cur = cur.Parent
     end
-    if best then return best end
     if obj:IsA("BasePart") then return obj end
-    local model = obj:FindFirstAncestorOfClass("Model")
-    if model and rootPart(model) then return model end
     return nil
 end
 
@@ -563,10 +560,26 @@ local function clearCategory(category)
     for _,obj in ipairs(doomed) do removeWorldEntry(obj) end
 end
 
+local fullScanGeneration = 0
 local function refreshAllCategories()
+    fullScanGeneration = fullScanGeneration + 1
+    local generation = fullScanGeneration
+
     for category,on in pairs(Settings.Categories) do
-        if on then scanCategory(category) else clearCategory(category) end
+        if not on then clearCategory(category) end
     end
+
+    task.spawn(function()
+        local list = Workspace:GetDescendants()
+        for i,obj in ipairs(list) do
+            if not S.Running or generation ~= fullScanGeneration then return end
+            local target,category = resolveWorldTarget(obj)
+            if target and category and Settings.Categories[category] then
+                createWorldEntry(target,category)
+            end
+            if i % 180 == 0 then task.wait() end
+        end
+    end)
 end
 
 local function isOwnSleepingBag(entry)
@@ -758,6 +771,24 @@ main.Parent = gui
 rounded(main,11)
 stroked(main,0.5)
 S.UI.Main = main
+
+local chip = Instance.new("TextLabel")
+chip.Name = "QuickStatus"
+chip.AnchorPoint = Vector2.new(0.5,0)
+chip.Position = UDim2.new(0.5,0,0,16)
+chip.Size = UDim2.fromOffset(260,28)
+chip.BackgroundColor3 = PALETTE.bg
+chip.BackgroundTransparency = 0.08
+chip.BorderSizePixel = 0
+chip.Font = Enum.Font.GothamBold
+chip.TextSize = 10
+chip.TextColor3 = Color3.fromRGB(220,208,180)
+chip.Text = "WORLD ESP "..(Settings.WorldESP and "ON" or "OFF").."  ·  SHUFFLE --:--"
+chip.ZIndex = 8
+chip.Parent = gui
+rounded(chip,8)
+stroked(chip,0.7)
+S.UI.Chip = chip
 
 local header = Instance.new("Frame")
 header.BackgroundTransparency = 1
@@ -1273,6 +1304,7 @@ connect(UIS.InputBegan,function(input,processed)
     if not processed and key == Enum.KeyCode.Z then
         Settings.WorldESP = not Settings.WorldESP
         paintWorldMaster()
+        chip.Text = "WORLD ESP "..(Settings.WorldESP and "ON" or "OFF").."  ·  "..getShuffleText()
         saveSettings()
         pcall(function()
             StarterGui:SetCore("SendNotification",{
@@ -1336,7 +1368,9 @@ connect(RunService.Heartbeat,function(dt)
     end
     if statusAccum >= 0.5 then
         statusAccum = 0
-        shuffleText.Text = getShuffleText()
+        local shuffleNow = getShuffleText()
+        shuffleText.Text = shuffleNow
+        chip.Text = "WORLD ESP "..(Settings.WorldESP and "ON" or "OFF").."  ·  "..shuffleNow
         vitalsText.Text = "HP "..vitalValue("hp").."  ·  Hunger "..vitalValue("hunger").."  ·  Oxygen "..vitalValue("oxygen")
 
         local totalPlayers = math.max(0,#Players:GetPlayers()-1)
