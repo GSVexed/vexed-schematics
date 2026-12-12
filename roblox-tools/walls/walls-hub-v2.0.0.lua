@@ -124,6 +124,7 @@ local S = {
     MenuOpen = false,
     Connections = {},
     PlayerEntries = {},
+    PlayerPending = {},
     WorldEntries = {},
     FriendCache = {},
     ScanGeneration = {},
@@ -331,14 +332,16 @@ local function ensurePlayerEntry(p)
 end
 
 local function schedulePlayer(p)
-    if not p or p == LP then return end
+    if not p or p == LP or S.PlayerPending[p] then return end
+    S.PlayerPending[p] = true
     task.spawn(function()
         for _=1,40 do
-            if not S.Running or not p.Parent then return end
+            if not S.Running or not p.Parent then break end
             ensurePlayerEntry(p)
-            if S.PlayerEntries[p] then return end
+            if S.PlayerEntries[p] then break end
             task.wait(0.15)
         end
+        S.PlayerPending[p] = nil
     end)
 end
 
@@ -372,6 +375,10 @@ local animalTokens = {"horse","cow","wolf","boar","deer","bear","goat","sheep","
 local function classify(obj)
     if not obj or not obj.Parent or not obj:IsDescendantOf(Workspace) then return nil end
     local sig = signatureFor(obj)
+    local direct = safeLower(obj.Name)
+    local parent = obj.Parent and safeLower(obj.Parent.Name) or ""
+    local grand = obj.Parent and obj.Parent.Parent and safeLower(obj.Parent.Parent.Name) or ""
+    local localSig = direct.." "..parent.." "..grand
 
     if sig:find("sleepingbag",1,true) or sig:find("sleeping bag",1,true) then
         return "SleepingBags"
@@ -391,14 +398,15 @@ local function classify(obj)
         or sig:find("resource node",1,true) or sig:find("resource_node",1,true) then
         return "Resources"
     end
-    if sig:find("vehicle",1,true) or sig:find("truck",1,true)
-        or sig:find("boat",1,true) or sig:find("car",1,true) then
+    if localSig:find("vehicle",1,true) or localSig:find("truck",1,true)
+        or localSig:find("boat",1,true) or direct:find("car",1,true) then
         return "Vehicles"
     end
-    if sig:find("projectile",1,true) or sig:find("arrow",1,true) or sig:find("crossbowbolt",1,true) then
+    if localSig:find("projectile",1,true) or localSig:find("arrow",1,true) or localSig:find("crossbowbolt",1,true) then
         return "Projectiles"
     end
-    if sig:find("wall",1,true) or sig:find("fence",1,true) or sig:find("buildpiece",1,true) then
+    if direct:find("wall",1,true) or direct:find("fence",1,true)
+        or direct:find("buildpiece",1,true) or parent:find("construct",1,true) then
         return "Structures"
     end
     return nil
@@ -1342,6 +1350,7 @@ end
 connect(Players.PlayerAdded,bindPlayer)
 connect(Players.PlayerRemoving,function(p)
     removePlayerEntry(p)
+    S.PlayerPending[p] = nil
     S.FriendCache[p] = nil
 end)
 for _,p in ipairs(Players:GetPlayers()) do bindPlayer(p) end
