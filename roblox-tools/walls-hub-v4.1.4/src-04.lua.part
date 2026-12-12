@@ -94,6 +94,7 @@ end
 hub.installSilentAimHook=installSilentAimHook
 
 -- ---------- visible aim helper ----------
+local freecamActive=false
 local AIM_PRIME_ACTION="VexedWallsAimPrime"
 
 local function aimActive()
@@ -155,7 +156,6 @@ local originalZoomMin,originalZoomMax=LocalPlayer.CameraMinZoomDistance,LocalPla
 local originalFov=Camera and Camera.FieldOfView or 70
 
 -- Real detached freecam. The character stays in place; the camera becomes Scriptable.
-local freecamActive=false
 local freecamPosition=nil
 local freecamYaw=0
 local freecamPitch=0
