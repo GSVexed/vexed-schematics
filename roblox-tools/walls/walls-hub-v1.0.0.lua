@@ -23,7 +23,7 @@ local StarterGui = game:GetService("StarterGui")
 
 local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
-local VERSION = "1.0.0"
+local VERSION = "1.0.1"
 
 local S = {
     Version = VERSION,
@@ -303,19 +303,38 @@ local function removePlayerEntry(p)
     if e.Billboard then pcall(function() e.Billboard:Destroy() end) end
 end
 
+local function resolveCharacterParts(char)
+    if not char or not char.Parent then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid") or char:FindFirstChildWhichIsA("Humanoid", true)
+    local root = char:FindFirstChild("HumanoidRootPart")
+        or char:FindFirstChild("UpperTorso")
+        or char:FindFirstChild("Torso")
+        or char:FindFirstChildWhichIsA("BasePart", true)
+    local tagPart = char:FindFirstChild("Head") or root
+    return hum, root, tagPart
+end
+
 local function makePlayerEntry(p)
-    if p == LP or not p.Character then return end
+    if p == LP then return end
+    local char = p.Character
+    if not char or not char.Parent then return end
+
     if S.FriendCache[p] == nil then
         task.spawn(function()
             local ok,v=pcall(function() return p:IsFriendsWith(LP.UserId) end)
             S.FriendCache[p]=ok and v or false
         end)
     end
+
+    local hum,root,tagPart = resolveCharacterParts(char)
+    if not hum or not root or not tagPart then return end
+
+    local existing=S.PlayerEntries[p]
+    if existing and existing.Character==char and existing.Highlight and existing.Highlight.Parent
+        and existing.Billboard and existing.Billboard.Parent then
+        return
+    end
     removePlayerEntry(p)
-    local char = p.Character
-    local head = char:FindFirstChild("Head")
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not head or not hum then return end
 
     local h = Instance.new("Highlight")
     h.Name = "VexedPlayerOutline"
@@ -324,14 +343,16 @@ local function makePlayerEntry(p)
     h.OutlineTransparency = 0
     h.Adornee = char
     h.Enabled = S.PlayerEspEnabled
-    h.Parent = PG
+    -- Parenting to the character is more reliable than PlayerGui for streamed characters.
+    h.Parent = char
 
     local b = Instance.new("BillboardGui")
     b.Name = "VexedPlayerTag"
     b.AlwaysOnTop = true
-    b.Size = UDim2.fromOffset(190,24)
+    b.MaxDistance = 10000
+    b.Size = UDim2.fromOffset(210,24)
     b.StudsOffset = Vector3.new(0,2.8,0)
-    b.Adornee = head
+    b.Adornee = tagPart
     b.Enabled = S.PlayerEspEnabled
     b.Parent = PG
 
@@ -340,15 +361,30 @@ local function makePlayerEntry(p)
     t.Size = UDim2.fromScale(1,1)
     t.Font = Enum.Font.GothamSemibold
     t.TextSize = 12
-    t.TextStrokeTransparency = .55
+    t.TextStrokeTransparency = .45
+    t.TextStrokeColor3 = Color3.fromRGB(0,0,0)
     t.Parent = b
 
-    S.PlayerEntries[p] = {Highlight=h,Billboard=b,Label=t,Humanoid=hum,Character=char}
+    S.PlayerEntries[p] = {
+        Highlight=h,Billboard=b,Label=t,Humanoid=hum,Root=root,TagPart=tagPart,Character=char
+    }
+end
+
+local function schedulePlayerEntry(p)
+    if p==LP then return end
+    task.spawn(function()
+        for _=1,30 do
+            if not S.Running or not p.Parent then return end
+            makePlayerEntry(p)
+            if S.PlayerEntries[p] then return end
+            task.wait(.2)
+        end
+    end)
 end
 
 local function scanPlayers()
     for _,p in ipairs(Players:GetPlayers()) do
-        if p ~= LP then makePlayerEntry(p) end
+        if p ~= LP then schedulePlayerEntry(p) end
     end
 end
 
@@ -360,7 +396,7 @@ local function refreshWorld()
             local enabled = S.WorldEspEnabled and S.Categories[e.Category]
             local d = distanceTo(e.Adornee)
             if d > S.WorldDistance then enabled = false end
-            local owner = e.Category == "Beds" and getOwner(obj) or nil
+            local owner = e.Category == "SleepingBags" and getOwner(obj) or nil
             if enabled and e.Category=="SleepingBags" and S.OtherSleepingBagsOnly and owner and string.lower(owner)==string.lower(LP.Name) then
                 enabled=false
             end
@@ -376,24 +412,49 @@ local function refreshWorld()
     end
 end
 
+local nextPlayerRepair=0
 local function refreshPlayers()
+    local now=os.clock()
+    if now>=nextPlayerRepair then
+        nextPlayerRepair=now+1
+        for _,p in ipairs(Players:GetPlayers()) do
+            if p~=LP then
+                local e=S.PlayerEntries[p]
+                if not e or e.Character~=p.Character or not e.Highlight or not e.Highlight.Parent then
+                    schedulePlayerEntry(p)
+                end
+            end
+        end
+    end
+
     for p,e in pairs(S.PlayerEntries) do
-        if not p.Parent or not e.Character.Parent then
+        if not p.Parent or not e.Character or not e.Character.Parent then
             removePlayerEntry(p)
         else
-            local c = playerColour(p)
-            e.Highlight.OutlineColor = c
-            e.Label.TextColor3 = c
-            e.Highlight.Enabled = S.PlayerEspEnabled
-            e.Billboard.Enabled = S.PlayerEspEnabled
-            if S.PlayerEspEnabled then
-                local root = e.Character:FindFirstChild("HumanoidRootPart")
-                local myroot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-                local d = root and myroot and (root.Position-myroot.Position).Magnitude or 0
-                local text = p.Name
-                if S.ShowPlayerDistance then text ..= string.format("  %.0fm",d) end
-                if S.ShowPlayerHealth and e.Humanoid then text ..= string.format("  %.0fHP",e.Humanoid.Health) end
-                e.Label.Text = text
+            local hum,root,tagPart=resolveCharacterParts(e.Character)
+            if not hum or not root or not tagPart then
+                removePlayerEntry(p)
+                schedulePlayerEntry(p)
+            else
+                e.Humanoid,e.Root,e.TagPart=hum,root,tagPart
+                if e.Billboard.Adornee~=tagPart then e.Billboard.Adornee=tagPart end
+                local c = playerColour(p)
+                e.Highlight.OutlineColor = c
+                e.Label.TextColor3 = c
+                e.Highlight.Enabled = S.PlayerEspEnabled
+                e.Billboard.Enabled = S.PlayerEspEnabled
+                if S.PlayerEspEnabled then
+                    local mychar=LP.Character
+                    local myroot=mychar and (mychar:FindFirstChild("HumanoidRootPart")
+                        or mychar:FindFirstChild("UpperTorso")
+                        or mychar:FindFirstChild("Torso")
+                        or mychar:FindFirstChildWhichIsA("BasePart",true))
+                    local d = myroot and (root.Position-myroot.Position).Magnitude or 0
+                    local text = p.DisplayName~=p.Name and (p.DisplayName.."  @"..p.Name) or p.Name
+                    if S.ShowPlayerDistance then text ..= string.format("  %.0fm",d) end
+                    if S.ShowPlayerHealth then text ..= string.format("  %.0fHP",hum.Health) end
+                    e.Label.Text = text
+                end
             end
         end
     end
@@ -610,12 +671,17 @@ connect(Workspace.DescendantRemoving, function(obj)
 end)
 
 connect(Players.PlayerAdded,function(p)
-    connect(p.CharacterAdded,function() task.wait(.25) makePlayerEntry(p) end)
+    connect(p.CharacterAdded,function() schedulePlayerEntry(p) end)
+    schedulePlayerEntry(p)
 end)
-connect(Players.PlayerRemoving, removePlayerEntry)
+connect(Players.PlayerRemoving,function(p)
+    removePlayerEntry(p)
+    S.FriendCache[p]=nil
+end)
 for _,p in ipairs(Players:GetPlayers()) do
     if p ~= LP then
-        connect(p.CharacterAdded,function() task.wait(.25) makePlayerEntry(p) end)
+        connect(p.CharacterAdded,function() schedulePlayerEntry(p) end)
+        schedulePlayerEntry(p)
     end
 end
 
