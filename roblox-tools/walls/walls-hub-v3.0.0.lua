@@ -145,6 +145,7 @@ local S = {
     PlayerPending = {},
     WorldEntries = {},
     FriendCache = {},
+    FactionCache = {},
     ScanGeneration = {},
     UI = {},
     Counts = {},
@@ -291,6 +292,9 @@ end
 
 local function factionToken(p)
     if not p then return nil end
+    local now=os.clock()
+    local cached=S.FactionCache[p]
+    if cached and now-cached.at<1.5 then return cached.value end
     local function inspect(o)
         if not o then return nil end
         local ok,attrs=pcall(o.GetAttributes,o)
@@ -306,7 +310,9 @@ local function factionToken(p)
         end
         return nil
     end
-    return inspect(p) or inspect(p.Character)
+    local value=inspect(p) or inspect(p.Character)
+    S.FactionCache[p]={at=now,value=value}
+    return value
 end
 
 local function sameFaction(p)
@@ -591,7 +597,7 @@ local function createWorldEntry(obj, category)
     h.OutlineTransparency = 1
     h.OutlineColor = cfg.color
     h.Enabled = false
-    h.Parent = OverlayParent
+    h.Parent = AdornerParent
 
     local tag = Instance.new("BillboardGui")
     tag.Name = "VexedWorldTag"
@@ -601,7 +607,7 @@ local function createWorldEntry(obj, category)
     tag.Size = UDim2.fromOffset(220,24)
     tag.StudsOffset = Vector3.new(0,2.5,0)
     tag.Enabled = false
-    tag.Parent = OverlayParent
+    tag.Parent = AdornerParent
 
     local text = Instance.new("TextLabel")
     text.Name = "Text"
@@ -744,7 +750,10 @@ end
 
 local function worldLabel(e)
     if e.Category=="SleepingBags" then return "SLEEPING BAG" end
-    if e.Category=="Resources" then return resourceName(e.Object) end
+    if e.Category=="Resources" then
+        e.ResourceName=e.ResourceName or resourceName(e.Object)
+        return e.ResourceName
+    end
     if e.Category=="AirDrops" then return "AIR DROP" end
     if e.Category=="Safes" then return "SAFE" end
     if e.Category=="Raiders" then return safeText(e.Object.Name:upper(),28) end
@@ -772,7 +781,8 @@ local function updateWorld()
             local enabled = Settings.WorldESP and Settings.Categories[e.Category] and distance <= Settings.WorldDistance
             if enabled and isOwnSleepingBag(e) then enabled = false end
             if enabled and e.Category=="Resources" and Settings.RareResourcesOnly then
-                enabled=RARE_RESOURCE[resourceName(e.Object)]==true
+                e.ResourceName=e.ResourceName or resourceName(e.Object)
+                enabled=RARE_RESOURCE[e.ResourceName]==true
             end
 
             e.Distance = distance
@@ -1529,6 +1539,7 @@ end)
 local initialZoomMax=LP.CameraMaxZoomDistance
 local initialZoomMin=LP.CameraMinZoomDistance
 local initialFov=(Workspace.CurrentCamera and Workspace.CurrentCamera.FieldOfView) or 100
+local fovWasForced=false
 
 local function applyCameraSettings()
     if Settings.ZoomUnlock then
@@ -1540,6 +1551,10 @@ local function applyCameraSettings()
     local camera=Workspace.CurrentCamera
     if camera and Settings.FOVOverride then
         camera.FieldOfView=Settings.FOVValue
+        fovWasForced=true
+    elseif camera and fovWasForced then
+        camera.FieldOfView=initialFov
+        fovWasForced=false
     end
 end
 
@@ -1595,6 +1610,7 @@ connect(Players.PlayerRemoving,function(p)
     removePlayerEntry(p)
     S.PlayerPending[p] = nil
     S.FriendCache[p] = nil
+    S.FactionCache[p] = nil
 end)
 for _,p in ipairs(Players:GetPlayers()) do bindPlayer(p) end
 
@@ -1617,6 +1633,7 @@ connect(RunService.Heartbeat,function(dt)
         fpsAccum,fpsFrames=0,0
     end
     applyCameraSettings()
+    if Settings.AutoReloadOnTeleport and not S.TeleportQueued then armTeleportReload() end
 
     if playerAccum >= 0.18 then
         playerAccum = 0
