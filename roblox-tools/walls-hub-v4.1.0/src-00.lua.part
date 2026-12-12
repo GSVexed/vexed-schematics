@@ -213,20 +213,4 @@ local function factionUiContext(guiObject)
             or low:find("party",1,true) or low:find("squad",1,true) or low:find("list",1,true) then
             sawMemberList = true
         end
-        node = node.Parent
-    end
-    return sawFaction and sawMemberList
-end
-local function refreshFactionGuiMates()
-    table.clear(hub.factionGuiMates)
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:FindFirstChild("PlayerGui")
-    if not pg then return end
-    local byText = {}
-    for _,player in ipairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer then
-            byText[player.Name:lower()] = player
-            local display = tostring(player.DisplayName or ""):lower()
-            if display ~= "" and display ~= player.Name:lower() then byText[display] = player end
-      end
-    end
-    for _,obj 
+        no
