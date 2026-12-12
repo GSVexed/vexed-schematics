@@ -1,4 +1,21 @@
-/head-equivalent; body fallback if blocked.")
+r ESP",function()return cfg.visuals.players end,function(v)cfg.visuals.players=v end,"Outline-only; faction-safe colouring.")
+y=addToggle(vf,y,"Player tags",function()return cfg.visuals.playerTags end,function(v)cfg.visuals.playerTags=v end)
+y=addToggle(vf,y,"Sleeping bags",function()return cfg.visuals.sleepingBags end,function(v)cfg.visuals.sleepingBags=v end)
+y=addToggle(vf,y,"Hostile PvE",function()return cfg.visuals.hostiles end,function(v)cfg.visuals.hostiles=v end,"Zombies, elites and bosses.")
+y=addToggle(vf,y,"Airdrops / supply crates",function()return cfg.visuals.airdrops end,function(v)cfg.visuals.airdrops=v end)
+y=addNumber(vf,y,"ESP distance",function()return cfg.visuals.maxDistance end,function(v)cfg.visuals.maxDistance=v end,250,10000,250," studs")
+
+local cf=pageFrames.Combat
+y=2
+y=addToggle(cf,y,"Silent aim",function()return cfg.combat.silentAim end,function(v)
+    cfg.combat.silentAim=v
+    if v then
+        local ranged=weaponObject()
+        if ranged then watchRangedTool(ranged) end
+    end
+end,"Enabled by default; the Shoot hook waits until a ranged weapon is equipped.")
+y=addChoice(cf,y,"Target mode",function()return cfg.combat.targetMode end,function(v)cfg.combat.targetMode=v end,{"Smart","Players","PvE"},"Smart prioritises threats, elites and bosses.")
+y=addToggle(cf,y,"Head priority",function()return cfg.combat.headPriority end,function(v)cfg.combat.headPriority=v end,"Uses a real Head/head-equivalent; body fallback if blocked.")
 y=addToggle(cf,y,"Projectile prediction",function()return cfg.combat.prediction end,function(v)cfg.combat.prediction=v end,"Lead and drop compensation for bows/projectiles.")
 y=addToggle(cf,y,"Visible aim assist",function()return cfg.combat.aimAssist end,function(v)cfg.combat.aimAssist=v end,"Optional; hold right mouse. Silent aim is primary.")
 y=addNumber(cf,y,"Selection radius",function()return cfg.combat.radius end,function(v)cfg.combat.radius=v end,80,1200,40,"px")
@@ -76,7 +93,7 @@ connect(RunService.RenderStepped,function()
     if hub.capability.namecall then
         route="native Shoot hook active"
     elseif cfg.combat.silentAim and hub.capability.shootRemote then
-        route="silent aim armed / equip ranged weapon"
+        route="silent aim armed / first ranged use stays native"
     elseif hub.capability.shootRemote then
         route="Shoot found / silent aim off"
     else
