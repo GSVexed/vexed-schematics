@@ -1413,10 +1413,13 @@ local function startFreeView()
         local camera=Workspace.CurrentCamera
         if not camera then return end
 
-        if not S.MenuOpen then
-            UIS.MouseIconEnabled=false
-            UIS.MouseBehavior=Enum.MouseBehavior.LockCenter
+        if S.MenuOpen then
+            camera.CFrame=CFrame.new(free.pos)*CFrame.Angles(0,free.yaw,0)*CFrame.Angles(free.pitch,0,0)
+            return
         end
+
+        UIS.MouseIconEnabled=false
+        UIS.MouseBehavior=Enum.MouseBehavior.LockCenter
 
         local rot=CFrame.Angles(0,free.yaw,0)*CFrame.Angles(free.pitch,0,0)
         local forward=rot.LookVector
