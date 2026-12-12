@@ -1,4 +1,4 @@
-.category,
+try.player,category=entry.category,
                                     origin=origin,distance=distance,screenDistance=screenDist,profile=profile}
                             end
                         end
@@ -186,6 +186,7 @@ local function updatePlayerVisual(player)
 end
 local function updateWorldVisual(obj,category)
     if not obj.Parent then clearVisual(obj) hub.trackedWorld[obj]=nil return end
+    if cfg.visuals.worldESP==false then clearVisual(obj) return end
     local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
     local root=tagAnchor(obj)
     if not ownRoot or not root or (root.Position-ownRoot.Position).Magnitude>cfg.visuals.maxDistance then clearVisual(obj) return end
@@ -194,4 +195,4 @@ local function updateWorldVisual(obj,category)
     if not enabled then clearVisual(obj) return end
     local h=addHighlight(obj,category)
     h.OutlineColor=colours[category] or Color3.new(1,1,1)
-    local wantsTag=(category=="SleepingBag" or category=="Airdrop") and cfg.visuals.worldTags or ((
+    lo

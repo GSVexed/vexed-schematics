@@ -46,6 +46,7 @@ local defaults = {
     menuVisible = true,
     page = "Visuals",
     visuals = {
+        worldESP = true,
         players = true,
         playerTags = true,
         sleepingBags = true,
@@ -217,5 +218,3 @@ local function isFriendly(player)
     return false
 end
 hub.isFriendly = isFriendly
-
-local function absorbFa

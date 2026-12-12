@@ -1,4 +1,6 @@
-
+num.CameraType.Scriptable
+        captureBodyVisibility()
+        if not cfg.menuVisible then
             local mouseDelta=UserInputService:GetMouseDelta()
             freecamYaw-=mouseDelta.X*0.0025
             freecamPitch=math.clamp(freecamPitch-mouseDelta.Y*0.0025,-1.52,1.52)
@@ -127,8 +129,7 @@ end
 local y=2
 local vf=pageFrames.Visuals
 y=addChoice(vf,y,"Visual preset",function()return cfg.visuals.preset end,function(v)applyVisualPreset(v) end,{"Clean","Explore","Raid"})
+y=addToggle(vf,y,"World ESP",function()return cfg.visuals.worldESP~=false end,function(v)cfg.visuals.worldESP=v end,"Z quick-toggle. Sleeping bags, hostiles and airdrops only; Player ESP is unaffected.")
 y=addToggle(vf,y,"Player ESP",function()return cfg.visuals.players end,function(v)cfg.visuals.players=v end,"Outline-only; faction-safe colouring.")
 y=addToggle(vf,y,"Player tags",function()return cfg.visuals.playerTags end,function(v)cfg.visuals.playerTags=v end)
-y=addToggle(vf,y,"Sleeping bags",function()return cfg.visuals.sleepingBags end,function(v)cfg.visuals.sleepingBags=v end)
-y=addToggle(vf,y,"Hostile PvE",function()return cfg.visuals.hostiles end,function(v)cfg.visuals.hostiles=v end,"Zombies, elites and bosses.")
-y=addToggle(vf,y,"Airdrops",function()return cfg.visuals.airdrops end,function(v)cfg.visuals.airdrops=v end,"Verified drops only; s
+y=addToggle(vf,y,"Sleeping bags",function()return cfg.visuals.sleepingBags end,function(v)cfg.visu

@@ -1,4 +1,6 @@
-tatic POI crates are ignored.")
+als.sleepingBags=v end)
+y=addToggle(vf,y,"Hostile PvE",function()return cfg.visuals.hostiles end,function(v)cfg.visuals.hostiles=v end,"Zombies, elites and bosses.")
+y=addToggle(vf,y,"Airdrops",function()return cfg.visuals.airdrops end,function(v)cfg.visuals.airdrops=v end,"Verified drops only; static POI crates are ignored.")
 y=addNumber(vf,y,"ESP distance",function()return cfg.visuals.maxDistance end,function(v)cfg.visuals.maxDistance=v end,250,10000,250," studs")
 
 local cf=pageFrames.Combat
@@ -20,7 +22,7 @@ y=addNumber(camf,y,"Field of view",function()return cfg.camera.fovValue end,func
 y=addToggle(camf,y,"Freecam",function()return cfg.camera.freeView end,function(v)setFreecam(v) end,"Detached camera. Left Alt also toggles it.")
 y=addNumber(camf,y,"Freecam speed",function()return cfg.camera.freecamSpeed end,function(v)cfg.camera.freecamSpeed=v end,20,300,10," studs/s")
 label(camf,"Freecam: WASD move | Space up | Left Ctrl down | Left Shift boost",4,y+5,420,20,10,C.dim)
-label(camf,"Menu: ` or Right Shift   |   Right Ctrl force-opens",4,y+21,410,20,10,C.dim)
+label(camf,"Menu: ` / Right Shift   |   Z world ESP   |   Right Ctrl opens",4,y+21,420,20,10,C.dim)
 
 local function showPage(name)
     cfg.page=name
@@ -79,6 +81,10 @@ connect(UserInputService.InputBegan,function(input,gp)
     if gp then return end
     if input.KeyCode==Enum.KeyCode.Backquote or input.KeyCode==Enum.KeyCode.RightShift then setMenu(not cfg.menuVisible) saveSettings()
     elseif input.KeyCode==Enum.KeyCode.RightControl then setMenu(true) saveSettings()
+    elseif input.KeyCode==Enum.KeyCode.Z then
+        cfg.visuals.worldESP=not (cfg.visuals.worldESP~=false)
+        for _,row in ipairs(rows) do refreshRow(row) end
+        saveSettings()
     elseif input.UserInputType==Enum.UserInputType.MouseButton2 and cfg.menuVisible then
         cameraHold=true UserInputService.MouseIconEnabled=false UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
     end
@@ -121,7 +127,4 @@ function hub:unload(reason)
         local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
         if hum and self._autoRotate~=nil then hum.AutoRotate=self._autoRotate end
     end)
-    if ENV.VEXED_WALLS_HUB==self then ENV.VEXED_WALLS_HUB=nil end
-end
-
-return hub
+    if ENV.VEXED_WALLS_HUB==self then ENV.VEXED_WALL

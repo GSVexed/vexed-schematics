@@ -1,4 +1,6 @@
-ctionValue(value, hint, depth)
+
+
+local function absorbFactionValue(value, hint, depth)
     depth = depth or 0
     if depth > 5 then return end
     if typeof(value) == "Instance" and value:IsA("Player") then
@@ -170,4 +172,4 @@ local function targetParts(model, headFirst)
     local order = headFirst
         and {"Head","Skull","Face","Neck","UpperTorso","Torso","HumanoidRootPart"}
         or {"UpperTorso","Torso","HumanoidRootPart","Neck","Head","Skull","Face"}
-    for _,name in ipairs(o
+ 

@@ -1,4 +1,4 @@
-rder) do
+   for _,name in ipairs(order) do
         local p = model:FindFirstChild(name, true)
         if p and p:IsA("BasePart") and not used[p] then used[p] = true out[#out+1] = p end
     end
@@ -182,4 +182,4 @@ local function selectTarget(fresh, preferredWeapon)
                             if cfg.combat.stickiness and hub.lastTarget == entry.model and now()-hub.lastTargetAt < 1.25 then score -= 145 end
                             if not bestScore or score < bestScore then
                                 bestScore=score
-                                best={model=entry.model,part=part,player=entry.player,category=entry
+                                best={model=entry.model,part=part,player=en

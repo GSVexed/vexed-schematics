@@ -1,4 +1,4 @@
-category=="Boss" or category=="Elite" or category=="Mob") and cfg.visuals.hostileTags)
+cal wantsTag=(category=="SleepingBag" or category=="Airdrop") and cfg.visuals.worldTags or ((category=="Boss" or category=="Elite" or category=="Mob") and cfg.visuals.hostileTags)
     if wantsTag then
         local dist=math.floor((root.Position-ownRoot.Position).Magnitude+0.5)
         local text
@@ -205,6 +205,4 @@ connect(RunService.RenderStepped,function(dt)
     Camera=Workspace.CurrentCamera or Camera
 
     if freecamActive and Camera then
-        Camera.CameraType=Enum.CameraType.Scriptable
-        captureBodyVisibility()
-        if not cfg.menuVisible then
+        Camera.CameraType=E
