@@ -34,9 +34,9 @@ local S = {
     ShowPlayerDistance = true,
     ShowPlayerHealth = false,
     WorldDistance = 1800,
-    OtherBedsOnly = true,
+    OtherSleepingBagsOnly = true,
     Categories = {
-        Beds = true,
+        SleepingBags = true,
         Zombies = true,
         Animals = false,
         Loot = true,
@@ -56,7 +56,7 @@ local S = {
 ENV.VEXED_WALLS_HUB = S
 
 local COLORS = {
-    Beds = Color3.fromRGB(255, 100, 120),
+    SleepingBags = Color3.fromRGB(255, 100, 120),
     Zombies = Color3.fromRGB(235, 75, 75),
     Animals = Color3.fromRGB(105, 215, 140),
     Loot = Color3.fromRGB(255, 205, 85),
@@ -147,11 +147,8 @@ local function classify(obj)
         for _,tag in ipairs(tags) do sig ..= " "..string.lower(tag) end
     end
 
-    if n == "bed" or n == "sleepingbag" or n == "vehiclebed"
-        or sig:find("sleepingbag",1,true) or sig:find("vehiclebed",1,true)
-        or (sig:find(" bed",1,true) and not sig:find("bedmix",1,true))
-        or sig:match("^bed[%s_]") then
-        return "Beds"
+    if n == "sleepingbag" or sig:find("sleepingbag",1,true) then
+        return "SleepingBags"
     end
 
     if n:find("zombie",1,true) then return "Zombies" end
@@ -363,14 +360,14 @@ local function refreshWorld()
             local d = distanceTo(e.Adornee)
             if d > S.WorldDistance then enabled = false end
             local owner = e.Category == "Beds" and getOwner(obj) or nil
-            if enabled and e.Category=="Beds" and S.OtherBedsOnly and owner and string.lower(owner)==string.lower(LP.Name) then
+            if enabled and e.Category=="SleepingBags" and S.OtherSleepingBagsOnly and owner and string.lower(owner)==string.lower(LP.Name) then
                 enabled=false
             end
             e.Highlight.Enabled = enabled
             e.Billboard.Enabled = enabled
             if enabled then
                 local label = safeText(obj.Name)
-                if e.Category == "Beds" then label = "BED" end
+                if e.Category == "SleepingBags" then label = "SLEEPING BAG" end
                 if owner then label = label.." · "..owner end
                 e.Label.Text = string.format("%s  %.0fm", label, d)
             end
@@ -522,7 +519,7 @@ local function syncCatFrame()
 end
 drop.MouseButton1Click:Connect(syncCatFrame)
 
-for _,cat in ipairs({"Beds","Zombies","Animals","Loot","Resources","Structures","Vehicles","Projectiles"}) do
+for _,cat in ipairs({"SleepingBags","Zombies","Animals","Loot","Resources","Structures","Vehicles","Projectiles"}) do
     local b=Instance.new("TextButton")
     b.Size=UDim2.new(1,0,0,26)
     b.BackgroundColor3=Color3.fromRGB(25,29,33)
@@ -544,7 +541,7 @@ for _,cat in ipairs({"Beds","Zombies","Animals","Loot","Resources","Structures",
     catButtons[cat]=paint
 end
 
-local bedsBtn=toggleButton("Beds: other players only",function() return S.OtherBedsOnly end,function(v) S.OtherBedsOnly=v end)
+local bagsBtn=toggleButton("Sleeping bags: others only",function() return S.OtherSleepingBagsOnly end,function(v) S.OtherSleepingBagsOnly=v end)
 
 local distLabel=Instance.new("TextLabel")
 distLabel.Size=UDim2.new(1,0,0,26)
