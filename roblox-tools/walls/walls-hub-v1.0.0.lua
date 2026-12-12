@@ -23,13 +23,13 @@ local StarterGui = game:GetService("StarterGui")
 
 local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
-local VERSION = "1.0.1"
+local VERSION = "1.0.2"
 
 local S = {
     Version = VERSION,
     Running = true,
     MenuOpen = true,
-    CursorMode = false,
+    CursorMode = true,
     WorldEspEnabled = true,
     PlayerEspEnabled = true,
     ShowPlayerDistance = true,
@@ -516,7 +516,7 @@ sub.Font=Enum.Font.Gotham
 sub.TextSize=10
 sub.TextXAlignment=Enum.TextXAlignment.Left
 sub.TextColor3=Color3.fromRGB(145,157,164)
-sub.Text="Right Shift menu  ·  Right Ctrl cursor  ·  Z world ESP"
+sub.Text="Right Shift / ` menu  ·  Right Ctrl cursor  ·  Z world ESP"
 sub.Parent=main
 
 local body=Instance.new("Frame")
@@ -702,10 +702,27 @@ local function applyCursorMode()
     end
 end
 
+local function setMenuOpen(open)
+    S.MenuOpen = open == true
+    main.Visible = S.MenuOpen
+
+    -- Menu interaction and cursor state are intentionally coupled.
+    -- Opening either menu hotkey always frees the mouse; closing restores gameplay.
+    S.CursorMode = S.MenuOpen
+    applyCursorMode()
+end
+
 connect(UIS.InputBegan,function(input,processed)
     if UIS:GetFocusedTextBox() then return end
 
-    if input.KeyCode==Enum.KeyCode.RightControl then
+    local key=input.KeyCode
+
+    if key==Enum.KeyCode.RightShift or key==Enum.KeyCode.Backquote then
+        setMenuOpen(not S.MenuOpen)
+        return
+    end
+
+    if key==Enum.KeyCode.RightControl then
         S.CursorMode=not S.CursorMode
         if S.CursorMode and not S.MenuOpen then
             S.MenuOpen=true
@@ -717,18 +734,14 @@ connect(UIS.InputBegan,function(input,processed)
 
     if processed then return end
 
-    if input.KeyCode==Enum.KeyCode.Z then
+    if key==Enum.KeyCode.Z then
         S.WorldEspEnabled=not S.WorldEspEnabled
         paintWorld()
-    elseif input.KeyCode==Enum.KeyCode.RightShift then
-        S.MenuOpen=not S.MenuOpen
-        main.Visible=S.MenuOpen
-        if not S.MenuOpen and S.CursorMode then
-            S.CursorMode=false
-            applyCursorMode()
-        end
     end
 end)
+
+-- The hub starts visible, so make it immediately clickable on first load too.
+task.defer(applyCursorMode)
 
 local acc=0
 connect(RunService.Heartbeat,function(dt)
@@ -766,7 +779,7 @@ end
 pcall(function()
     StarterGui:SetCore("SendNotification",{
         Title="VEXED WALLS",
-        Text="Loaded. Right Ctrl = cursor, Right Shift = hub, Z = world ESP.",
+        Text="Loaded. Right Shift / ` = hub + cursor, Right Ctrl = cursor, Z = world ESP.",
         Duration=5
     })
 end)
