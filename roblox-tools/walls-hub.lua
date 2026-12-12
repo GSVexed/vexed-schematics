@@ -1,15 +1,15 @@
 -- Vexed Walls Hub stable loader (v4.1.8).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
-local SOURCE_COMMIT="d93225536e38d895142574ff72b4cd54cd97153f"
+local SOURCE_COMMIT="fcbd16a41a5bf4127b3b106df44f1aa413b254ce"
 local URL="https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..SOURCE_COMMIT.."/roblox-tools/walls-hub-v4.1.8.lua"
 local ok,body
 for attempt=1,3 do
  ok,body=pcall(function() return game:HttpGet(URL) end)
- if ok and type(body)=="string" and #body==75466 and body:find('local VERSION = "4.1.8"',1,true) then break end
+ if ok and type(body)=="string" and #body==75649 and body:find('local VERSION = "4.1.8"',1,true) then break end
  if attempt<3 then task.wait(0.35*attempt) end
 end
-if not ok or type(body)~="string" or #body~=75466
+if not ok or type(body)~="string" or #body~=75649
  or not body:find('local VERSION = "4.1.8"',1,true)
  or not body:find("Vexed Walls Hub 4.1.8",1,true)
  or not body:find("creatureDisplayName",1,true)
