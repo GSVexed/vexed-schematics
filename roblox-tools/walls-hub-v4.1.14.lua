@@ -1804,7 +1804,7 @@ local function setMenu(value)
     value=value==true
     cfg.menuVisible=value
     window.Visible=value
-    if not value and worldDropdown then worldDropdown.Visible=false worldDropButton.Text="▼" end
+    if not value and worldDropdown then setWorldDropdown(false) end
     if value then
         cameraHold=false
         applyCursor()
