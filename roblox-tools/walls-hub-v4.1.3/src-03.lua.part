@@ -1,0 +1,197 @@
+r3.fromRGB(255,174,64),
+    Elite = Color3.fromRGB(235,111,255),
+    Mob = Color3.fromRGB(255,214,94),
+    SleepingBag = Color3.fromRGB(120,220,184),
+    Airdrop = Color3.fromRGB(107,190,255),
+}
+local function addHighlight(model, category)
+    if hub.highlights[model] then return hub.highlights[model] end
+    local h=Instance.new("Highlight")
+    h.Name="VexedWallsOutline"
+    h.Adornee=model
+    h.FillTransparency=1
+    h.OutlineTransparency=0
+    h.OutlineColor=colours[category] or Color3.new(1,1,1)
+    h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+    h.Parent=model
+    hub.highlights[model]=h
+    return h
+end
+local function removeHighlight(model)
+    destroyObject(hub.highlights[model])
+    hub.highlights[model]=nil
+end
+local function tagAnchor(model)
+    if model:IsA("Model") then return model:FindFirstChild("Head",true) or getRoot(model) end
+    if model:IsA("BasePart") then return model end
+end
+local function addTag(model, category, text)
+    local existing=hub.tags[model]
+    if existing and existing.Parent then
+        local label=existing:FindFirstChild("Text")
+        if label then label.Text=text label.TextColor3=colours[category] or Color3.new(1,1,1) end
+        existing.MaxDistance=cfg.visuals.maxDistance
+        return existing
+    end
+    local anchor=tagAnchor(model)
+    if not anchor then return nil end
+    local gui=Instance.new("BillboardGui")
+    gui.Name="VexedWallsTag"
+    gui.AlwaysOnTop=true
+    gui.Size=UDim2.fromOffset(180,24)
+    gui.StudsOffset=Vector3.new(0,2.7,0)
+    gui.MaxDistance=cfg.visuals.maxDistance
+    gui.Adornee=anchor
+    gui.Parent=anchor
+    local label=Instance.new("TextLabel")
+    label.Name="Text"
+    label.BackgroundTransparency=1
+    label.Size=UDim2.fromScale(1,1)
+    label.Font=Enum.Font.GothamMedium
+    label.TextSize=12
+    label.TextColor3=colours[category] or Color3.new(1,1,1)
+    label.TextStrokeTransparency=0.45
+    label.Text=text
+    label.Parent=gui
+    hub.tags[model]=gui
+    return gui
+end
+local function removeTag(model)
+    destroyObject(hub.tags[model])
+    hub.tags[model]=nil
+end
+local function clearVisual(model)
+    removeHighlight(model)
+    removeTag(model)
+end
+
+local function isSleepingBag(obj)
+    local n=obj.Name:lower()
+    return n=="sleepingbag" or n=="sleeping bag" or n:find("sleepingbag",1,true)~=nil
+end
+local function isAirdrop(obj)
+    local n=obj.Name:lower()
+    return n=="airdrop" or n=="air drop" or n=="supplycrate" or n:find("airdrop",1,true)~=nil or n:find("supply crate",1,true)~=nil
+end
+local function worldCategory(obj)
+    if obj:IsA("Model") then
+        local class=classifyModel(obj)
+        if class == "Boss" or class == "Elite" or class == "Mob" then return class end
+    end
+    if isSleepingBag(obj) then return "SleepingBag" end
+    if isAirdrop(obj) then return "Airdrop" end
+end
+local function registerWorld(obj)
+    if not hub.active or not obj or not obj.Parent then return end
+    local cat=worldCategory(obj)
+    if cat then hub.trackedWorld[obj]=cat end
+end
+local function initialWorldScan()
+    local count=0
+    for _,d in ipairs(Workspace:GetDescendants()) do
+        if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then
+            registerWorld(d)
+            count+=1
+            if count%800==0 then task.wait() end
+        end
+    end
+end
+
+task.spawn(initialWorldScan)
+connect(Workspace.DescendantAdded,function(d)
+    if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then task.defer(registerWorld,d) end
+end)
+connect(Workspace.DescendantRemoving,function(d)
+    if hub.trackedWorld[d] then hub.trackedWorld[d]=nil clearVisual(d) end
+end)
+
+local function updatePlayerVisual(player)
+    local model=player.Character
+    if not model then return end
+    if not cfg.visuals.players then clearVisual(model) return end
+    local root=getRoot(model)
+    local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+    if not root or not ownRoot or (root.Position-ownRoot.Position).Magnitude>cfg.visuals.playerDistance then clearVisual(model) return end
+    local category=isFriendly(player) and "FriendlyPlayer" or "EnemyPlayer"
+    local h=addHighlight(model,category)
+    h.OutlineColor=colours[category]
+    if cfg.visuals.playerTags then
+        local dist=math.floor((root.Position-ownRoot.Position).Magnitude+0.5)
+        addTag(model,category,string.format("%s  %d studs",player.Name,dist))
+    else removeTag(model) end
+end
+local function updateWorldVisual(obj,category)
+    if not obj.Parent then clearVisual(obj) hub.trackedWorld[obj]=nil return end
+    local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+    local root=tagAnchor(obj)
+    if not ownRoot or not root or (root.Position-ownRoot.Position).Magnitude>cfg.visuals.maxDistance then clearVisual(obj) return end
+    local enabled = (category=="SleepingBag" and cfg.visuals.sleepingBags) or (category=="Airdrop" and cfg.visuals.airdrops)
+        or ((category=="Boss" or category=="Elite" or category=="Mob") and cfg.visuals.hostiles)
+    if not enabled then clearVisual(obj) return end
+    local h=addHighlight(obj,category)
+    h.OutlineColor=colours[category] or Color3.new(1,1,1)
+    local wantsTag=(category=="SleepingBag" or category=="Airdrop") and cfg.visuals.worldTags or ((category=="Boss" or category=="Elite" or category=="Mob") and cfg.visuals.hostileTags)
+    if wantsTag then
+        local dist=math.floor((root.Position-ownRoot.Position).Magnitude+0.5)
+        local text
+        if category=="SleepingBag" then text="SLEEPING BAG"
+        elseif category=="Airdrop" then text="AIRDROP"
+        elseif category=="Boss" then text="BOSS  "..obj.Name
+        else text=obj.Name end
+        addTag(obj,category,string.format("%s  %d studs",text,dist))
+    else removeTag(obj) end
+end
+
+task.spawn(function()
+    while hub.active do
+        for _,p in ipairs(Players:GetPlayers()) do if p~=LocalPlayer then updatePlayerVisual(p) end end
+        for obj,cat in pairs(hub.trackedWorld) do updateWorldVisual(obj,cat) end
+        task.wait(0.25)
+    end
+end)
+
+-- ---------- combat hooks ----------
+local function near(a,b,n) return (a-b).Magnitude <= n end
+local function clonePayload(value,depth,seen)
+    if type(value)~="table" then return value end
+    depth=depth or 0
+    if depth>4 then return value end
+    seen=seen or {}
+    if seen[value] then return seen[value] end
+    local out={}
+    seen[value]=out
+    for k,v in pairs(value) do out[k]=clonePayload(v,depth+1,seen) end
+    return out
+end
+local function rewriteTable(tbl,target,depth)
+    if depth>3 then return false end
+    local changed=false
+    for k,v in pairs(tbl) do
+        local key=tostring(k):lower()
+        if typeof(v)=="Vector3" then
+            if key:find("direction",1,true) or key=="dir" or key:find("look",1,true) then tbl[k]=target.direction changed=true
+            elseif key:find("aim",1,true) or key:find("target",1,true) or key:find("point",1,true) then tbl[k]=target.point changed=true end
+        elseif typeof(v)=="CFrame" and (key:find("aim",1,true) or key:find("look",1,true) or key:find("camera",1,true)) then
+            tbl[k]=CFrame.lookAt(v.Position,target.point) changed=true
+        elseif type(v)=="table" then
+            if rewriteTable(v,target,depth+1) then changed=true end
+        end
+    end
+    return changed
+end
+local function rewriteShotArgs(args,target)
+    local changed=false
+    local origin=target.origin
+    local vectorCandidates={}
+    for i=1,args.n do
+        local v=args[i]
+        if typeof(v)=="Vector3" then vectorCandidates[#vectorCandidates+1]={i=i,v=v} end
+        if type(v)=="table" then
+            local copy=clonePayload(v,0,{})
+            if rewriteTable(copy,target,0) then args[i]=copy changed=true end
+        end
+    end
+    if changed then return true end
+    -- Conservative fallback: only replace a clearly normalized direction vector.
+    -- Do not guess arbitrary positions/CFrames; guessing caused item-state desync in 4.1.0.
+    lo
