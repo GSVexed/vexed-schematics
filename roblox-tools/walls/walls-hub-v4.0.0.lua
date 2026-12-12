@@ -825,7 +825,7 @@ hint.Font=Enum.Font.Gotham
 hint.TextSize=9
 hint.TextColor3=P.muted
 hint.TextXAlignment=Enum.TextXAlignment.Left
-hint.Text="\` / Right Shift · menu    Z · world ESP    Left Alt · free view"
+hint.Text="Backquote / Right Shift · menu    Z · world ESP    Left Alt · free view"
 hint.ZIndex=12
 hint.Parent=header
 
@@ -1168,7 +1168,10 @@ local function preset(name)
     }
     local p=presets[name]
     if not p then return end
-    for cat,on in pairs(p) do Settings.Categories[cat]=on end
+    for cat,on in pairs(p) do
+        Settings.Categories[cat]=on
+        if not on then clearWorldCategory(cat) end
+    end
     for _,paint in pairs(catPaint) do paint() end
     saveSettings()
     scanWorld()
@@ -1401,7 +1404,7 @@ local function startFreeView()
         Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,
         Enum.KeyCode.Q,Enum.KeyCode.E,
         Enum.KeyCode.Space,Enum.KeyCode.LeftControl,
-        Enum.KeyCode.LeftShift,Enum.KeyCode.RightShift
+        Enum.KeyCode.LeftShift
     )
 
     pcall(function() RunService:UnbindFromRenderStep(FREE_BIND) end)
