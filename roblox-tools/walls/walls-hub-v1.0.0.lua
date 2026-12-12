@@ -420,6 +420,8 @@ local gui = Instance.new("ScreenGui")
 gui.Name = "VexedWallsHub"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = false
+gui.DisplayOrder = 1000
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = PG
 S.Gui = gui
 
@@ -453,7 +455,7 @@ sub.Font=Enum.Font.Gotham
 sub.TextSize=10
 sub.TextXAlignment=Enum.TextXAlignment.Left
 sub.TextColor3=Color3.fromRGB(145,157,164)
-sub.Text="Right Shift menu  ·  Z world ESP  ·  player ESP is separate"
+sub.Text="Right Shift menu  ·  Right Ctrl cursor  ·  Z world ESP"
 sub.Parent=main
 
 local body=Instance.new("Frame")
@@ -664,6 +666,10 @@ end)
 
 local acc=0
 connect(RunService.Heartbeat,function(dt)
+    if S.CursorMode then
+        UIS.MouseIconEnabled = true
+        UIS.MouseBehavior = Enum.MouseBehavior.Default
+    end
     acc += dt
     if acc < .18 then return end
     acc=0
