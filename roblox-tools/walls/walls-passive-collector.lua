@@ -9,7 +9,7 @@ if game.GameId ~= 10771328092 then
     return
 end
 
-local VERSION = "1.0.0"
+local VERSION = "1.1.0"
 local env = type(getgenv) == "function" and getgenv() or _G
 local old = env.VEXED_WALLS_COLLECTOR
 if type(old) == "table" and old.running and type(old.stop) == "function" then
@@ -22,6 +22,12 @@ local Workspace = game:GetService("Workspace")
 local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
+local StarterPlayer = game:GetService("StarterPlayer")
+local StarterGui = game:GetService("StarterGui")
+local Teams = game:GetService("Teams")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
 
 local player = Players.LocalPlayer
 if not player then return end
@@ -47,7 +53,7 @@ local state = {
 
 env.VEXED_WALLS_COLLECTOR = state
 
-local MAX_EVENTS = 8000
+local MAX_EVENTS = 12000
 local MAX_TEXT = 120
 local function clip(v, n)
     local s = tostring(v or "")
@@ -147,6 +153,16 @@ local function rowFor(obj, root, includeText)
         local text = obj.Text
         if type(text) == "string" and text ~= "" then row.text = clip(text,MAX_TEXT) end
     end
+    if obj:IsA("LuaSourceContainer") then
+        row.scriptMeta = true
+        if obj:IsA("LocalScript") or obj:IsA("Script") then
+            local okDisabled, disabled = pcall(function() return obj.Disabled end)
+            if okDisabled then row.disabled = disabled end
+        end
+    end
+    if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
+        row.remote = true
+    end
     if obj:IsA("GuiObject") then
         row.visible = obj.Visible
     elseif obj:IsA("LayerCollector") then
@@ -217,20 +233,36 @@ local function takeInventory(label)
     if not state.running then return end
     local pg = player:FindFirstChildOfClass("PlayerGui")
     local backpack = player:FindFirstChildOfClass("Backpack")
+    local playerScripts = player:FindFirstChild("PlayerScripts")
+    local character = player.Character
     local snap = {
         label = label,
         t = math.floor((os.clock()-state.startedClock)*1000)/1000,
         replicated = scan(ReplicatedStorage,{maxNodes=3600,maxDepth=7}),
         workspace = scan(Workspace,{maxNodes=3200,maxDepth=6,filter=workspaceFilter}),
         gui = scan(pg,{maxNodes=1800,maxDepth=8,filter=guiFilter,includeText=true}),
-        backpack = scan(backpack,{maxNodes=500,maxDepth=5}),
+        backpack = scan(backpack,{maxNodes=700,maxDepth=6}),
+        playerScripts = scan(playerScripts,{maxNodes=1800,maxDepth=8}),
+        character = scan(character,{maxNodes=1600,maxDepth=7}),
+        replicatedFirst = scan(ReplicatedFirst,{maxNodes=1200,maxDepth=7}),
+        starterPlayer = scan(StarterPlayer,{maxNodes=1800,maxDepth=8}),
+        starterGui = scan(StarterGui,{maxNodes=1600,maxDepth=8,filter=guiFilter,includeText=true}),
+        teams = scan(Teams,{maxNodes=500,maxDepth=5}),
+        lighting = scan(Lighting,{maxNodes=700,maxDepth=5}),
+        sound = scan(SoundService,{maxNodes=700,maxDepth=6}),
     }
+    if #state.inventory >= 6 then table.remove(state.inventory,1) end
     state.inventory[#state.inventory+1] = snap
     emit("inventory_complete",{label=label,
         replicated=snap.replicated.visited,
         workspace=snap.workspace.visited,
         gui=snap.gui.visited,
-        backpack=snap.backpack.visited})
+        backpack=snap.backpack.visited,
+        playerScripts=snap.playerScripts.visited,
+        character=snap.character.visited,
+        replicatedFirst=snap.replicatedFirst.visited,
+        starterPlayer=snap.starterPlayer.visited,
+        starterGui=snap.starterGui.visited})
 end
 
 local function collectTagSummary()
@@ -353,6 +385,17 @@ local function poll()
     end
     local tools = toolSnapshot()
     current["Tools"] = HttpService:JSONEncode(tools)
+    local camera = Workspace.CurrentCamera
+    if camera then
+        current["Camera.Type"] = tostring(camera.CameraType)
+        current["Camera.FOV"] = camera.FieldOfView
+        current["Camera.Subject"] = camera.CameraSubject and camera.CameraSubject:GetFullName() or "nil"
+    end
+    current["Lighting.ClockTime"] = Lighting.ClockTime
+    current["Lighting.Brightness"] = Lighting.Brightness
+    current["Lighting.GlobalShadows"] = Lighting.GlobalShadows
+    current["Sound.RespectFilteringEnabled"] = SoundService.RespectFilteringEnabled
+    current["Players.Count"] = #Players:GetPlayers()
     changedMap("state",state.lastState,current)
     state.lastState = current
 end
@@ -447,6 +490,16 @@ local function hookRootEvents()
 
     connect(player.CharacterAdded,function(char)
         emit("character_added",{name=clip(char.Name,100),attributes=attrs(char)})
+        connect(char.ChildAdded,function(obj)
+            if obj:IsA("Tool") or obj:IsA("ValueBase") then emit("character_child_added",rowFor(obj,char,false)) end
+        end)
+    end)
+
+    connect(Players.PlayerAdded,function(p)
+        emit("player_added",{name=clip(p.Name,100),displayName=clip(p.DisplayName,100),attributes=attrs(p)})
+    end)
+    connect(Players.PlayerRemoving,function(p)
+        emit("player_removed",{name=clip(p.Name,100)})
     end)
 end
 
@@ -513,6 +566,12 @@ end)
 
 task.delay(10,function()
     if state.running then takeInventory("streamed_10s") end
+end)
+task.delay(45,function()
+    if state.running then takeInventory("streamed_45s") state.save() end
+end)
+task.delay(120,function()
+    if state.running then takeInventory("streamed_120s") state.save() end
 end)
 
 task.spawn(function()
