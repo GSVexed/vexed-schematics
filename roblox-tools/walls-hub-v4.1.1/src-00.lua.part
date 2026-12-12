@@ -1,0 +1,216 @@
+-- Vexed Walls Hub 4.1.1 - verifiable rebuild.
+-- Scope: Walls by Hook Inc (universe 10771328092).
+if not game:IsLoaded() then game.Loaded:Wait() end
+if game.GameId ~= 10771328092 then return end
+
+local VERSION = "4.1.1"
+local BUILD = "2026-12-12"
+local ENV = type(getgenv) == "function" and getgenv() or _G
+if type(ENV.VEXED_WALLS_HUB) == "table" and type(ENV.VEXED_WALLS_HUB.unload) == "function" then
+    pcall(ENV.VEXED_WALLS_HUB.unload, ENV.VEXED_WALLS_HUB, "reload")
+end
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+local CollectionService = game:GetService("CollectionService")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+local hub = {
+    active = true,
+    version = VERSION,
+    build = BUILD,
+    connections = {},
+    drawings = {},
+    highlights = {},
+    tags = {},
+    trackedWorld = setmetatable({}, {__mode = "k"}),
+    factionMates = {},
+    factionGuiMates = {},
+    lastTarget = nil,
+    lastTargetAt = 0,
+    shotStats = {seen = 0, adjusted = 0, unsupported = 0, blocked = 0},
+    capability = {namecall = false, shootRemote = false, persistence = false},
+}
+ENV.VEXED_WALLS_HUB = hub
+
+local defaults = {
+    menuVisible = true,
+    page = "Visuals",
+    visuals = {
+        players = true,
+        playerTags = true,
+        sleepingBags = true,
+        hostiles = true,
+        hostileTags = true,
+        airdrops = true,
+        worldTags = true,
+        maxDistance = 2500,
+        playerDistance = 2500,
+        preset = "Clean",
+    },
+    combat = {
+        silentAim = false,
+        aimAssist = false,
+        targetMode = "Smart", -- Smart / Players / PvE
+        headPriority = true,
+        radius = 420,
+        maxDistance = 1800,
+        prediction = true,
+        stickiness = true,
+    },
+    camera = {
+        zoom = false,
+        zoomDistance = 1000,
+        fov = false,
+        fovValue = 90,
+        freeView = true,
+    },
+}
+
+local function deepCopy(value)
+    if type(value) ~= "table" then return value end
+    local out = {}
+    for k,v in pairs(value) do out[k] = deepCopy(v) end
+    return out
+end
+local cfg = deepCopy(defaults)
+hub.cfg = cfg
+
+local function merge(dst, src)
+    if type(src) ~= "table" then return end
+    for k,v in pairs(src) do
+        if type(v) == "table" and type(dst[k]) == "table" then merge(dst[k], v)
+        elseif dst[k] ~= nil then dst[k] = v end
+    end
+end
+
+local settingsFolder = "Vexed"
+local settingsPath = settingsFolder.."/Walls-v4.1.1.json"
+if type(isfolder) == "function" and type(makefolder) == "function" and type(readfile) == "function" and type(writefile) == "function" then
+    hub.capability.persistence = true
+    pcall(function() if not isfolder(settingsFolder) then makefolder(settingsFolder) end end)
+    pcall(function()
+        if type(isfile) == "function" and isfile(settingsPath) then
+            local decoded = HttpService:JSONDecode(readfile(settingsPath))
+            merge(cfg, decoded)
+        end
+    end)
+end
+local function saveSettings()
+    if not hub.capability.persistence then return end
+    pcall(function() writefile(settingsPath, HttpService:JSONEncode(cfg)) end)
+end
+
+local function connect(signal, fn)
+    local c = signal:Connect(fn)
+    hub.connections[#hub.connections+1] = c
+    return c
+end
+local function destroyObject(obj)
+    if typeof(obj) == "Instance" then pcall(function() obj:Destroy() end) end
+end
+local function now() return os.clock() end
+local function clampNumber(v, lo, hi, fallback)
+    v = tonumber(v)
+    if not v or v ~= v then return fallback end
+    return math.clamp(v, lo, hi)
+end
+
+-- ---------- relationship / faction safety ----------
+local relationAttrs = {"FactionId","FactionID","Faction","SquadId","SquadID","PartyId","PartyID","ClanId","ClanID","Clan","TribeId","TribeID","Tribe"}
+local function relationValue(player)
+    if not player then return nil end
+    for _,name in ipairs(relationAttrs) do
+        local value = player:GetAttribute(name)
+        if value ~= nil and value ~= "" and value ~= 0 then return name, tostring(value) end
+    end
+    local character = player.Character
+    if character then
+        for _,name in ipairs(relationAttrs) do
+            local value = character:GetAttribute(name)
+            if value ~= nil and value ~= "" and value ~= 0 then return name, tostring(value) end
+        end
+    end
+end
+local function isFriendly(player)
+    if not player or player == LocalPlayer then return true end
+    if hub.factionMates[player.UserId] or hub.factionGuiMates[player.UserId] then return true end
+    if LocalPlayer.Team and player.Team and not LocalPlayer.Neutral and not player.Neutral and LocalPlayer.Team == player.Team then return true end
+    local lk,lv = relationValue(LocalPlayer)
+    local pk,pv = relationValue(player)
+    if lk and pk and lk == pk and lv == pv then return true end
+    return false
+end
+hub.isFriendly = isFriendly
+
+local function absorbFactionValue(value, hint, depth)
+    depth = depth or 0
+    if depth > 5 then return end
+    if typeof(value) == "Instance" and value:IsA("Player") then
+        hub.factionMates[value.UserId] = true
+        return
+    end
+    if type(value) == "number" and type(hint) == "string" then
+        local h = hint:lower()
+        if h:find("userid",1,true) or h:find("playerid",1,true) or h:find("member",1,true) or h:find("mate",1,true) or h:find("player",1,true) then
+            hub.factionMates[value] = true
+        end
+        return
+    end
+    if type(value) ~= "table" then return end
+    for k,v in pairs(value) do
+        local ks = tostring(k)
+        local low = ks:lower()
+        if low:find("member",1,true) or low:find("mate",1,true) or low:find("player",1,true) or low:find("faction",1,true) then
+            absorbFactionValue(v, ks, depth+1)
+        elseif depth < 2 then
+            absorbFactionValue(v, hint, depth+1)
+        end
+    end
+end
+
+local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+if not Remotes then
+    for _,d in ipairs(ReplicatedStorage:GetDescendants()) do
+        if d:IsA("Folder") and d.Name == "Remotes" then Remotes = d break end
+    end
+end
+local ShootRemote = Remotes and Remotes:FindFirstChild("Shoot")
+local FactionSyncRemote = Remotes and Remotes:FindFirstChild("FactionSync")
+local MapMatesRemote = Remotes and Remotes:FindFirstChild("MapMates")
+hub.capability.shootRemote = ShootRemote ~= nil
+for _,remote in ipairs({FactionSyncRemote, MapMatesRemote}) do
+    if remote and remote:IsA("RemoteEvent") then
+        connect(remote.OnClientEvent, function(...)
+            local args = table.pack(...)
+            for i=1,args.n do absorbFactionValue(args[i], remote.Name, 0) end
+            hub.factionMates[LocalPlayer.UserId] = true
+        end)
+    end
+end
+
+-- The capture did not include a live FactionSync/MapMates payload.  Walls does,
+-- however, keep a FactionScreen in PlayerGui.  Treat exact player-name labels
+-- inside faction/member UI as a second, deliberately conservative source of
+-- friendly evidence.  False positives here only make silent aim refuse a PvP
+-- target; they never make it attack somebody.
+local function factionUiContext(guiObject)
+    local node = guiObject
+    local sawFaction = false
+    local sawMemberList = false
+    for _=1,7 do
+        if not node or node == LocalPlayer.PlayerGui then break end
+        local low = node.Name:lower()
+        if low:find("faction",1,true) or low:find("clan",1,true) or low:find("tribe",1,true) then sawFaction = true end
+        if low:find("member",1,true) or low:find("roster",1,true) or low:find("mate",1,true)
+            or low:find("party",1,true) or low:find("squad",1,true) or low:find("list",1,true) then
+            sawMemberList = true
+        end
+        

@@ -1,0 +1,182 @@
+node = node.Parent
+    end
+    return sawFaction and sawMemberList
+end
+local function refreshFactionGuiMates()
+    table.clear(hub.factionGuiMates)
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return end
+    local byText = {}
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            byText[player.Name:lower()] = player
+            local display = tostring(player.DisplayName or ""):lower()
+            if display ~= "" and display ~= player.Name:lower() then byText[display] = player end
+        end
+    end
+    for _,obj in ipairs(pg:GetDescendants()) do
+        if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and factionUiContext(obj) then
+            local text = tostring(obj.Text or ""):gsub("^%s+",""):gsub("%s+$",""):lower()
+            local player = byText[text]
+            if player then hub.factionGuiMates[player.UserId] = true end
+        end
+    end
+end
+hub.refreshFactionGuiMates = refreshFactionGuiMates
+refreshFactionGuiMates()
+connect(Players.PlayerAdded, function() task.defer(refreshFactionGuiMates) end)
+connect(Players.PlayerRemoving, function(player)
+    hub.factionMates[player.UserId] = nil
+    hub.factionGuiMates[player.UserId] = nil
+    task.defer(refreshFactionGuiMates)
+end)
+task.spawn(function()
+    while hub.active do
+        task.wait(2)
+        if not hub.active then break end
+        pcall(refreshFactionGuiMates)
+    end
+end)
+
+-- ---------- entity classification ----------
+local knownZombieTokens = {
+    "zombie","cavezombie","zombiearcher","zombiebloom","zombiebrute","zombiechief","zombiecustodian",
+    "zombieforeman","zombieharbourmaster","zombielode","zombielunger","zombiematron","zombiemire",
+    "zombiepatient","zombierunner","zombiespear","zombiespecimen","zombiespitter","zombiesunken",
+    "zombiethawed","zombiethunderhead","zombiewalker"
+}
+local bossTokens = {"lamplighter","frozendeer","frozen deer","colossus","collosus","boss"}
+local eliteTokens = {"brute","chief","matron","harbourmaster","foreman","thunderhead","specimen","spitter","archer"}
+local function containsAny(text, list)
+    text = tostring(text or ""):lower()
+    for _,token in ipairs(list) do if text:find(token,1,true) then return true end end
+    return false
+end
+local function getHealthObject(model)
+    if not model then return nil end
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    if hum then return hum end
+    for _,name in ipairs({"Health","HP","HitPoints","health","hp"}) do
+        local v = model:FindFirstChild(name)
+        if v and (v:IsA("NumberValue") or v:IsA("IntValue")) then return v end
+    end
+end
+local function alive(model)
+    if not model or not model.Parent then return false end
+    local h = getHealthObject(model)
+    if h and h:IsA("Humanoid") then return h.Health > 0 end
+    if h and h.Value ~= nil then return h.Value > 0 end
+    local a = model:GetAttribute("Health") or model:GetAttribute("HP") or model:GetAttribute("HitPoints")
+    if type(a) == "number" then return a > 0 end
+    return true
+end
+local function playerFromCharacter(model)
+    if not model then return nil end
+    return Players:GetPlayerFromCharacter(model)
+end
+local function classifyModel(model)
+    if not model or not model:IsA("Model") or not model:IsDescendantOf(Workspace) then return nil end
+    local player = playerFromCharacter(model)
+    if player then
+        if player == LocalPlayer then return nil end
+        return isFriendly(player) and "FriendlyPlayer" or "EnemyPlayer"
+    end
+    local n = model.Name:lower()
+    local hostileAttr = model:GetAttribute("Hostile") or model:GetAttribute("Enemy") or model:GetAttribute("Aggressive")
+    local bossAttr = model:GetAttribute("Boss") or model:GetAttribute("IsBoss")
+    local npcAttr = model:GetAttribute("NPC") or model:GetAttribute("Mob") or model:GetAttribute("IsNPC")
+    local tags = ""
+    pcall(function() tags = table.concat(CollectionService:GetTags(model), " "):lower() end)
+    if bossAttr or containsAny(n, bossTokens) or tags:find("boss",1,true) then return "Boss" end
+    if containsAny(n, knownZombieTokens) or tags:find("zombie",1,true) then
+        return containsAny(n, eliteTokens) and "Elite" or "Mob"
+    end
+    if hostileAttr == true and (getHealthObject(model) or npcAttr) then return "Mob" end
+    if (tags:find("hostile",1,true) or tags:find("enemy",1,true)) and (getHealthObject(model) or npcAttr) then return "Mob" end
+    if npcAttr == true and (containsAny(n, eliteTokens) or n:find("enemy",1,true)) then return "Elite" end
+    return nil
+end
+hub.classifyModel = classifyModel
+
+local function getRoot(model)
+    if not model then return nil end
+    return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+end
+local function targetParts(model, headFirst)
+    local out, used = {}, {}
+    local order = headFirst and {"Head","UpperTorso","Torso","HumanoidRootPart"} or {"UpperTorso","Torso","HumanoidRootPart","Head"}
+    for _,name in ipairs(order) do
+        local p = model:FindFirstChild(name, true)
+        if p and p:IsA("BasePart") and not used[p] then used[p] = true out[#out+1] = p end
+    end
+    if #out == 0 then
+        local root = getRoot(model)
+        if root then out[#out+1] = root used[root] = true end
+    end
+    if headFirst and not model:FindFirstChild("Head", true) then
+        local best, bestY
+        for _,p in ipairs(model:GetDescendants()) do
+            if p:IsA("BasePart") and not used[p] and p.Transparency < 1 then
+                if not bestY or p.Position.Y > bestY then best,bestY = p,p.Position.Y end
+            end
+        end
+        if best then table.insert(out,1,best) end
+    end
+    return out
+end
+
+local function categoryPriority(category)
+    if category == "EnemyPlayer" then return -85 end
+    if category == "Boss" then return -70 end
+    if category == "Elite" then return -35 end
+    if category == "Mob" then return 0 end
+    return 1000
+end
+local function modeAllows(category)
+    local mode = cfg.combat.targetMode
+    if mode == "Players" then return category == "EnemyPlayer" end
+    if mode == "PvE" then return category == "Boss" or category == "Elite" or category == "Mob" end
+    return category == "EnemyPlayer" or category == "Boss" or category == "Elite" or category == "Mob"
+end
+
+local function lineVisible(origin, part, targetModel)
+    local own = LocalPlayer.Character
+    local delta = part.Position - origin
+    if delta.Magnitude < 0.01 then return true end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.IgnoreWater = true
+    params.FilterDescendantsInstances = own and {own} or {}
+    local hit = Workspace:Raycast(origin, delta, params)
+    return not hit or hit.Instance:IsDescendantOf(targetModel)
+end
+
+local function collectTargets()
+    local list = {}
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and not isFriendly(player) then
+            local model = player.Character
+            if model and alive(model) and model:IsDescendantOf(Workspace) then
+                list[#list+1] = {model=model, category="EnemyPlayer", player=player}
+            end
+        end
+    end
+    for model,category in pairs(hub.trackedWorld) do
+        if model and model.Parent and (category == "Boss" or category == "Elite" or category == "Mob") and alive(model) then
+            list[#list+1] = {model=model, category=category}
+        end
+    end
+    return list
+end
+
+local function currentOrigin()
+    Camera = Workspace.CurrentCamera or Camera
+    local char = LocalPlayer.Character
+    local root = char and getRoot(char)
+    return Camera and Camera.CFrame.Position or (root and root.Position)
+end
+
+local function weaponObject()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    for _,child in ipair
