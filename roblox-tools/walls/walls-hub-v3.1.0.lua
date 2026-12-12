@@ -36,7 +36,7 @@ local PG = LP:WaitForChild("PlayerGui")
 local VERSION = "3.1.0"
 local CURSOR_BIND = "VEXED_WALLS_CURSOR_V31"
 local SETTINGS_DIR = "VexedWalls"
-local SETTINGS_FILE = SETTINGS_DIR.."/hub-v31-settings.json"
+local SETTINGS_FILE = SETTINGS_DIR.."/hub-v3-settings.json"
 
 local DEFAULTS = {
     PlayerESP = true,
@@ -56,7 +56,7 @@ local DEFAULTS = {
     SmartDeclutter = true,
     FadeDistantESP = true,
     RareResourcesOnly = false,
-    StatusChip = true,
+    StatusChip = false,
 
     WindowX = 26,
     WindowY = -238,
@@ -1282,7 +1282,7 @@ toggleRow(Visuals,"World outlines",function() return Settings.WorldOutlines end,
 toggleRow(Visuals,"World tags",function() return Settings.WorldTags end,function(v) Settings.WorldTags=v end)
 toggleRow(Visuals,"Smart declutter",function() return Settings.SmartDeclutter end,function(v) Settings.SmartDeclutter=v end)
 toggleRow(Visuals,"Fade distant world ESP",function() return Settings.FadeDistantESP end,function(v) Settings.FadeDistantESP=v end)
-toggleRow(Visuals,"Top status chip",function() return Settings.StatusChip end,function(v) Settings.StatusChip=v chip.Visible=v end)
+toggleRow(Visuals,"Top status chip",function() return Settings.StatusChip end,function(v) Settings.StatusChip=v; chip.Visible=v end)
 stepRow(Visuals,"World max distance",function() return Settings.WorldDistance end,function(v) Settings.WorldDistance=v end,250,250,5000,"")
 
 section(World,"Categories")
@@ -1417,6 +1417,12 @@ stepRow(Utility,"FOV",function() return Settings.FOVValue end,function(v) Settin
 
 section(Utility,"Travel")
 toggleRow(Utility,"Reload after sector teleport",function() return Settings.AutoReloadOnTeleport end,function(v) Settings.AutoReloadOnTeleport=v end)
+actionRow(Utility,"Reset window position",function()
+    Settings.WindowX=26
+    Settings.WindowY=-238
+    main.Position=UDim2.new(0,Settings.WindowX,0.5,Settings.WindowY)
+    saveSettings()
+end)
 
 section(Info,"Live game state")
 local shuffleLabel = rowBase(Info,38)
