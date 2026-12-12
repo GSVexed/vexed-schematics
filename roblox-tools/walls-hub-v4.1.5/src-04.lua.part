@@ -1,0 +1,210 @@
+category=="Boss" or category=="Elite" or category=="Mob") and cfg.visuals.hostileTags)
+    if wantsTag then
+        local dist=math.floor((root.Position-ownRoot.Position).Magnitude+0.5)
+        local text
+        if category=="SleepingBag" then text="SLEEPING BAG"
+        elseif category=="Airdrop" then text="AIRDROP"
+        elseif category=="Boss" then text="BOSS  "..obj.Name
+        else text=obj.Name end
+        addTag(obj,category,string.format("%s  %d studs",text,dist))
+    else removeTag(obj) end
+end
+
+task.spawn(function()
+    while hub.active do
+        for _,p in ipairs(Players:GetPlayers()) do if p~=LocalPlayer then updatePlayerVisual(p) end end
+        for obj,cat in pairs(hub.trackedWorld) do updateWorldVisual(obj,cat) end
+        task.wait(0.25)
+    end
+end)
+
+-- ---------- combat compatibility ----------
+-- v4.1.5: network silent aim is retired. Keep a harmless compatibility stub
+-- so older external calls cannot install a __namecall/Shoot hook.
+local silentAimHookInstalled=false
+local function installSilentAimHook()
+    cfg.combat.silentAim=false
+    return false
+end
+hub.installSilentAimHook=installSilentAimHook
+
+-- ---------- visible aim helper ----------
+local freecamActive=false
+local AIM_PRIME_ACTION="VexedWallsAimPrime"
+
+local function aimActive()
+    if not cfg.combat.aimAssist or cfg.menuVisible or freecamActive then return false end
+    if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return true end
+    if cfg.combat.aimWhileFiring and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+        local weapon=weaponObject()
+        return weapon~=nil and isRangedWeaponObject(weapon)
+    end
+    return false
+end
+
+local function aimAlpha(dt,target,prime)
+    local strength=math.clamp(tonumber(cfg.combat.aimStrength) or 16,4,30)
+    local base=math.clamp(dt*strength,0.04,0.46)
+    if prime then
+        local sd=target and target.screenDistance or 999
+        if sd<=80 then return 0.82 end
+        if sd<=180 then return 0.62 end
+        if sd<=320 then return 0.46 end
+        return 0.34
+    end
+    return base
+end
+
+local function applyAimHelper(target,alpha)
+    Camera=Workspace.CurrentCamera or Camera
+    if not target or not Camera or freecamActive or cfg.menuVisible then return false end
+    local delta=target.point-Camera.CFrame.Position
+    if delta.Magnitude<0.01 then return false end
+    local desired=CFrame.lookAt(Camera.CFrame.Position,target.point,Camera.CFrame.UpVector)
+    Camera.CFrame=Camera.CFrame:Lerp(desired,math.clamp(alpha,0,0.9))
+    return true
+end
+
+-- Prime the camera before the same fire input is passed through. This is camera-only:
+-- no Shoot remote rewrite, no __namecall hook, and no packet mutation.
+ContextActionService:BindActionAtPriority(
+    AIM_PRIME_ACTION,
+    function(_,inputState,inputObject)
+        if inputState==Enum.UserInputState.Begin and cfg.combat.aimAssist and cfg.combat.aimWhileFiring
+            and not cfg.menuVisible and not freecamActive then
+            if inputObject.UserInputType==Enum.UserInputType.MouseButton1
+                or inputObject.KeyCode==Enum.KeyCode.ButtonR2 then
+                local weapon=weaponObject()
+                if weapon and isRangedWeaponObject(weapon) then
+                    local target=selectTarget(false,weapon)
+                    if target then applyAimHelper(target,aimAlpha(1/60,target,true)) end
+                end
+            end
+        end
+        return Enum.ContextActionResult.Pass
+    end,
+    false,
+    Enum.ContextActionPriority.High.Value+1500,
+    Enum.UserInputType.MouseButton1,
+    Enum.KeyCode.ButtonR2
+)
+
+-- ---------- camera helpers ----------
+local originalZoomMin,originalZoomMax=LocalPlayer.CameraMinZoomDistance,LocalPlayer.CameraMaxZoomDistance
+local originalFov=Camera and Camera.FieldOfView or 70
+
+-- Real detached freecam. The character stays in place; the camera becomes Scriptable.
+local freecamPosition=nil
+local freecamYaw=0
+local freecamPitch=0
+local freecamRestore={}
+local freecamPartTransparency=setmetatable({}, {__mode="k"})
+local FREECAM_ACTION="VexedWallsFreecamSink"
+
+local function captureBodyVisibility()
+    local char=LocalPlayer.Character
+    if not char then return end
+    for _,d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then
+            if freecamPartTransparency[d]==nil then freecamPartTransparency[d]=d.LocalTransparencyModifier end
+            d.LocalTransparencyModifier=0
+        end
+    end
+end
+
+local function restoreBodyVisibility()
+    for part,value in pairs(freecamPartTransparency) do
+        if part and part.Parent then pcall(function() part.LocalTransparencyModifier=value end) end
+    end
+    table.clear(freecamPartTransparency)
+end
+
+local function sinkCharacterMovement()
+    return Enum.ContextActionResult.Sink
+end
+
+local function rotationFromAngles()
+    return CFrame.fromOrientation(freecamPitch,freecamYaw,0)
+end
+
+local function setFreecam(value)
+    value=value==true
+    if value==freecamActive then
+        cfg.camera.freeView=value
+        return
+    end
+    Camera=Workspace.CurrentCamera or Camera
+    if value then
+        if not Camera then return end
+        freecamActive=true
+        cfg.camera.freeView=true
+        freecamRestore.cameraType=Camera.CameraType
+        freecamRestore.cameraSubject=Camera.CameraSubject
+        freecamRestore.cameraCFrame=Camera.CFrame
+        freecamRestore.mouseBehavior=UserInputService.MouseBehavior
+        freecamRestore.mouseIcon=UserInputService.MouseIconEnabled
+
+        freecamPosition=Camera.CFrame.Position
+        local look=Camera.CFrame.LookVector
+        freecamPitch=math.asin(math.clamp(look.Y,-1,1))
+        freecamYaw=math.atan2(-look.X,-look.Z)
+
+        Camera.CameraType=Enum.CameraType.Scriptable
+        ContextActionService:BindActionAtPriority(
+            FREECAM_ACTION,
+            sinkCharacterMovement,
+            false,
+            Enum.ContextActionPriority.High.Value+1000,
+            Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,
+            Enum.KeyCode.Space,Enum.KeyCode.LeftControl,Enum.KeyCode.LeftShift
+        )
+        if not cfg.menuVisible then
+            UserInputService.MouseIconEnabled=false
+            UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+        end
+    else
+        freecamActive=false
+        cfg.camera.freeView=false
+        ContextActionService:UnbindAction(FREECAM_ACTION)
+        restoreBodyVisibility()
+        Camera=Workspace.CurrentCamera or Camera
+        if Camera then
+            if freecamRestore.cameraCFrame then Camera.CFrame=freecamRestore.cameraCFrame end
+            if freecamRestore.cameraSubject and freecamRestore.cameraSubject.Parent then
+                Camera.CameraSubject=freecamRestore.cameraSubject
+            else
+                local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                if hum then Camera.CameraSubject=hum end
+            end
+            Camera.CameraType=freecamRestore.cameraType or Enum.CameraType.Custom
+        end
+        if not cfg.menuVisible then
+            UserInputService.MouseIconEnabled=freecamRestore.mouseIcon==true
+            UserInputService.MouseBehavior=freecamRestore.mouseBehavior or Enum.MouseBehavior.Default
+        end
+        freecamPosition=nil
+        table.clear(freecamRestore)
+    end
+end
+hub.setFreecam=setFreecam
+
+connect(LocalPlayer.CharacterAdded,function()
+    if freecamActive then setFreecam(false) end
+end)
+
+connect(UserInputService.InputBegan,function(input,gp)
+    if gp then return end
+    if input.KeyCode==Enum.KeyCode.LeftAlt then
+        setFreecam(not freecamActive)
+        saveSettings()
+    end
+end)
+
+connect(RunService.RenderStepped,function(dt)
+    if not hub.active then return end
+    Camera=Workspace.CurrentCamera or Camera
+
+    if freecamActive and Camera then
+        Camera.CameraType=Enum.CameraType.Scriptable
+        captureBodyVisibility()
+        if not cfg.menuVisible then
