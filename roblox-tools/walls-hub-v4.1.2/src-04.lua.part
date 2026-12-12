@@ -1,4 +1,19 @@
-lled then return true end
+    args[unitIndex]=target.direction
+        return true
+    end
+    return false
+end
+
+local function inferWeaponFromArgs(args)
+    for i=1,args.n do
+        local v=args[i]
+        if isRangedWeaponObject(v) then return v end
+    end
+end
+
+local silentAimHookInstalled=false
+local function installSilentAimHook()
+    if silentAimHookInstalled then return true end
     if not ShootRemote or type(hookmetamethod)~="function" or type(getnamecallmethod)~="function" or type(newcclosure)~="function" then
         return false
     end
@@ -187,11 +202,4 @@ connect(RunService.RenderStepped,function(dt)
             local move=rotation.RightVector*right + rotation.LookVector*forward + Vector3.new(0,vertical,0)
             if move.Magnitude>1 then move=move.Unit end
             freecamPosition+=move*speed*dt
-            UserInputService.MouseIconEnabled=false
-            UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
-        end
-        Camera.CFrame=CFrame.new(freecamPosition)*rotationFromAngles()
-    else
-        if cfg.camera.zoom then
-            LocalPlayer.CameraMaxZoomDistance=cfg.camera.zoomDistance
-            LocalPlayer.Camer
+          

@@ -1,4 +1,12 @@
-ategory == "EnemyPlayer" or category == "Boss" or category == "Elite" or category == "Mob"
+ then return -35 end
+    if category == "Mob" then return 0 end
+    return 1000
+end
+local function modeAllows(category)
+    local mode = cfg.combat.targetMode
+    if mode == "Players" then return category == "EnemyPlayer" end
+    if mode == "PvE" then return category == "Boss" or category == "Elite" or category == "Mob" end
+    return category == "EnemyPlayer" or category == "Boss" or category == "Elite" or category == "Mob"
 end
 
 local function lineVisible(origin, part, targetModel)
@@ -168,13 +176,4 @@ local colours = {
     Airdrop = Color3.fromRGB(107,190,255),
 }
 local function addHighlight(model, category)
-    if hub.highlights[model] then return hub.highlights[model] end
-    local h=Instance.new("Highlight")
-    h.Name="VexedWallsOutline"
-    h.Adornee=model
-    h.FillTransparency=1
-    h.OutlineTransparency=0
-    h.OutlineColor=colours[category] or Color3.new(1,1,1)
-    h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
-    h.Parent=model
-    hub.highligh
+    if hub.highl

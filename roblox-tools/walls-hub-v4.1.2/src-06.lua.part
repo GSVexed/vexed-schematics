@@ -1,4 +1,6 @@
-,"Optional; hold right mouse. Silent aim is primary.")
+/head-equivalent; body fallback if blocked.")
+y=addToggle(cf,y,"Projectile prediction",function()return cfg.combat.prediction end,function(v)cfg.combat.prediction=v end,"Lead and drop compensation for bows/projectiles.")
+y=addToggle(cf,y,"Visible aim assist",function()return cfg.combat.aimAssist end,function(v)cfg.combat.aimAssist=v end,"Optional; hold right mouse. Silent aim is primary.")
 y=addNumber(cf,y,"Selection radius",function()return cfg.combat.radius end,function(v)cfg.combat.radius=v end,80,1200,40,"px")
 
 local camf=pageFrames.Camera

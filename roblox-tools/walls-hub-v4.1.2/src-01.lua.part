@@ -1,4 +1,14 @@
- then Remotes = d break end
+        absorbFactionValue(v, ks, depth+1)
+        elseif depth < 2 then
+            absorbFactionValue(v, hint, depth+1)
+        end
+    end
+end
+
+local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+if not Remotes then
+    for _,d in ipairs(ReplicatedStorage:GetDescendants()) do
+        if d:IsA("Folder") and d.Name == "Remotes" then Remotes = d break end
     end
 end
 local ShootRemote = Remotes and Remotes:FindFirstChild("Shoot")
@@ -162,12 +172,4 @@ end
 local function categoryPriority(category)
     if category == "EnemyPlayer" then return -85 end
     if category == "Boss" then return -70 end
-    if category == "Elite" then return -35 end
-    if category == "Mob" then return 0 end
-    return 1000
-end
-local function modeAllows(category)
-    local mode = cfg.combat.targetMode
-    if mode == "Players" then return category == "EnemyPlayer" end
-    if mode == "PvE" then return category == "Boss" or category == "Elite" or category == "Mob" end
-    return c
+    if category == "Elite"

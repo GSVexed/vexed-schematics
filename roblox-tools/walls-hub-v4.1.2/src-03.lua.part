@@ -1,4 +1,13 @@
-ts[model]=h
+ights[model] then return hub.highlights[model] end
+    local h=Instance.new("Highlight")
+    h.Name="VexedWallsOutline"
+    h.Adornee=model
+    h.FillTransparency=1
+    h.OutlineTransparency=0
+    h.OutlineColor=colours[category] or Color3.new(1,1,1)
+    h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+    h.Parent=model
+    hub.highlights[model]=h
     return h
 end
 local function removeHighlight(model)
@@ -187,19 +196,4 @@ local function rewriteShotArgs(args,target)
         end
     end
     if unitIndex then
-        args[unitIndex]=target.direction
-        return true
-    end
-    return false
-end
-
-local function inferWeaponFromArgs(args)
-    for i=1,args.n do
-        local v=args[i]
-        if isRangedWeaponObject(v) then return v end
-    end
-end
-
-local silentAimHookInstalled=false
-local function installSilentAimHook()
-    if silentAimHookInsta
+    

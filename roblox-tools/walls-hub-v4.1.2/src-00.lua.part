@@ -130,14 +130,19 @@ if type(isfolder) == "function" and type(makefolder) == "function" and type(read
             cfg.camera.zoom = true
             cfg.camera.freeView = false
         end
-        lastSettingsJson = HttpService:JSONEncode(cfg)
+        local persisted = deepCopy(cfg)
+        -- Active freecam is session state; keep speed/options, but never spawn into freecam next join.
+        if persisted.camera then persisted.camera.freeView = false end
+        lastSettingsJson = HttpService:JSONEncode(persisted)
         writefile(settingsPath, lastSettingsJson)
     end)
 end
 local function saveSettings(force)
     if not hub.capability.persistence then return end
     pcall(function()
-        local encoded = HttpService:JSONEncode(cfg)
+        local persisted = deepCopy(cfg)
+        if persisted.camera then persisted.camera.freeView = false end
+        local encoded = HttpService:JSONEncode(persisted)
         if force or encoded ~= lastSettingsJson then
             writefile(settingsPath, encoded)
             lastSettingsJson = encoded
@@ -214,14 +219,4 @@ local function absorbFactionValue(value, hint, depth)
         local ks = tostring(k)
         local low = ks:lower()
         if low:find("member",1,true) or low:find("mate",1,true) or low:find("player",1,true) or low:find("faction",1,true) then
-            absorbFactionValue(v, ks, depth+1)
-        elseif depth < 2 then
-            absorbFactionValue(v, hint, depth+1)
-        end
-    end
-end
-
-local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
-if not Remotes then
-    for _,d in ipairs(ReplicatedStorage:GetDescendants()) do
-        if d:IsA("Folder") and d.Name == "Remotes"
+    

@@ -1,4 +1,11 @@
-aMinZoomDistance=0.5
+  UserInputService.MouseIconEnabled=false
+            UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+        end
+        Camera.CFrame=CFrame.new(freecamPosition)*rotationFromAngles()
+    else
+        if cfg.camera.zoom then
+            LocalPlayer.CameraMaxZoomDistance=cfg.camera.zoomDistance
+            LocalPlayer.CameraMinZoomDistance=0.5
         end
         if Camera and cfg.camera.fov then Camera.FieldOfView=cfg.camera.fovValue end
     end
@@ -124,6 +131,4 @@ y=addToggle(cf,y,"Silent aim",function()return cfg.combat.silentAim end,function
     end
 end,"Enabled by default; the Shoot hook waits until a ranged weapon is equipped.")
 y=addChoice(cf,y,"Target mode",function()return cfg.combat.targetMode end,function(v)cfg.combat.targetMode=v end,{"Smart","Players","PvE"},"Smart prioritises threats, elites and bosses.")
-y=addToggle(cf,y,"Head priority",function()return cfg.combat.headPriority end,function(v)cfg.combat.headPriority=v end,"Uses a real Head/head-equivalent; body fallback if blocked.")
-y=addToggle(cf,y,"Projectile prediction",function()return cfg.combat.prediction end,function(v)cfg.combat.prediction=v end,"Lead and drop compensation for bows/projectiles.")
-y=addToggle(cf,y,"Visible aim assist",function()return cfg.combat.aimAssist end,function(v)cfg.combat.aimAssist=v end
+y=addToggle(cf,y,"Head priority",function()return cfg.combat.headPriority end,function(v)cfg.combat.headPriority=v end,"Uses a real Head
