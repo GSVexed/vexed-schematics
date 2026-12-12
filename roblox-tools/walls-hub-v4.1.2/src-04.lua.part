@@ -1,0 +1,197 @@
+lled then return true end
+    if not ShootRemote or type(hookmetamethod)~="function" or type(getnamecallmethod)~="function" or type(newcclosure)~="function" then
+        return false
+    end
+    local oldNamecall
+    oldNamecall=hookmetamethod(game,"__namecall",newcclosure(function(self,...)
+        local method=getnamecallmethod()
+        if hub.active and cfg.combat.silentAim and self==ShootRemote and method=="FireServer" and not cfg.menuVisible then
+            hub.shotStats.seen+=1
+            local args=table.pack(...)
+            local weapon=inferWeaponFromArgs(args)
+            if weapon then
+                local target=selectTarget(true,weapon)
+                if target then
+                    if rewriteShotArgs(args,target) then
+                        hub.shotStats.adjusted+=1
+                        return oldNamecall(self,table.unpack(args,1,args.n))
+                    else
+                        hub.shotStats.unsupported+=1
+                    end
+                end
+            else
+                hub.shotStats.unsupported+=1
+            end
+        end
+        return oldNamecall(self,...)
+    end))
+    silentAimHookInstalled=true
+    hub.capability.namecall=true
+    return true
+end
+hub.installSilentAimHook=installSilentAimHook
+
+-- Silent aim can be enabled in settings without installing the network hook at join.
+-- The hook is attached only after a recognised ranged weapon is actually equipped.
+local function armSilentAimForObject(obj)
+    if not hub.active or not cfg.combat.silentAim or silentAimHookInstalled then return end
+    if not isRangedWeaponObject(obj) then return end
+    task.defer(function()
+        if hub.active and cfg.combat.silentAim and obj and obj.Parent then
+            installSilentAimHook()
+        end
+    end)
+end
+local function watchCharacterForRangedWeapon(character)
+    if not character then return end
+    for _,child in ipairs(character:GetChildren()) do armSilentAimForObject(child) end
+    connect(character.ChildAdded, armSilentAimForObject)
+end
+if LocalPlayer.Character then watchCharacterForRangedWeapon(LocalPlayer.Character) end
+connect(LocalPlayer.CharacterAdded,function(character)
+    task.defer(watchCharacterForRangedWeapon,character)
+end)
+
+-- ---------- camera helpers ----------
+local originalZoomMin,originalZoomMax=LocalPlayer.CameraMinZoomDistance,LocalPlayer.CameraMaxZoomDistance
+local originalFov=Camera and Camera.FieldOfView or 70
+
+-- Real detached freecam. The character stays in place; the camera becomes Scriptable.
+local freecamActive=false
+local freecamPosition=nil
+local freecamYaw=0
+local freecamPitch=0
+local freecamRestore={}
+local freecamPartTransparency=setmetatable({}, {__mode="k"})
+local FREECAM_ACTION="VexedWallsFreecamSink"
+
+local function captureBodyVisibility()
+    local char=LocalPlayer.Character
+    if not char then return end
+    for _,d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then
+            if freecamPartTransparency[d]==nil then freecamPartTransparency[d]=d.LocalTransparencyModifier end
+            d.LocalTransparencyModifier=0
+        end
+    end
+end
+
+local function restoreBodyVisibility()
+    for part,value in pairs(freecamPartTransparency) do
+        if part and part.Parent then pcall(function() part.LocalTransparencyModifier=value end) end
+    end
+    table.clear(freecamPartTransparency)
+end
+
+local function sinkCharacterMovement()
+    return Enum.ContextActionResult.Sink
+end
+
+local function rotationFromAngles()
+    return CFrame.fromOrientation(freecamPitch,freecamYaw,0)
+end
+
+local function setFreecam(value)
+    value=value==true
+    if value==freecamActive then
+        cfg.camera.freeView=value
+        return
+    end
+    Camera=Workspace.CurrentCamera or Camera
+    if value then
+        if not Camera then return end
+        freecamActive=true
+        cfg.camera.freeView=true
+        freecamRestore.cameraType=Camera.CameraType
+        freecamRestore.cameraSubject=Camera.CameraSubject
+        freecamRestore.cameraCFrame=Camera.CFrame
+        freecamRestore.mouseBehavior=UserInputService.MouseBehavior
+        freecamRestore.mouseIcon=UserInputService.MouseIconEnabled
+
+        freecamPosition=Camera.CFrame.Position
+        local look=Camera.CFrame.LookVector
+        freecamPitch=math.asin(math.clamp(look.Y,-1,1))
+        freecamYaw=math.atan2(-look.X,-look.Z)
+
+        Camera.CameraType=Enum.CameraType.Scriptable
+        ContextActionService:BindActionAtPriority(
+            FREECAM_ACTION,
+            sinkCharacterMovement,
+            false,
+            Enum.ContextActionPriority.High.Value+1000,
+            Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,
+            Enum.KeyCode.Space,Enum.KeyCode.LeftControl,Enum.KeyCode.LeftShift
+        )
+        captureBodyVisibility()
+        if not cfg.menuVisible then
+            UserInputService.MouseIconEnabled=false
+            UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+        end
+    else
+        freecamActive=false
+        cfg.camera.freeView=false
+        ContextActionService:UnbindAction(FREECAM_ACTION)
+        restoreBodyVisibility()
+        Camera=Workspace.CurrentCamera or Camera
+        if Camera then
+            if freecamRestore.cameraCFrame then Camera.CFrame=freecamRestore.cameraCFrame end
+            if freecamRestore.cameraSubject and freecamRestore.cameraSubject.Parent then
+                Camera.CameraSubject=freecamRestore.cameraSubject
+            else
+                local hum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                if hum then Camera.CameraSubject=hum end
+            end
+            Camera.CameraType=freecamRestore.cameraType or Enum.CameraType.Custom
+        end
+        if not cfg.menuVisible then
+            UserInputService.MouseIconEnabled=freecamRestore.mouseIcon==true
+            UserInputService.MouseBehavior=freecamRestore.mouseBehavior or Enum.MouseBehavior.Default
+        end
+        freecamPosition=nil
+        table.clear(freecamRestore)
+    end
+end
+hub.setFreecam=setFreecam
+
+connect(LocalPlayer.CharacterAdded,function()
+    if freecamActive then setFreecam(false) end
+end)
+
+connect(UserInputService.InputBegan,function(input,gp)
+    if gp then return end
+    if input.KeyCode==Enum.KeyCode.LeftAlt then
+        setFreecam(not freecamActive)
+        saveSettings()
+    end
+end)
+
+connect(RunService.RenderStepped,function(dt)
+    if not hub.active then return end
+    Camera=Workspace.CurrentCamera or Camera
+
+    if freecamActive and Camera then
+        Camera.CameraType=Enum.CameraType.Scriptable
+        captureBodyVisibility()
+        if not cfg.menuVisible then
+            local mouseDelta=UserInputService:GetMouseDelta()
+            freecamYaw-=mouseDelta.X*0.0025
+            freecamPitch=math.clamp(freecamPitch-mouseDelta.Y*0.0025,-1.52,1.52)
+
+            local rotation=rotationFromAngles()
+            local right=(UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+            local forward=(UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
+            local vertical=(UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0)-(UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and 1 or 0)
+            local speed=cfg.camera.freecamSpeed
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then speed*=3 end
+
+            local move=rotation.RightVector*right + rotation.LookVector*forward + Vector3.new(0,vertical,0)
+            if move.Magnitude>1 then move=move.Unit end
+            freecamPosition+=move*speed*dt
+            UserInputService.MouseIconEnabled=false
+            UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+        end
+        Camera.CFrame=CFrame.new(freecamPosition)*rotationFromAngles()
+    else
+        if cfg.camera.zoom then
+            LocalPlayer.CameraMaxZoomDistance=cfg.camera.zoomDistance
+            LocalPlayer.Camer

@@ -1,0 +1,180 @@
+ategory == "EnemyPlayer" or category == "Boss" or category == "Elite" or category == "Mob"
+end
+
+local function lineVisible(origin, part, targetModel)
+    local own = LocalPlayer.Character
+    local delta = part.Position - origin
+    if delta.Magnitude < 0.01 then return true end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.IgnoreWater = true
+    params.FilterDescendantsInstances = own and {own} or {}
+    local hit = Workspace:Raycast(origin, delta, params)
+    return not hit or hit.Instance:IsDescendantOf(targetModel)
+end
+
+local function collectTargets()
+    local list = {}
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and not isFriendly(player) then
+            local model = player.Character
+            if model and alive(model) and model:IsDescendantOf(Workspace) then
+                list[#list+1] = {model=model, category="EnemyPlayer", player=player}
+            end
+        end
+    end
+    for model,category in pairs(hub.trackedWorld) do
+        if model and model.Parent and (category == "Boss" or category == "Elite" or category == "Mob") and alive(model) then
+            list[#list+1] = {model=model, category=category}
+        end
+    end
+    return list
+end
+
+local function currentOrigin()
+    Camera = Workspace.CurrentCamera or Camera
+    local char = LocalPlayer.Character
+    local root = char and getRoot(char)
+    return Camera and Camera.CFrame.Position or (root and root.Position)
+end
+
+local rangedWeaponTokens = {
+    "bow","crossbow","longbow","blowgun","rifle","pistol","gun",
+    "shotgun","revolver","carbine","musket","smg",
+}
+local function isRangedWeaponObject(obj)
+    if typeof(obj) ~= "Instance" then return false end
+    local n = obj.Name:lower()
+    for _,token in ipairs(rangedWeaponTokens) do
+        if n:find(token,1,true) then return true end
+    end
+    return false
+end
+local function weaponObject()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    for _,child in ipairs(char:GetChildren()) do
+        if isRangedWeaponObject(child) then return child end
+    end
+    return nil
+end
+local speedAttrs = {"ProjectileSpeed","ProjectileVelocity","BulletSpeed","ArrowSpeed","MuzzleVelocity","Velocity","Speed"}
+local gravityAttrs = {"ProjectileGravity","Gravity","DropGravity","BulletGravity","ArrowGravity"}
+local function numberFromObject(obj, names)
+    local cursor = obj
+    for _=1,3 do
+        if not cursor then break end
+        for _,name in ipairs(names) do
+            local value = cursor:GetAttribute(name)
+            if type(value) == "number" and value > 0 then return value end
+            local child = cursor:FindFirstChild(name)
+            if child and (child:IsA("NumberValue") or child:IsA("IntValue")) and child.Value > 0 then return child.Value end
+        end
+        cursor = cursor.Parent
+    end
+end
+local function weaponProfile(preferred)
+    local obj = preferred or weaponObject()
+    local name = obj and obj.Name or ""
+    local low = name:lower()
+    local speed = obj and numberFromObject(obj, speedAttrs)
+    local gravity = obj and numberFromObject(obj, gravityAttrs)
+    local projectile = low:find("bow",1,true) or low:find("crossbow",1,true) or low:find("blowgun",1,true) or low:find("arrow",1,true)
+    local firearm = low:find("rifle",1,true) or low:find("pistol",1,true) or low:find("gun",1,true)
+    if not speed then
+        if low:find("crossbow",1,true) then speed = 330
+        elseif low:find("longbow",1,true) then speed = 300
+        elseif low:find("bow",1,true) then speed = 265
+        elseif firearm then speed = 1500 end
+    end
+    if not gravity and projectile then gravity = Workspace.Gravity * 0.55 end
+    return {object=obj,name=name,speed=speed,gravity=gravity or 0,projectile=projectile,firearm=firearm}
+end
+
+local function predictedPoint(part, origin, profile)
+    if not cfg.combat.prediction or not profile or not profile.speed or profile.speed <= 1 then return part.Position end
+    local velocity = part.AssemblyLinearVelocity
+    local distance = (part.Position-origin).Magnitude
+    local t = math.clamp(distance/profile.speed, 0, 3)
+    local point = part.Position + velocity*t
+    if profile.gravity and profile.gravity > 0 then
+        point += Vector3.new(0, 0.5*profile.gravity*t*t, 0)
+    end
+    return point
+end
+
+local function selectTarget(fresh, preferredWeapon)
+    Camera = Workspace.CurrentCamera or Camera
+    if not Camera then return nil end
+    local origin = currentOrigin()
+    if not origin then return nil end
+    local centre = Camera.ViewportSize*0.5
+    local best,bestScore
+    local profile = weaponProfile(preferredWeapon)
+    for _,entry in ipairs(collectTargets()) do
+        if modeAllows(entry.category) then
+            local root = getRoot(entry.model)
+            if root and (root.Position-origin).Magnitude <= cfg.combat.maxDistance then
+                local parts = targetParts(entry.model, cfg.combat.headPriority)
+                for index,part in ipairs(parts) do
+                    local screen,onScreen = Camera:WorldToViewportPoint(part.Position)
+                    if onScreen and screen.Z > 0 then
+                        local screenDist = (Vector2.new(screen.X,screen.Y)-centre).Magnitude
+                        if screenDist <= cfg.combat.radius and lineVisible(origin,part,entry.model) then
+                            local distance=(part.Position-origin).Magnitude
+                            local score=screenDist + distance*0.018 + categoryPriority(entry.category) + (index-1)*18
+                            if cfg.combat.stickiness and hub.lastTarget == entry.model and now()-hub.lastTargetAt < 0.8 then score -= 85 end
+                            if not bestScore or score < bestScore then
+                                bestScore=score
+                                best={model=entry.model,part=part,player=entry.player,category=entry.category,
+                                    origin=origin,distance=distance,screenDistance=screenDist,profile=profile}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if best then
+        best.point = predictedPoint(best.part,best.origin,best.profile)
+        if not lineVisible(best.origin, best.part, best.model) then best.point = best.part.Position end
+        local predictedDelta = best.point - best.origin
+        if predictedDelta.Magnitude > 0.01 then
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            params.IgnoreWater = true
+            params.FilterDescendantsInstances = LocalPlayer.Character and {LocalPlayer.Character} or {}
+            local predictedHit = Workspace:Raycast(best.origin, predictedDelta, params)
+            if predictedHit and not predictedHit.Instance:IsDescendantOf(best.model) then best.point = best.part.Position end
+        end
+        best.direction = (best.point-best.origin).Unit
+        hub.lastTarget,best.selectedAt = best.model,now()
+        hub.lastTargetAt = now()
+    elseif fresh then
+        hub.lastTarget=nil
+    end
+    return best
+end
+hub.selectTarget = selectTarget
+
+-- ---------- visual system ----------
+local colours = {
+    FriendlyPlayer = Color3.fromRGB(92,174,255),
+    EnemyPlayer = Color3.fromRGB(255,92,106),
+    Boss = Color3.fromRGB(255,174,64),
+    Elite = Color3.fromRGB(235,111,255),
+    Mob = Color3.fromRGB(255,214,94),
+    SleepingBag = Color3.fromRGB(120,220,184),
+    Airdrop = Color3.fromRGB(107,190,255),
+}
+local function addHighlight(model, category)
+    if hub.highlights[model] then return hub.highlights[model] end
+    local h=Instance.new("Highlight")
+    h.Name="VexedWallsOutline"
+    h.Adornee=model
+    h.FillTransparency=1
+    h.OutlineTransparency=0
+    h.OutlineColor=colours[category] or Color3.new(1,1,1)
+    h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+    h.Parent=model
+    hub.highligh
