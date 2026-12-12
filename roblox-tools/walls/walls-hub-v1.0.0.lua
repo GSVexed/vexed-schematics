@@ -29,6 +29,7 @@ local S = {
     Version = VERSION,
     Running = true,
     MenuOpen = true,
+    CursorMode = false,
     WorldEspEnabled = true,
     PlayerEspEnabled = true,
     ShowPlayerDistance = true,
@@ -616,14 +617,48 @@ for _,p in ipairs(Players:GetPlayers()) do
     end
 end
 
+local previousMouseBehavior = UIS.MouseBehavior
+local previousMouseIcon = UIS.MouseIconEnabled
+
+local function applyCursorMode()
+    if S.CursorMode then
+        UIS.MouseIconEnabled = true
+        UIS.MouseBehavior = Enum.MouseBehavior.Default
+    else
+        UIS.MouseIconEnabled = previousMouseIcon
+        if previousMouseBehavior == Enum.MouseBehavior.Default and not S.MenuOpen then
+            UIS.MouseBehavior = Enum.MouseBehavior.LockCenter
+        else
+            UIS.MouseBehavior = previousMouseBehavior
+        end
+    end
+end
+
 connect(UIS.InputBegan,function(input,processed)
-    if processed or UIS:GetFocusedTextBox() then return end
+    if UIS:GetFocusedTextBox() then return end
+
+    if input.KeyCode==Enum.KeyCode.RightControl then
+        S.CursorMode=not S.CursorMode
+        if S.CursorMode and not S.MenuOpen then
+            S.MenuOpen=true
+            main.Visible=true
+        end
+        applyCursorMode()
+        return
+    end
+
+    if processed then return end
+
     if input.KeyCode==Enum.KeyCode.Z then
         S.WorldEspEnabled=not S.WorldEspEnabled
         paintWorld()
     elseif input.KeyCode==Enum.KeyCode.RightShift then
         S.MenuOpen=not S.MenuOpen
         main.Visible=S.MenuOpen
+        if not S.MenuOpen and S.CursorMode then
+            S.CursorMode=false
+            applyCursorMode()
+        end
     end
 end)
 
@@ -649,13 +684,17 @@ function S.Unload()
     for obj in pairs(S.WorldEntries) do removeWorldEntry(obj) end
     for p in pairs(S.PlayerEntries) do removePlayerEntry(p) end
     if S.Gui then pcall(function() S.Gui:Destroy() end) end
+    pcall(function()
+        UIS.MouseIconEnabled = previousMouseIcon
+        UIS.MouseBehavior = previousMouseBehavior
+    end)
     if ENV.VEXED_WALLS_HUB==S then ENV.VEXED_WALLS_HUB=nil end
 end
 
 pcall(function()
     StarterGui:SetCore("SendNotification",{
         Title="VEXED WALLS",
-        Text="Loaded. Z = world ESP only. Right Shift = hub.",
+        Text="Loaded. Right Ctrl = cursor, Right Shift = hub, Z = world ESP.",
         Duration=5
     })
 end)
