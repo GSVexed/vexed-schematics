@@ -1,0 +1,181 @@
+rop" or n=="supplycrate" or n:find("airdrop",1,true)~=nil or n:find("supply crate",1,true)~=nil
+end
+local function worldCategory(obj)
+    if obj:IsA("Model") then
+        local class=classifyModel(obj)
+        if class == "Boss" or class == "Elite" or class == "Mob" then return class end
+    end
+    if isSleepingBag(obj) then return "SleepingBag" end
+    if isAirdrop(obj) then return "Airdrop" end
+end
+local function registerWorld(obj)
+    if not hub.active or not obj or not obj.Parent then return end
+    local cat=worldCategory(obj)
+    if cat then hub.trackedWorld[obj]=cat end
+end
+local function initialWorldScan()
+    local count=0
+    for _,d in ipairs(Workspace:GetDescendants()) do
+        if d:IsA("Model") or d:IsA("BasePart") then
+            registerWorld(d)
+            count+=1
+            if count%800==0 then task.wait() end
+        end
+    end
+end
+
+task.spawn(initialWorldScan)
+connect(Workspace.DescendantAdded,function(d)
+    if d:IsA("Model") or d:IsA("BasePart") then task.defer(registerWorld,d) end
+end)
+connect(Workspace.DescendantRemoving,function(d)
+    if hub.trackedWorld[d] then hub.trackedWorld[d]=nil clearVisual(d) end
+end)
+
+local function updatePlayerVisual(player)
+    local model=player.Character
+    if not model then return end
+    if not cfg.visuals.players then clearVisual(model) return end
+    local root=getRoot(model)
+    local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+    if not root or not ownRoot or (root.Position-ownRoot.Position).Magnitude>cfg.visuals.playerDistance then clearVisual(model) return end
+    local category=isFriendly(player) and "FriendlyPlayer" or "EnemyPlayer"
+    local h=addHighlight(model,category)
+    h.OutlineColor=colours[category]
+    if cfg.visuals.playerTags then
+        local dist=math.floor((root.Position-ownRoot.Position).Magnitude+0.5)
+        addTag(model,category,string.format("%s  %d studs",player.Name,dist))
+    else removeTag(model) end
+end
+local function updateWorldVisual(obj,category)
+    if not obj.Parent then clearVisual(obj) hub.trackedWorld[obj]=nil return end
+    local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+    local root=tagAnchor(obj)
+    if not ownRoot or not root or (root.Position-ownRoot.Position).Magnitude>cfg.visuals.maxDistance then clearVisual(obj) return end
+    local enabled = (category=="SleepingBag" and cfg.visuals.sleepingBags) or (category=="Airdrop" and cfg.visuals.airdrops)
+        or ((category=="Boss" or category=="Elite" or category=="Mob") and cfg.visuals.hostiles)
+    if not enabled then clearVisual(obj) return end
+    local h=addHighlight(obj,category)
+    h.OutlineColor=colours[category] or Color3.new(1,1,1)
+    local wantsTag=(category=="SleepingBag" or category=="Airdrop") and cfg.visuals.worldTags or ((category=="Boss" or category=="Elite" or category=="Mob") and cfg.visuals.hostileTags)
+    if wantsTag then
+        local dist=math.floor((root.Position-ownRoot.Position).Magnitude+0.5)
+        local text
+        if category=="SleepingBag" then text="SLEEPING BAG"
+        elseif category=="Airdrop" then text="AIRDROP"
+        elseif category=="Boss" then text="BOSS  "..obj.Name
+        else text=obj.Name end
+        addTag(obj,category,string.format("%s  %d studs",text,dist))
+    else removeTag(obj) end
+end
+
+task.spawn(function()
+    while hub.active do
+        for _,p in ipairs(Players:GetPlayers()) do if p~=LocalPlayer then updatePlayerVisual(p) end end
+        for obj,cat in pairs(hub.trackedWorld) do updateWorldVisual(obj,cat) end
+        task.wait(0.25)
+    end
+end)
+
+-- ---------- combat hooks ----------
+local function near(a,b,n) return (a-b).Magnitude <= n end
+local function rewriteTable(tbl,target,depth)
+    if depth>3 then return false end
+    local changed=false
+    for k,v in pairs(tbl) do
+        local key=tostring(k):lower()
+        if typeof(v)=="Vector3" then
+            if key:find("direction",1,true) or key=="dir" or key:find("look",1,true) then tbl[k]=target.direction changed=true
+            elseif key:find("aim",1,true) or key:find("target",1,true) or key:find("point",1,true) then tbl[k]=target.point changed=true end
+        elseif typeof(v)=="CFrame" and (key:find("aim",1,true) or key:find("look",1,true) or key:find("camera",1,true)) then
+            tbl[k]=CFrame.lookAt(v.Position,target.point) changed=true
+        elseif type(v)=="table" then
+            if rewriteTable(v,target,depth+1) then changed=true end
+        end
+    end
+    return changed
+end
+local function rewriteShotArgs(args,target)
+    local changed=false
+    local origin=target.origin
+    local vectorCandidates={}
+    for i=1,args.n do
+        local v=args[i]
+        if typeof(v)=="Vector3" then vectorCandidates[#vectorCandidates+1]={i=i,v=v} end
+        if type(v)=="table" then
+            local copy={}
+            for k,x in pairs(v) do copy[k]=x end
+            if rewriteTable(copy,target,0) then args[i]=copy changed=true end
+        end
+    end
+    if changed then return true end
+    for _,entry in ipairs(vectorCandidates) do
+        local m=entry.v.Magnitude
+        if m>0.75 and m<1.25 then args[entry.i]=target.direction return true end
+    end
+    local cameraLook = Camera and Camera.CFrame.LookVector
+    local originCandidate
+    for _,entry in ipairs(vectorCandidates) do if near(entry.v,origin,20) then originCandidate=entry.i break end end
+    if originCandidate and cameraLook then
+        for _,entry in ipairs(vectorCandidates) do
+            local m=entry.v.Magnitude
+            if entry.i~=originCandidate and m>5 and m<5000 then
+                local unit=entry.v.Unit
+                if unit:Dot(cameraLook)>0.35 then args[entry.i]=target.direction*m return true end
+            end
+        end
+    end
+    for i=1,args.n do
+        local v=args[i]
+        if typeof(v)=="CFrame" and near(v.Position,origin,20) then
+            args[i]=CFrame.lookAt(v.Position,target.point)
+            return true
+        end
+    end
+    if #vectorCandidates>=2 then
+        local originIndex,aimIndex
+        for _,entry in ipairs(vectorCandidates) do
+            if near(entry.v,origin,20) then originIndex=entry.i end
+        end
+        for _,entry in ipairs(vectorCandidates) do
+            if entry.i~=originIndex and (entry.v-origin).Magnitude>5 then aimIndex=entry.i break end
+        end
+        if aimIndex then args[aimIndex]=target.point return true end
+    elseif #vectorCandidates==1 then
+        local entry=vectorCandidates[1]
+        if not near(entry.v,origin,20) and (entry.v-origin).Magnitude>5 then
+            args[entry.i]=target.point
+            return true
+        end
+    end
+    return false
+end
+
+local function inferWeaponFromArgs(args)
+    local char = LocalPlayer.Character
+    for i=1,args.n do
+        local v=args[i]
+        if typeof(v)=="Instance" then
+            local n=v.Name:lower()
+            if n:find("bow",1,true) or n:find("rifle",1,true) or n:find("pistol",1,true) or n:find("crossbow",1,true) or n:find("gun",1,true) or n:find("blowgun",1,true) then return v end
+            if char and v:IsDescendantOf(char) then return v end
+        end
+    end
+end
+
+if ShootRemote and type(hookmetamethod)=="function" and type(getnamecallmethod)=="function" and type(newcclosure)=="function" then
+    local oldNamecall
+    oldNamecall=hookmetamethod(game,"__namecall",newcclosure(function(self,...)
+        local method=getnamecallmethod()
+        if hub.active and self==ShootRemote and method=="FireServer" then
+            hub.shotStats.seen+=1
+            if cfg.combat.silentAim and not cfg.menuVisible then
+                local args=table.pack(...)
+                local weapon=inferWeaponFromArgs(args)
+                local target=selectTarget(true,weapon)
+                if target then
+                    if rewriteShotArgs(args,target) then
+                        hub.shotStats.adjusted+=1
+                        return oldNamecall(self,table.unpack(args,1,args.n))
+                    else
+                        hub.sh
