@@ -1347,7 +1347,9 @@ local function addChoice(parent,y,name,get,set,values,desc)
     local b=button(parent,tostring(get()),316,y+1,112,26)
     local row={kind="choice",button=b,get=get} rows[#rows+1]=row refreshRow(row)
     connect(b.Activated,function()
-        local cur=get() local idx=table.find(values,cur) or 1 idx=idx%#values+1 set(values[idx]) refreshRow(row) saveSettings()
+        local cur=get() local idx=table.find(values,cur) or 1 idx=idx%#values+1 set(values[idx])
+        for _,other in ipairs(rows) do refreshRow(other) end
+        saveSettings()
     end)
     return y+(desc and 34 or 30)
 end
@@ -1494,6 +1496,7 @@ end
 local function setMenu(value)
     cfg.menuVisible=value
     window.Visible=value
+    if not value and worldDropdown then worldDropdown.Visible=false worldDropButton.Text="▼" end
     if value then
         priorMouseIcon=UserInputService.MouseIconEnabled priorMouseBehavior=UserInputService.MouseBehavior
         applyCursor()
