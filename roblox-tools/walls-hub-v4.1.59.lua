@@ -2273,10 +2273,14 @@ local function selectTarget(fresh,preferredWeapon)
         if distance>maxDistance then return nil,"range" end
         local pointBlank=distance<=18
         local closeRange=distance<=40
-        local headPoint,headPart,headLabel
-        if cfg.combat.headPriority then headPoint,headPart,headLabel=U.resolveHeadAim(model) end
+        local headPoint,headPart,headLabel,headNamed
+        if cfg.combat.headPriority then headPoint,headPart,headLabel,headNamed=U.resolveHeadAim(model) end
         local fallback=root.Position + root.CFrame.UpVector*math.clamp(root.Size.Y*0.35,0.25,1.4)
         local aimPoint=headPoint or fallback
+        -- Named anatomy is already a real hit part. Aim through its centre instead
+        -- of carrying the resolver's small visual lift into firearm/projectile math.
+        -- Inferred anatomy keeps the lift because its part may sit below the skull.
+        if headNamed and headPart then aimPoint=headPart.Position end
         local aimPart=headPart or root
         headLabel=headLabel or (cfg.combat.headPriority and "Body fallback" or "Upper body")
         local acquireScreen,onScreen=Camera:WorldToViewportPoint(aimPoint)
@@ -4722,6 +4726,7 @@ function hub:healthCheck()
     self.health.projectilePoolActiveScan=true
     self.health.matureAimCalibration=true
     self.health.motionSafeOvershoot=true
+    self.health.namedHeadCentre=true
     self.health.uniqueProjectileCalibration=true
     self.health.projectilePoolSafe=true
     self.health.weaponSpecificBallistics=true
