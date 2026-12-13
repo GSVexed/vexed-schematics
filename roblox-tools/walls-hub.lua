@@ -1,7 +1,9 @@
--- Vexed Walls Hub stable loader (v4.1.55 final-polish primary + verified recovery chain).
+-- Vexed Walls Hub stable loader (v4.1.56 freecam-recovery primary + verified recovery chain).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="4.1.56",commit="d1c2296873651688e53bb7325c5557f75489b741",path="roblox-tools/walls-hub-v4.1.56.lua",bytes=200009,health=true,markers={'local VERSION = "4.1.56"',"Vexed Walls Hub 4.1.56","self.health.potassiumRegisterSafe=true","self.health.namespaceRegisterReduction=true","self.health.freecamSnapshotSafe=true","self.health.freecamHandoffSafe=true","freecamRestore.wasFirstPerson","Never overwrite the original entry snapshot","self.health.nativeAimSync=true","self.health.bowHeadAnchor=true","self.health.boundedProjectileLead=true","resolveExecutorFunction","cfg.settingsRevision=21"}},
+
  {version="4.1.55",commit="dd36dfb2b68d6790f4d0a0c090a986722c4f9b29",path="roblox-tools/walls-hub-v4.1.55.lua",bytes=197204,health=true,markers={'local VERSION = "4.1.55"',"Vexed Walls Hub 4.1.55","self.health.nativeAimSync=true","self.health.bowHeadAnchor=true","self.health.boundedProjectileLead=true","self.health.projectileShotObserver=true","self.health.potassiumRegisterSafe=true","self.health.namespaceRegisterReduction=true","self.health.projectilePoolSafe=true","self.health.weaponSpecificBallistics=true","self.health.gravityConsensus=true","self.health.menuReleaseSafe=true","self.health.nativeCursorRestore=true","resolveExecutorFunction","cfg.settingsRevision=21"}},
 
  {version="4.1.54",commit="2238687e654789e1e90e5a9d12f371bf396c8f93",path="roblox-tools/walls-hub-v4.1.54.lua",bytes=194421,health=true,markers={'local VERSION = "4.1.54"',"Vexed Walls Hub 4.1.54","self.health.nativeAimSync=true","self.health.bowHeadAnchor=true","self.health.boundedProjectileLead=true","self.health.projectileShotObserver=true","self.health.potassiumRegisterSafe=true","self.health.uniqueProjectileCalibration=true","self.health.boundedWildlifeRefresh=true","resolveExecutorFunction","cfg.settingsRevision=21"}},
