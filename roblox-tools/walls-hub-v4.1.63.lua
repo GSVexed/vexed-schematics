@@ -583,6 +583,37 @@ local function cleanMountResult(result)
     return "REQUEST SENT"
 end
 
+-- Preflight the actual surface around the character before asking Walls to
+-- spawn the VIP wolf. A local probe cannot override the server's placement rule.
+local function wolfGroundReadiness(character,humanoid)
+    local root=character and character:FindFirstChild("HumanoidRootPart")
+    if not root or not root:IsA("BasePart") then return false,"CHARACTER NOT READY" end
+    if humanoid.FloorMaterial==Enum.Material.Air
+        or math.abs(root.AssemblyLinearVelocity.Y)>5 then
+        return false,"LAND ON GROUND"
+    end
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={character}
+    params.IgnoreWater=true
+    local center=root.Position
+    local offsets={Vector3.zero,root.CFrame.RightVector*2.2,-root.CFrame.RightVector*2.2,
+        root.CFrame.LookVector*2.2,-root.CFrame.LookVector*2.2}
+    local minY,maxY=math.huge,-math.huge
+    for _,offset in ipairs(offsets) do
+        local hit=Workspace:Raycast(center+offset+Vector3.new(0,2,0),Vector3.new(0,-12,0),params)
+        if not hit or hit.Normal.Y<0.86 then return false,"FIND FLAT OPEN GROUND" end
+        if hit.Instance:IsA("BasePart") and not hit.Instance.CanCollide then
+            return false,"FIND SOLID GROUND"
+        end
+        minY=math.min(minY,hit.Position.Y)
+        maxY=math.max(maxY,hit.Position.Y)
+    end
+    if maxY-minY>1.75 then return false,"FIND LEVEL GROUND" end
+    return true,"GROUND READY"
+end
+hub.wolfGroundReadiness=wolfGroundReadiness
+
 local function requestVipWolfMount()
     local t=now()
     if mountState.busy then return false,"REQUESTING..." end
@@ -604,22 +635,44 @@ local function requestVipWolfMount()
 
     mountState.busy=true
     mountState.lastAttempt=t
-    mountState.status="REQUESTING..."
+    mountState.status="CHECKING GROUND..."
     mountState.attemptId+=1
     local attemptId=mountState.attemptId
 
-    -- Never leave the UI permanently stuck on REQUESTING if InvokeServer fails to
-    -- return. A later result from a timed-out attempt is ignored after a retry.
-    task.delay(6,function()
+    -- Allow a brief landing/settling window for transient false "flat ground"
+    -- errors, but never send repeated requests or override an actual server block.
+    task.delay(7,function()
         if hub.active and mountState.busy and mountState.attemptId==attemptId then
             mountState.busy=false
             mountState.status="NO RESPONSE  •  RETRY"
         end
     end)
     task.spawn(function()
+        local ready,reason=false,"LAND ON GROUND"
+        for _=1,5 do
+            if not hub.active or mountState.attemptId~=attemptId then return end
+            local currentChar=LocalPlayer.Character
+            local currentHum=currentChar and currentChar:FindFirstChildOfClass("Humanoid")
+            if currentChar~=char or not currentHum or currentHum.Health<=0 or currentHum.SeatPart then
+                mountState.busy=false
+                mountState.status="CHARACTER CHANGED"
+                return
+            end
+            ready,reason=wolfGroundReadiness(currentChar,currentHum)
+            if ready then break end
+            if reason~="LAND ON GROUND" then break end
+            task.wait(0.20)
+        end
+        if not hub.active or mountState.attemptId~=attemptId then return end
+        if not ready then
+            mountState.busy=false
+            mountState.status=reason
+            return
+        end
+        mountState.status="REQUESTING..."
         local ok,result=pcall(function()
-            -- Dedicated no-argument Walls request. The server remains authoritative:
-            -- VIP ownership, cooldown, placement and existing-mount checks are untouched.
+            -- Keep Walls' no-argument server validation intact: this is not
+            -- an ownership/cooldown/placement bypass.
             return VipMountRemote:InvokeServer()
         end)
         if mountState.attemptId~=attemptId then return end
@@ -4496,7 +4549,7 @@ uy,mountActionButton=addAction(uf,uy,"VIP wolf mount","SUMMON",function()
 end)
 local mountStateLabel=label(uf,"",2,74,448,18,9,C.dim)
 mountStateLabel.TextXAlignment=Enum.TextXAlignment.Left
-local mountNote=label(uf,"Does not bypass VIP ownership, cooldowns, placement, or server checks.",2,96,448,18,9,C.dim)
+local mountNote=label(uf,"Checks local terrain; server still decides whether summon is allowed.",2,96,448,18,9,C.dim)
 mountNote.TextXAlignment=Enum.TextXAlignment.Left
 
 local camf=pageFrames.Camera
@@ -4770,6 +4823,7 @@ function hub:healthCheck()
     self.health.scopedAimCalibration=true
     self.health.scopedCalibrationPersistence=true
     self.health.scopedLowSensitivityProbe=true
+    self.health.wolfGroundPreflight=true
     self.health.menuStateSnapshot=true
     self.health.uiScaleConnectionSafe=true
     self.health.factionUiThrottled=true
