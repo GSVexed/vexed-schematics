@@ -4517,12 +4517,14 @@ function U.oreClassifySignals(name,tags,attributes,parentName)
     local containerOre=oreContainsAny(parent,{"orenodes","oredeposits","mineralnodes",
         "mineraldeposits","resourcedeposits","resources","miningnodes","oreveins","oreseams"})
     local explicitDrill=oreContainsAny(attr,{"isdrillabletrue","drillabletrue"})
+    local explicitSite=oreContainsAny(n,{"drillspot","drillsite","drilldeposit",
+        "oredeposit","mineraldeposit","oreseam","orevein"})
     local deposit=oreContainsAny(n,{"deposit","seam","vein","drillsite","drillspot"})
         or oreContainsAny(tag,{"drilldeposit","oredeposit","mineraldeposit",
             "drillabledeposit","oreseam","orevein"})
         or explicitDrill or (containerOre and subtype~=nil
             and oreContainsAny(parent,{"deposits","seams","veins"}))
-    if deposit and (namedOre or taggedOre or typedOre or subtype or explicitDrill) then
+    if deposit and (namedOre or taggedOre or typedOre or subtype or explicitDrill or explicitSite) then
         return "DrillDeposit",subtype or "Ore"
     end
     local node=oreContainsAny(n,{"orenode","orerock","orechunk","mineralnode",
@@ -4578,8 +4580,10 @@ local function oreSnapshot(obj)
     if not category then return nil end
     local canonical=obj
     if obj:IsA("BasePart") and parent and parent:IsA("Model") then
+        local parentTags=""
+        pcall(function() parentTags=table.concat(CollectionService:GetTags(parent),",") end)
         local parentCat,parentKind=U.oreClassifySignals(parent.Name,
-            table.concat(CollectionService:GetTags(parent),","),"",parent.Parent and parent.Parent.Name)
+            parentTags,"",parent.Parent and parent.Parent.Name)
         if parentCat==category then
             canonical=parent
             kind=parentKind~="Ore" and parentKind or kind
@@ -4655,6 +4659,16 @@ local function updateOreVisual(obj,entry)
     return h~=nil or hub.tags[obj]~=nil
 end
 
+local function waitForInitialStreaming(generation)
+    local started=now()
+    while hub.active and cfg.visuals.ores and generation==oreFinder.generation
+        and not hub.streamingGuard.fullScanCompleted
+        and now()-started<16 do
+        task.wait(0.35)
+    end
+    return hub.active and cfg.visuals.ores and generation==oreFinder.generation
+end
+
 local function scanOreWorld(generation)
     if oreFinder.activeScan then return end
     oreFinder.activeScan=true
@@ -4689,12 +4703,11 @@ function hub:setOreFinder(enabled)
     local generation=oreFinder.generation
     if enabled then
         task.spawn(function()
-            -- Prior scan may be exiting after a rapid toggle; do not steal
-            -- its activeScan flag or drop the re-enable scan.
-            for _=1,40 do
-                if not oreFinder.activeScan then break end
-                task.wait(0.05)
-            end
+            -- Wait for the join-time world scan before starting a second
+            -- broad traversal. A rapid toggle also waits for the old worker to exit.
+            if not waitForInitialStreaming(generation) then return end
+            while oreFinder.activeScan and hub.active and cfg.visuals.ores
+                and generation==oreFinder.generation do task.wait(0.08) end
             if hub.active and cfg.visuals.ores and generation==oreFinder.generation then
                 scanOreWorld(generation)
             end
@@ -4735,7 +4748,10 @@ end
 
 -- Saved enabled setting must still perform the initial scan on first load.
 if cfg.visuals.ores then
-    task.spawn(function() scanOreWorld(oreFinder.generation) end)
+    task.spawn(function()
+        local generation=oreFinder.generation
+        if waitForInitialStreaming(generation) then scanOreWorld(generation) end
+    end)
 end
 connect(Workspace.DescendantAdded,enqueueOre)
 connect(Workspace.DescendantRemoving,function(obj)
