@@ -1956,6 +1956,16 @@ local function itemIdentity(obj)
     end
     return table.concat(out," "):lower()
 end
+-- Building hammer/repair equipment uses native Walls input. Treat it as a
+-- utility, never a ranged weapon merely because shared viewmodels contain
+-- generic bullet/arrow asset names.
+local repairToolTokens={"hammer","repair","build tool","buildtool","construction","builder","upgrade tool"}
+function U.isBuildRepairObject(obj)
+    if typeof(obj)~="Instance" then return false end
+    local identity=itemIdentity(obj)
+    return U.containsAny(identity,repairToolTokens)
+        and not U.containsAny(identity,CONST.specificFirearmTokens)
+end
 function U.isThrowingSpearObject(obj)
     if typeof(obj)~="Instance" then return false end
     local identity=itemIdentity(obj)
@@ -1970,6 +1980,10 @@ local function isRangedWeaponObject(obj)
     local cached=hub.runtime.rangedEvidenceCache[obj]
     if cached and cached.expires>t then return cached.value end
     local identity=itemIdentity(obj)
+    if U.isBuildRepairObject(obj) then
+        hub.runtime.rangedEvidenceCache[obj]={value=false,expires=t+0.2}
+        return false
+    end
     -- A confirmed sniper/pistol/bow Tool can contain harmless parts such as
     -- Hammer/Blade named by the game's asset author. Never let those internal
     -- names override a strongly identified equipped ranged weapon.
@@ -2097,12 +2111,14 @@ local function equippedAimObject()
 end
 
 local nonRangedUseTokens={
+    "hammer","repair","build tool","buildtool","construction","builder","upgrade tool",
     "food","eat","edible","consume","consumable","drink","water","canteen","bottle",
     "meat","steak","berry","berries","apple","bread","fish","soup","stew","ration",
     "bandage","medkit","medicine","heal","healing","potion","antidote","torch","lantern"
 }
 local function isNonRangedUseObject(obj)
     if typeof(obj)~="Instance" then return false end
+    if U.isBuildRepairObject(obj) then return true end
     if isRangedWeaponObject(obj) then return false end
     local identity=itemIdentity(obj)
     if U.containsAny(identity,nonRangedUseTokens) then return true end
@@ -2131,8 +2147,16 @@ local function heldNonRangedUseObject()
     if cam then
         local viewmodel=cam:FindFirstChild("Viewmodel") or cam:FindFirstChild("ViewModel")
         if viewmodel then
+            if U.isBuildRepairObject(viewmodel) then return viewmodel end
             for _,child in ipairs(viewmodel:GetChildren()) do
                 if isNonRangedUseObject(child) then return child end
+                -- Hammer meshes can be nested under cosmetic folders. Only
+                -- consider named Tool/Model/Folder assets, never a firearm's
+                -- internal BasePart named Hammer.
+                for _,sub in ipairs(child:GetChildren()) do
+                    if (sub:IsA("Tool") or sub:IsA("Model") or sub:IsA("Folder"))
+                        and U.isBuildRepairObject(sub) then return sub end
+                end
             end
         end
     end
@@ -2426,6 +2450,12 @@ end)
 
 local function weaponProfile(preferred)
     local obj=preferred
+    if obj and U.isBuildRepairObject(obj) then
+        return {object=obj,name=obj.Name,kind="utility",speed=nil,
+            gravity=0,projectile=false,firearm=false,direct=false,
+            maxTime=0,trackGain=1,releaseDelay=0,calibrated=false,
+            calibrationSamples=0,gravityMeasured=false}
+    end
     if not obj then
         return {
             object=nil,name="",kind="unknown",speed=nil,gravity=0,projectile=false,firearm=false,
@@ -3855,6 +3885,7 @@ function hub.armBallisticLearning(observedAt,preferredWeapon,preferredProfile)
     if not hub.active or cfg.menuVisible or freecamActive or mouseOwnedByGameUi() then return false end
     if heldNonRangedUseObject() then return false end
     local learnWeapon=preferredWeapon or equippedAimObject() or lastAimWeapon
+    if U.isBuildRepairObject(learnWeapon) then return false end
     local learnProfile=preferredProfile or weaponProfile(learnWeapon)
     if not learnWeapon or not learnProfile or learnProfile.projectile~=true then return false end
 
@@ -5936,6 +5967,8 @@ function hub:healthCheck()
     self.health.scopedAimCalibration=true
     self.health.scopedCalibrationPersistence=true
     self.health.scopedLowSensitivityProbe=true
+    self.health.hammerRepairInputIsolation=true
+    self.health.noHammerBallisticLearning=true
     self.health.playerPriorityHighlightBudget=true
     self.health.highlightVisualRecovery=true
     self.health.coalescedWorldStreaming=true
