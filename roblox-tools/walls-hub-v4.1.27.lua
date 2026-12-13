@@ -1821,88 +1821,10 @@ local function resolveExecutorFunction(names)
 end
 local aimMouseMove,aimMouseRoute=resolveExecutorFunction({"mousemoverel","mouse_move_rel","moveMouseRelative","mouseMoveRelative"})
 
--- Walls can restore Camera.CFrame from a separate render callback/Actor after a
--- normal late BindToRenderStep write. Keep the calculated look direction as the
--- authority while RMB owns a valid target. A native camera position update is
--- preserved; only its overwritten orientation is corrected synchronously.
-local aimCameraGuard={active=false,direction=nil,up=nil,camera=nil,writes=0,overrides=0}
-local aimCameraConnection=nil
-local aimCameraWriting=false
-
-local function beginAimReleaseCommit()
-    -- Walls' bow launches on RMB release. Keep native aim-input tracking beyond InputEnded
-    -- so the deferred projectile constructor reads the same target solution
-    -- through the deferred projectile constructor without freezing Camera.CFrame.
-    local projectile=hub.aimDiagnostics and hub.aimDiagnostics.projectile==true
-    if projectile then
-        local learnWeapon=lastAimWeapon or equippedAimObject()
-        local learnProfile=weaponProfile(learnWeapon)
-        local cam=Workspace.CurrentCamera
-        ballisticLearnWindow.untilAt=now()+0.55
-        ballisticLearnWindow.origin=cam and cam.CFrame.Position or currentOrigin()
-        ballisticLearnWindow.look=cam and cam.CFrame.LookVector or Vector3.new(0,0,-1)
-        ballisticLearnWindow.kind=learnProfile and learnProfile.kind or "projectile"
-        ballisticLearnWindow.key=ballisticKey(learnWeapon,ballisticLearnWindow.kind)
-    end
-    local grace=projectile and 0.36 or 0.10
-    aimReleaseHoldUntil=math.max(aimReleaseHoldUntil,now()+grace)
-    hub.aimReleaseHoldUntil=aimReleaseHoldUntil
-end
-
+-- v4.1.27 combat aiming deliberately never owns or rewrites Camera.CFrame.
+-- Keep this no-op helper so the rest of the lifecycle can clear aim state uniformly.
 local function disableAimCameraGuard()
-    aimCameraGuard.active=false
-    aimCameraGuard.direction=nil
-    aimCameraGuard.up=nil
 end
-
-local function guardedCameraCFrame(camera)
-    if not camera or not aimCameraGuard.active or typeof(aimCameraGuard.direction)~="Vector3" then return nil end
-    local direction=aimCameraGuard.direction
-    if direction.Magnitude<=0.001 then return nil end
-    direction=direction.Unit
-    local current=camera.CFrame
-    local up=aimCameraGuard.up
-    if typeof(up)~="Vector3" or up.Magnitude<=0.001 then up=Vector3.yAxis end
-    up=up.Unit
-    if math.abs(direction:Dot(up))>0.985 then
-        up=current.UpVector
-        if math.abs(direction:Dot(up))>0.995 then up=current.RightVector end
-    end
-    return CFrame.lookAt(current.Position,current.Position+direction,up)
-end
-
-local function enforceAimCamera(camera,override)
-    if aimCameraWriting or not camera or camera~=Workspace.CurrentCamera then return false end
-    local desired=guardedCameraCFrame(camera)
-    if not desired then return false end
-    if camera.CFrame.LookVector:Dot(desired.LookVector)>0.999999 then return true end
-    aimCameraWriting=true
-    local ok=pcall(function() camera.CFrame=desired end)
-    aimCameraWriting=false
-    if ok then
-        aimCameraGuard.writes+=1
-        if override then aimCameraGuard.overrides+=1 end
-        hub.aimDiagnostics.guardWrites=aimCameraGuard.writes
-        hub.aimDiagnostics.guardOverrides=aimCameraGuard.overrides
-    end
-    return ok
-end
-
-local function attachAimCameraGuard(camera)
-    if aimCameraConnection then
-        pcall(function() aimCameraConnection:Disconnect() end)
-        aimCameraConnection=nil
-    end
-    aimCameraGuard.camera=camera
-    if not camera then return end
-    aimCameraConnection=camera:GetPropertyChangedSignal("CFrame"):Connect(function()
-        if aimCameraGuard.active and not aimCameraWriting then
-            enforceAimCamera(camera,true)
-        end
-    end)
-    hub.connections[#hub.connections+1]=aimCameraConnection
-end
-disableAimCameraGuard()
 
 local function setAimRmbHeld(value)
     aimRmbHeld=value==true
