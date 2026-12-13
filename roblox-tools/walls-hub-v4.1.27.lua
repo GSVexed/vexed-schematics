@@ -2055,7 +2055,7 @@ local function applyAimHelper(target,dt)
     aimRuntime.lastAppliedLook=nil
     aimMissSince=0
     return true
-endend
+end
 
 -- Track RMB independently of gameProcessedEvent. Walls consumes RMB in its own
 -- controller, but the helper still needs an authoritative held/released state.
@@ -2069,7 +2069,7 @@ connect(UserInputService.InputEnded,function(input)
     end
 end)
 
--- Prime on RMB begin; the late RenderStep below owns continuous camera output.
+-- Prime on RMB begin; the late RenderStep below supplies continuous native look input.
 ContextActionService:BindActionAtPriority(
     AIM_PRIME_ACTION,
     function(_,inputState,inputObject)
@@ -2252,8 +2252,8 @@ connect(LocalPlayer.CharacterRemoving,function()
     table.clear(motionCache)
 end)
 
--- Run beyond Roblox's highest reserved render priority so ordinary/custom camera
--- callbacks cannot immediately replace the helper's final orientation.
+-- Run late so the helper measures the camera position Walls actually rendered,
+-- then supplies relative mouse-look correction for the next native camera update.
 RunService:BindToRenderStep(CAMERA_RENDER_ACTION,Enum.RenderPriority.Last.Value+100,function(dt)
     if not hub.active then return end
     local currentCamera=Workspace.CurrentCamera
