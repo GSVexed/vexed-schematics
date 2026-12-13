@@ -4420,7 +4420,7 @@ RunService:BindToRenderStep(CAMERA_RENDER_ACTION,Enum.RenderPriority.Last.Value+
                     or descendantMatchesTokens(heldWeapon,{"sniper"}))
                 local mounted=U.mountedAimContext()
                 local scopedWeapon=aimRmbHeld and (isSniperHeld
-                    or (nativeFov<43 and nativeFov<cfg.camera.fovValue-7)))
+                    or (nativeFov<43 and nativeFov<cfg.camera.fovValue-7))
                 -- Respect Walls' native over-the-shoulder mount FOV too.
                 if not scopedWeapon and not mounted.active then
                     Camera.FieldOfView=cfg.camera.fovValue
