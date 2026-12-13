@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (v4.1.69 spear projectile and ally-safe targeting primary).
+-- Vexed Walls Hub stable loader (v4.1.70 targeted performance and learned spear arc primary).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="4.1.70",commit="7e07a07e92bd72586ae78539e155f6516be28cca",path="roblox-tools/walls-hub-v4.1.70.lua",bytes=234906,health=true,markers={'local VERSION = "4.1.70"',"Vexed Walls Hub 4.1.70","self.health.selectiveTargetInvalidation=true","self.health.lowerDiscoveryScanRate=true","self.health.persistedProjectileCalibration=true","self.health.cursorLifecycleRecovery=true","self.health.sniperOffscreenRetention=true","cfg.settingsRevision=21"}},
  {version="4.1.69",commit="26e271a6e27bcf50b31569def50ac60a8effda5f",path="roblox-tools/walls-hub-v4.1.69.lua",bytes=230182,health=true,markers={'local VERSION = "4.1.69"',"Vexed Walls Hub 4.1.69","self.health.throwingSpearProfile=true","self.health.spearBallisticLearning=true","self.health.explicitFactionAllies=true","self.health.cursorLifecycleRecovery=true","self.health.sniperOffscreenRetention=true","cfg.settingsRevision=21"}},
  {version="4.1.68",commit="cab364d36bd01c9f7d70b7ac445128c8c779cfe6",path="roblox-tools/walls-hub-v4.1.68.lua",bytes=226746,health=true,markers={'local VERSION = "4.1.68"',"Vexed Walls Hub 4.1.68","self.health.cursorLifecycleRecovery=true","self.health.sniperOffscreenRetention=true","self.health.sniperAdsWeaponRetention=true","cfg.settingsRevision=21"}},
  {version="4.1.67",commit="b4c21437ede5c1a0498e9664e8dbbf63681bc8a2",path="roblox-tools/walls-hub-v4.1.67.lua",bytes=224527,health=true,markers={'local VERSION = "4.1.67"',"Vexed Walls Hub 4.1.67","self.health.sniperOffscreenRetention=true","self.health.sniperAdsWeaponRetention=true","self.health.sniperHoldTrace=true","cfg.settingsRevision=21"}},
