@@ -2061,7 +2061,7 @@ connect(UserInputService.InputBegan,function(input,gp)
         return
     end
     if gp then return end
-    elseif input.KeyCode==Enum.KeyCode.Z then
+    if input.KeyCode==Enum.KeyCode.Z then
         local value=not (cfg.visuals.worldESP~=false)
         setWorldESP(value)
         for _,row in ipairs(rows) do refreshRow(row) end
