@@ -916,9 +916,20 @@ function U.explicitDead(model)
                 or ((health:IsA("NumberValue") or health:IsA("IntValue")) and health.Value>0))
             local liveFlag=model:GetAttribute("Alive")==true
                 or model:GetAttribute("IsAlive")==true
+            local notAlive=model:GetAttribute("Alive")==false
+                or model:GetAttribute("IsAlive")==false
             local explicitKill=model:GetAttribute("Dead")==true or model:GetAttribute("IsDead")==true
                 or model:GetAttribute("Eliminated")==true or model:GetAttribute("Killed")==true
-            if (positive or liveFlag) and not explicitKill then
+            for _,name in ipairs({"Dead","IsDead","Killed","Eliminated"}) do
+                local flag=model:FindFirstChild(name)
+                if flag and flag:IsA("BoolValue") and flag.Value then explicitKill=true break end
+            end
+            for _,name in ipairs({"Alive","IsAlive"}) do
+                local flag=model:FindFirstChild(name)
+                if flag and flag:IsA("BoolValue") and flag.Value==false then notAlive=true end
+                if flag and flag:IsA("BoolValue") and flag.Value==true then liveFlag=true end
+            end
+            if (liveFlag or (positive and not notAlive)) and not explicitKill then
                 hub.runtime.deadModels[model]=nil
                 hub.deathDiagnostics.recovered=(hub.deathDiagnostics.recovered or 0)+1
             end
