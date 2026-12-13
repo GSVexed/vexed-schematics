@@ -1,0 +1,155 @@
+-- Vexed Walls Hub v4.1.44 autoexec (runtime-safe polish + clean recovery chain).
+if not game:IsLoaded() then game.Loaded:Wait() end
+if game.GameId ~= 10771328092 then return end
+
+local env=type(getgenv)=="function" and getgenv() or _G
+local PRIMARY_VERSION="4.1.44"
+
+local function healthy(hub)
+    if type(hub)~="table" or hub.active~=true then return false end
+    if type(hub.healthCheck)=="function" then
+        local ok,result=pcall(hub.healthCheck,hub)
+        return ok and result==true
+    end
+    return true
+end
+
+local previous=env.VEXED_WALLS_BOOT
+if type(previous)=="table" and previous.job==game.JobId then
+    local v=tostring(previous.release or (type(previous.hub)=="table" and previous.hub.version) or "")
+    if healthy(previous.hub) and v==PRIMARY_VERSION then return end
+    if healthy(previous.hub) and type(previous.hub.unload)=="function" then
+        pcall(previous.hub.unload,previous.hub,"upgrade")
+    elseif previous.loading and type(previous.startedAt)=="number" and os.clock()-previous.startedAt<8 then
+        return
+    end
+end
+
+local state={job=game.JobId,loading=true,startedAt=os.clock(),hub=nil,release=nil,lastError=nil}
+env.VEXED_WALLS_BOOT=state
+
+local RELEASES={
+    {
+        version="4.1.44",
+        commit="08e3d67733cb2dd47d8425b67e8796eede1258f4",
+        path="roblox-tools/walls-hub-v4.1.44.lua",
+        bytes=173145,
+        markers={
+            'local VERSION = "4.1.44"',
+            "Vexed Walls Hub 4.1.44",
+            "hub._lastWeaponSeenAt",
+            "hub._viewContainerCache",
+            "NO VALID TARGET",
+            "failoverActive",
+            "self.health.aimInput",
+            "VirtualInputManager",
+            "function hub:debugAimSnapshot()",
+            "self.health.runtimeSafe=true",
+            "cfg.settingsRevision=19"
+        }
+    },
+    {
+        version="4.1.43",
+        commit="05c7b79f81cbfe4e64411a5e202d6d02f3eda5b4",
+        path="roblox-tools/walls-hub-v4.1.43.lua",
+        bytes=171275,
+        markers={
+            'local VERSION = "4.1.43"',
+            "Vexed Walls Hub 4.1.43",
+            "local CONST = {",
+            "viewContainers",
+            "viewChildren",
+            "Workspace:GetPartBoundsInRadius",
+            "params.MaxParts=360",
+            "VirtualInputManager",
+            "function hub:debugAimSnapshot()",
+            "self.health.runtimeSafe=true",
+            "cfg.settingsRevision=19"
+        }
+    },
+    {
+        version="4.1.42",
+        commit="1e3657ca5c1e87ffd0e84a0e843b6021a8d53a6d",
+        path="roblox-tools/walls-hub-v4.1.42.lua",
+        bytes=169321,
+        markers={
+            'local VERSION = "4.1.42"',
+            "Vexed Walls Hub 4.1.42",
+            "local CONST = {",
+            "Workspace:GetPartBoundsInRadius",
+            "VirtualInputManager",
+            "function hub:debugAimSnapshot()",
+            "self.health.runtimeSafe=true",
+            "cfg.settingsRevision=19"
+        }
+    },
+    {
+        version="4.1.41",
+        commit="2a3e60a18b8315f275f2008a7acab247062e60ab",
+        path="roblox-tools/walls-hub-v4.1.41.lua",
+        bytes=166131,
+        markers={
+            'local VERSION = "4.1.41"',
+            "Vexed Walls Hub 4.1.41",
+            "local CONST = {",
+            "VirtualInputManager",
+            "function hub:debugAimSnapshot()",
+            "self.health.runtimeSafe=true",
+            "cfg.settingsRevision=19"
+        }
+    },
+    {
+        version="4.1.37",
+        commit="38c8b97e6157c30c6b082090a5fa702b05d5f32c",
+        path="roblox-tools/walls-hub-v4.1.37.lua",
+        bytes=157270,
+        markers={
+            'local VERSION = "4.1.37"',
+            "Vexed Walls Hub 4.1.37",
+            "sendAimMouseDelta",
+            "responseBoost",
+            "cfg.settingsRevision=19"
+        }
+    }
+}
+
+local function fetchRelease(release)
+    local url="https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..release.commit.."/"..release.path
+    local ok,body=pcall(function() return game:HttpGet(url) end)
+    if not ok or type(body)~="string" then return nil,"fetch" end
+    if #body~=release.bytes then return nil,"bytes:"..tostring(#body) end
+    for _,marker in ipairs(release.markers) do
+        if not body:find(marker,1,true) then return nil,"marker:"..marker end
+    end
+    return body
+end
+
+for _,release in ipairs(RELEASES) do
+    local body,fetchErr=fetchRelease(release)
+    if body then
+        local chunk,compileErr=loadstring(body)
+        if chunk then
+            local ran,result=pcall(chunk)
+            if ran and healthy(result) and tostring(result.version)==release.version then
+                state.loading=false
+                state.hub=result
+                state.release=release.version
+                state.loadedAt=os.clock()
+                env.VEXED_WALLS_HUB=result
+                print("[Walls Hub] Loaded "..release.version)
+                return result
+            end
+            state.lastError="runtime:"..release.version..":"..tostring(result)
+            warn("[Walls Hub] "..release.version.." runtime/health rejected")
+        else
+            state.lastError="compile:"..release.version..":"..tostring(compileErr)
+            warn("[Walls Hub] "..release.version.." compile rejected: "..tostring(compileErr))
+        end
+    else
+        state.lastError="fetch:"..release.version..":"..tostring(fetchErr)
+        warn("[Walls Hub] "..release.version.." fetch/identity rejected: "..tostring(fetchErr))
+    end
+end
+
+state.loading=false
+warn("[Walls Hub] No verified release could be loaded")
