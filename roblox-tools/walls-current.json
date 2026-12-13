@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "gameId": 10771328092,
+  "version": "5.0.17-rc18",
+  "commit": "d08f474ce966985233b17bdac9849dd1298ffb6b",
+  "path": "roblox-tools/walls-hub-v5.0.17-rc18.lua",
+  "bytes": 377344,
+  "publishedOn": "2026-12-13",
+  "purpose": "Verified stable Walls hub, with RC17/RC12 fallback"
+}
