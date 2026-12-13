@@ -102,14 +102,17 @@ end
 -- Never infer a high-value material from the biome or a visual colour.
 function U.oreDisplayName(instanceName,kind,category,promptText)
     local function good(v)
-        local s=tostring(v or ""):gsub("_"," "):gsub("%s+"," ")
+        local s=tostring(v or ""):gsub("(%l)(%u)","%1 %2")
+            :gsub("(%a)(%d)","%1 %2"):gsub("_"," "):gsub("%s+"," ")
             :gsub("^%s+",""):gsub("%s+$","")
         local k=oreCompact(s)
         if k=="" or k=="model" or k=="meshpart" or k=="part"
             or k=="ore" or k=="deposit" or k=="oredeposit"
             or k=="drilldeposit" or k=="drillspot" or k=="drillsite"
             or k=="node" or k=="orenode" or k=="resource"
-            or k=="mine" or k=="rock" or k=="mining" then return nil end
+            or k=="mine" or k=="rock" or k=="mining"
+            or k=="mineore" or k=="rockdeposit"
+            or k=="minedeposit" or k=="mineables" then return nil end
         if #s>45 then s=s:sub(1,45) end
         return s
     end
@@ -288,7 +291,13 @@ local function oreSnapshot(obj)
     local ownerTags,ownerAttrs,ownerPrompt,ownerKind=oreSignals(canonical,true)
     local ownerCat,ownerMaterial=U.oreClassifySignals(canonical.Name,ownerTags,
         ownerAttrs,canonical.Parent and canonical.Parent.Name or "")
-    if ownerCat=="DrillDeposit" then category="DrillDeposit" end
+    -- A generic model inside an explicitly named deposit collection is a
+    -- single drill site, not a loose node, even if child rocks are mineable.
+    local parentKey=oreCompact(canonical.Parent and canonical.Parent.Name or "")
+    if ownerCat=="DrillDeposit" or parentKey=="oredeposits"
+        or parentKey=="mineraldeposits" or parentKey=="drilldeposits" then
+        category="DrillDeposit"
+    end
     if ownerMaterial and ownerMaterial~="Ore" then kind=ownerMaterial end
     if kindAttr and kind=="Ore" then kind=kindAttr end
     if ownerKind and kind=="Ore" then kind=ownerKind end
