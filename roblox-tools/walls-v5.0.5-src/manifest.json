@@ -1,0 +1,31 @@
+{
+  "version": "5.0.5-rc6",
+  "source_format": "concatenate-exact-utf8-bytes-in-order",
+  "bundle": "roblox-tools/walls-hub-v5.0.5-rc6.lua",
+  "bundle_bytes": 342525,
+  "bundle_git_blob_sha1": "808e88a571cdcc5f657bc722011b55efb1a4fe87",
+  "modules": [
+    "roblox-tools/walls-v5.0.5-src/00_bootstrap.lua",
+    "roblox-tools/walls-v5.0.5-src/10_relationships.lua",
+    "roblox-tools/walls-v5.0.5-src/20_entities.lua",
+    "roblox-tools/walls-v5.0.5-src/22_weapons_and_ballistics.lua",
+    "roblox-tools/walls-v5.0.5-src/24_target_selection.lua",
+    "roblox-tools/walls-v5.0.5-src/30_esp_and_discovery.lua",
+    "roblox-tools/walls-v5.0.5-src/35_ore_finder.lua",
+    "roblox-tools/walls-v5.0.5-src/40_compatibility.lua",
+    "roblox-tools/walls-v5.0.5-src/50_visible_aim.lua",
+    "roblox-tools/walls-v5.0.5-src/60_camera.lua",
+    "roblox-tools/walls-v5.0.5-src/70_user_interface.lua",
+    "roblox-tools/walls-v5.0.5-src/80_health_and_cleanup.lua"
+  ],
+  "rollback_version": "5.0.4-rc5",
+  "controls": {
+    "ore": "E",
+    "menu": [
+      "Backquote",
+      "RightShift"
+    ],
+    "worldESP": "Z",
+    "rightControl": "unbound"
+  }
+}
