@@ -30,7 +30,7 @@ local state={job=game.JobId,loading=true,startedAt=os.clock(),hub=nil,release=ni
 env.VEXED_WALLS_BOOT=state
 
 local RELEASES={
- {version="4.1.26",commit="5cb81d4538e18dbcee4e4d350730ea407cfddf5b",path="roblox-tools/walls-hub-v4.1.26.lua",bytes=128689,health=true,markers={'local VERSION = "4.1.26"',"Vexed Walls Hub 4.1.26","function hub:healthCheck()","learnedBallistics","rememberBallistics","CALIBRATED INTERCEPT"}},
+ {version="4.1.26",commit="5cb81d4538e18dbcee4e4d350730ea407cfddf5b",path="roblox-tools/walls-hub-v4.1.26.lua",bytes=128732,health=true,markers={'local VERSION = "4.1.26"',"Vexed Walls Hub 4.1.26","function hub:healthCheck()","learnedBallistics","rememberBallistics","CALIBRATED INTERCEPT"}},
  {version="4.1.25",commit="76feacb42cccbde5efb87b8a1cffc2b431792995",path="roblox-tools/walls-hub-v4.1.25.lua",bytes=124315,health=true,markers={'local VERSION = "4.1.25"',"Vexed Walls Hub 4.1.25","function hub:healthCheck()","beginAimReleaseCommit","SHOT COMMIT","aimReleaseHoldUntil"}},
  {version="4.1.24",commit="36279dd11a39ef5d2a2acf80bde12ba6e9ff7f3d",path="roblox-tools/walls-hub-v4.1.24.lua",bytes=122585,health=true,markers={'local VERSION = "4.1.24"',"Vexed Walls Hub 4.1.24","function hub:healthCheck()","AimStatusHUD","GetPropertyChangedSignal(\"CFrame\")","CAMERA HELD"}},
  {version="4.1.23",commit="dc2e9ecd1d44f9da9749a53bd7f6c0852df2d374",path="roblox-tools/walls-hub-v4.1.23.lua",bytes=113612,health=true,markers={'local VERSION = "4.1.23"',"Vexed Walls Hub 4.1.23","function hub:healthCheck()","PredictedAimPoint","Enum.RenderPriority.Last.Value+100","CFRAME+INPUT"}},
