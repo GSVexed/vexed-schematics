@@ -1,4 +1,4 @@
--- Vexed Walls Hub 4.1.41 - live aim recovery, nested health, and target dedupe polish.
+-- Vexed Walls Hub 4.1.41 - Potassium-runtime-safe architecture, universal aim recovery, and full hub polish.
 -- Scope: Walls by Hook Inc (universe 10771328092).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
@@ -22,6 +22,41 @@ local ContextActionService = game:GetService("ContextActionService")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
+
+local CONST = {
+    relationAttrs={"FactionId","FactionID","Faction","SquadId","SquadID","PartyId","PartyID","ClanId","ClanID","Clan","TribeId","TribeID","Tribe"},
+    knownZombieTokens={
+        "zombie","cavezombie","zombiearcher","zombiebloom","zombiebrute","zombiechief","zombiecustodian",
+        "zombieforeman","zombieharbourmaster","zombielode","zombielunger","zombiematron","zombiemire",
+        "zombiepatient","zombierunner","zombiespear","zombiespecimen","zombiespitter","zombiesunken",
+        "zombiethawed","zombiethunderhead","zombiewalker"
+    },
+    bossTokens={"lamplighter","frozendeer","frozen deer","colossus","collosus","boss"},
+    eliteTokens={"brute","chief","matron","harbourmaster","foreman","thunderhead","specimen","spitter","archer"},
+    wildlifeNameTokens={
+        "horse","deer","bull","cow","boar","pig","wolf","bear","elk","moose","goat","sheep",
+        "rabbit","hare","chicken","fox","bison","buffalo","stag","doe","buck","ram"
+    },
+    directIdAttrs={"Id","ID","EntityId","EntityID","AnimalId","AnimalID","NetworkId","NetworkID"},
+    deathStateTokens={dead=true,died=true,death=true,killed=true,defeated=true,eliminated=true,destroyed=true},
+    idAttrs={"Id","ID","EntityId","EntityID","AnimalId","AnimalID","NetworkId","NetworkID"},
+    speciesAttrs={"Species","species","AnimalSpecies","EntitySpecies","MobSpecies","NPCSpecies","AnimalType","MobType","NPCType"},
+    displayAttrNames={"DisplayName","displayName","SpeciesName","speciesName","AnimalName","animalName","CommonName","commonName","Title","title","Label","label","TargetName","targetName"},
+    headStrongNames={"Head","Skull","Face","Muzzle","Snout","Cranium"},
+    headNameTokens={"head","skull","face","muzzle","snout","cranium","brow"},
+    headRejectTokens={"horn","antler","ear","eye","tooth","teeth","hair","mane","hat","accessory","tail","hoof","foot","leg"},
+    bowWeaponTokens={"bow","crossbow","longbow","blowgun"},
+    bowViewmodelTokens={"arrow","bowstring","bow string","nock","nocked","drawstring","draw string"},
+    gunWeaponTokens={"rifle","pistol","gun","shotgun","revolver","carbine","musket","smg","flintlock","flint lock"},
+    specificFirearmTokens={"flintlock","flint lock","pistol","rifle","shotgun","revolver","carbine","musket","smg"},
+    obviousMeleeTokens={"spear","javelin","throwingknife","throwing knife","sword","axe","hatchet","hammer","mace","pickaxe","club"},
+    launchPointNames={"Muzzle","MuzzleAttachment","MuzzlePoint","FirePoint","FireAttachment","ShootPoint","ShotOrigin","ProjectileOrigin","ArrowOrigin","BarrelEnd","BarrelTip","Tip"},
+    launchPointTokens={"muzzle","firepoint","fireattachment","shootpoint","shotorigin","projectileorigin","arroworigin","barrelend","barreltip"},
+    speedAttrs={"ProjectileSpeed","ProjectileVelocity","BulletSpeed","ArrowSpeed","MuzzleVelocity","Velocity","Speed"},
+    gravityAttrs={"ProjectileGravity","Gravity","DropGravity","BulletGravity","ArrowGravity"},
+    openedStateAttrs={"Opened","IsOpened","Open","IsOpen","Looted","IsLooted","Claimed","IsClaimed","Empty","IsEmpty","Depleted","IsDepleted"},
+    unopenedStateAttrs={"Closed","IsClosed","Sealed","IsSealed","Full","IsFull","Unopened","IsUnopened"},
+}
 
 local hub = {
     active = true,
@@ -403,16 +438,15 @@ local function clampNumber(v, lo, hi, fallback)
 end
 
 -- ---------- relationship / faction safety ----------
-local relationAttrs = {"FactionId","FactionID","Faction","SquadId","SquadID","PartyId","PartyID","ClanId","ClanID","Clan","TribeId","TribeID","Tribe"}
 local function relationValue(player)
     if not player then return nil end
-    for _,name in ipairs(relationAttrs) do
+    for _,name in ipairs(CONST.relationAttrs) do
         local value = player:GetAttribute(name)
         if value ~= nil and value ~= "" and value ~= 0 then return name, tostring(value) end
     end
     local character = player.Character
     if character then
-        for _,name in ipairs(relationAttrs) do
+        for _,name in ipairs(CONST.relationAttrs) do
             local value = character:GetAttribute(name)
             if value ~= nil and value ~= "" and value ~= 0 then return name, tostring(value) end
         end
@@ -681,18 +715,6 @@ connect(UserInputService.InputBegan,function(input,gp)
 end)
 
 -- ---------- entity classification ----------
-local knownZombieTokens = {
-    "zombie","cavezombie","zombiearcher","zombiebloom","zombiebrute","zombiechief","zombiecustodian",
-    "zombieforeman","zombieharbourmaster","zombielode","zombielunger","zombiematron","zombiemire",
-    "zombiepatient","zombierunner","zombiespear","zombiespecimen","zombiespitter","zombiesunken",
-    "zombiethawed","zombiethunderhead","zombiewalker"
-}
-local bossTokens = {"lamplighter","frozendeer","frozen deer","colossus","collosus","boss"}
-local eliteTokens = {"brute","chief","matron","harbourmaster","foreman","thunderhead","specimen","spitter","archer"}
-local wildlifeNameTokens = {
-    "horse","deer","bull","cow","boar","pig","wolf","bear","elk","moose","goat","sheep",
-    "rabbit","hare","chicken","fox","bison","buffalo","stag","doe","buck","ram","boar"
-}
 local function containsAny(text, list)
     text = tostring(text or ""):lower()
     for _,token in ipairs(list) do if text:find(token,1,true) then return true end end
@@ -753,10 +775,9 @@ local function getHealthObject(model)
         if v and (v:IsA("NumberValue") or v:IsA("IntValue")) then return v end
     end
 end
-local directIdAttrs={"Id","ID","EntityId","EntityID","AnimalId","AnimalID","NetworkId","NetworkID"}
 local function directEntityId(model)
     if not model then return nil end
-    for _,name in ipairs(directIdAttrs) do
+    for _,name in ipairs(CONST.directIdAttrs) do
         local v=model:GetAttribute(name)
         if type(v)=="number" or type(v)=="string" then return tostring(v) end
         local child=model:FindFirstChild(name)
@@ -783,7 +804,6 @@ local function creatureEntityId(model)
         if scanned>=180 then break end
     end
 end
-local deathStateTokens={dead=true,died=true,death=true,killed=true,defeated=true,eliminated=true,destroyed=true}
 local function explicitDead(model)
     if not model or not model.Parent then return true end
     local entityId=creatureEntityId(model)
@@ -801,9 +821,9 @@ local function explicitDead(model)
     end
     for _,name in ipairs({"State","Status","LifeState","EntityState"}) do
         local value=model:GetAttribute(name)
-        if type(value)=="string" and deathStateTokens[value:lower()] then return true end
+        if type(value)=="string" and CONST.deathStateTokens[value:lower()] then return true end
         local child=model:FindFirstChild(name)
-        if child and child:IsA("StringValue") and deathStateTokens[tostring(child.Value):lower()] then return true end
+        if child and child:IsA("StringValue") and CONST.deathStateTokens[tostring(child.Value):lower()] then return true end
     end
 
     local h = getHealthObject(model)
@@ -825,8 +845,6 @@ local function playerFromCharacter(model)
     if not model then return nil end
     return Players:GetPlayerFromCharacter(model)
 end
-local idAttrs={"Id","ID","EntityId","EntityID","AnimalId","AnimalID","NetworkId","NetworkID"}
-local speciesAttrs={"Species","species","AnimalSpecies","EntitySpecies","MobSpecies","NPCSpecies","AnimalType","MobType","NPCType"}
 local function scalarChild(model,names)
     for _,name in ipairs(names) do
         local child=model:FindFirstChild(name)
@@ -834,11 +852,11 @@ local function scalarChild(model,names)
     end
 end
 local function modelEntityId(model)
-    for _,name in ipairs(idAttrs) do
+    for _,name in ipairs(CONST.idAttrs) do
         local v=model:GetAttribute(name)
         if type(v)=="number" or type(v)=="string" then return tostring(v) end
     end
-    local child=scalarChild(model,idAttrs)
+    local child=scalarChild(model,CONST.idAttrs)
     if child~=nil then return tostring(child) end
     if tostring(model.Name):match("^%d+$") then return tostring(model.Name) end
 end
@@ -846,11 +864,11 @@ local function modelSpecies(model)
     local node=model
     for _=1,4 do
         if not node or node==Workspace then break end
-        for _,name in ipairs(speciesAttrs) do
+        for _,name in ipairs(CONST.speciesAttrs) do
             local v=node:GetAttribute(name)
             if type(v)=="string" and v~="" then return v:lower() end
         end
-        local child=scalarChild(node,speciesAttrs)
+        local child=scalarChild(node,CONST.speciesAttrs)
         if type(child)=="string" and child~="" then return child:lower() end
         local id=modelEntityId(node)
         if id and hub.wildlifeSpeciesById[id] then return hub.wildlifeSpeciesById[id] end
@@ -876,24 +894,24 @@ local function classifyModel(model)
     local tags = ""
     pcall(function() tags = table.concat(CollectionService:GetTags(model), " "):lower() end)
     local identity=n.." "..species.." "..tags
-    if bossAttr or containsAny(identity, bossTokens) or tags:find("boss",1,true) then return "Boss" end
-    if identity:find("zombie",1,true) or containsAny(identity, knownZombieTokens) then
-        return containsAny(identity, eliteTokens) and "Elite" or "Mob"
+    if bossAttr or containsAny(identity, CONST.bossTokens) or tags:find("boss",1,true) then return "Boss" end
+    if identity:find("zombie",1,true) or containsAny(identity, CONST.knownZombieTokens) then
+        return containsAny(identity, CONST.eliteTokens) and "Elite" or "Mob"
     end
-    if species~="" then return containsAny(identity,eliteTokens) and "Elite" or "Mob" end
+    if species~="" then return containsAny(identity,CONST.eliteTokens) and "Elite" or "Mob" end
     -- Some ordinary wildlife (notably horses) can stream before Walls attaches
     -- species metadata. A conservative name + creature-rig fallback keeps them
     -- targetable without classifying arbitrary scenery/models as mobs.
-    if containsAny(identity,wildlifeNameTokens) and hasCreatureRig(model) then return "Mob" end
+    if containsAny(identity,CONST.wildlifeNameTokens) and hasCreatureRig(model) then return "Mob" end
     if hostileAttr == true and (getHealthObject(model) or npcAttr) then return "Mob" end
     if (tags:find("hostile",1,true) or tags:find("enemy",1,true) or tags:find("animal",1,true)
         or tags:find("wildlife",1,true) or tags:find("npc",1,true) or tags:find("creature",1,true))
         and (getHealthObject(model) or npcAttr) then return "Mob" end
-    if npcAttr == true then return containsAny(identity, eliteTokens) and "Elite" or "Mob" end
+    if npcAttr == true then return containsAny(identity, CONST.eliteTokens) and "Elite" or "Mob" end
     -- Numeric/server wildlife can already be present when the hub starts, after the
     -- one-shot AnimalEvent that named it. A strongly shaped animated creature rig
     -- is therefore valid PvE evidence even when species metadata is no longer replayed.
-    if strongCreatureRig(model) then return containsAny(identity,eliteTokens) and "Elite" or "Mob" end
+    if strongCreatureRig(model) then return containsAny(identity,CONST.eliteTokens) and "Elite" or "Mob" end
     return nil
 end
 hub.classifyModel = classifyModel
@@ -904,8 +922,8 @@ local function potentialNPC(model)
     if liveCamera and model:IsDescendantOf(liveCamera) then return false end
     if Players:GetPlayerFromCharacter(model) or ownedCreature(model) then return false end
     local n=model.Name:lower()
-    if containsAny(n,knownZombieTokens) or containsAny(n,bossTokens) then return true end
-    if containsAny(n,wildlifeNameTokens) and hasCreatureRig(model) then return true end
+    if containsAny(n,CONST.knownZombieTokens) or containsAny(n,CONST.bossTokens) then return true end
+    if containsAny(n,CONST.wildlifeNameTokens) and hasCreatureRig(model) then return true end
     if model:FindFirstChildOfClass("Humanoid") or model:FindFirstChildOfClass("AnimationController") then return true end
     local id=modelEntityId(model)
     if id and hub.wildlifeSpeciesById[id] then return true end
@@ -1004,7 +1022,6 @@ end)
 -- EliteBull/ZombieSpear. Pinned Billboard labels are strongest, followed by
 -- explicit metadata/species, then a cleaned internal fallback.
 local displayNames=setmetatable({}, {__mode="k"})
-local displayAttrNames={"DisplayName","displayName","SpeciesName","speciesName","AnimalName","animalName","CommonName","commonName","Title","title","Label","label","TargetName","targetName"}
 local function cleanDisplayText(value)
     if type(value)~="string" then return nil end
     local s=value:gsub("^%s+",""):gsub("%s+$","")
@@ -1024,7 +1041,7 @@ local function explicitDisplayName(model)
     local node=model
     for _=1,3 do
         if not node or node==Workspace then break end
-        for _,name in ipairs(displayAttrNames) do
+        for _,name in ipairs(CONST.displayAttrNames) do
             local v=cleanDisplayText(node:GetAttribute(name))
             if v then return v end
             local child=node:FindFirstChild(name)
@@ -1128,7 +1145,7 @@ local function creatureRigModels(model)
             local low=node.Name:lower()
             local id=modelEntityId(node)
             local species=modelSpecies(node)
-            if id or species or containsAny(low,knownZombieTokens) or containsAny(low,wildlifeNameTokens)
+            if id or species or containsAny(low,CONST.knownZombieTokens) or containsAny(low,CONST.wildlifeNameTokens)
                 or strongCreatureRig(node) then
                 add(node,false)
             end
@@ -1152,16 +1169,13 @@ local function getRoot(model)
         if any then return any end
     end
 end
-local headStrongNames={"Head","Skull","Face","Muzzle","Snout","Cranium"}
-local headNameTokens={"head","skull","face","muzzle","snout","cranium","brow"}
-local headRejectTokens={"horn","antler","ear","eye","tooth","teeth","hair","mane","hat","accessory","tail","hoof","foot","leg"}
 local function partUsable(part)
     if not part or not part:IsA("BasePart") or part.Transparency>=1 or part.Size.Magnitude<=0.08 then return false end
     if part:FindFirstAncestorOfClass("Tool") or part:FindFirstAncestorOfClass("Accessory") then return false end
     return true
 end
 local function namedHeadPart(model)
-    for _,name in ipairs(headStrongNames) do
+    for _,name in ipairs(CONST.headStrongNames) do
         local part=model:FindFirstChild(name,true)
         if partUsable(part) then return part,name end
     end
@@ -1169,8 +1183,8 @@ local function namedHeadPart(model)
     for _,d in ipairs(model:GetDescendants()) do
         if partUsable(d) then
             local low=d.Name:lower()
-            local rejected=containsAny(low,headRejectTokens)
-            if not rejected and containsAny(low,headNameTokens) then
+            local rejected=containsAny(low,CONST.headRejectTokens)
+            if not rejected and containsAny(low,CONST.headNameTokens) then
                 local score=100
                 if low=="head" then score=1000
                 elseif low:find("skull",1,true) then score=900
@@ -1192,7 +1206,7 @@ local function inferredHeadPart(model)
     for _,p in ipairs(model:GetDescendants()) do
         if partUsable(p) and p~=root then
             local low=p.Name:lower()
-            if not containsAny(low,headRejectTokens) then
+            if not containsAny(low,CONST.headRejectTokens) then
                 local lp=rootCF:PointToObjectSpace(p.Position)
                 -- Roblox forward is -Z. Favor forward + upper anatomy, while
                 -- penalizing tiny decorative pieces and obvious extremities.
@@ -1361,13 +1375,8 @@ local function currentOrigin()
     return Camera and Camera.CFrame.Position or (root and root.Position)
 end
 
-local bowWeaponTokens={"bow","crossbow","longbow","blowgun"}
 -- Walls' equipped bow wrapper is often generically named. These are the stable
 -- descendant clues exposed by the first-person viewmodel while a bow is drawn.
-local bowViewmodelTokens={"arrow","bowstring","bow string","nock","nocked","drawstring","draw string"}
-local gunWeaponTokens={"rifle","pistol","gun","shotgun","revolver","carbine","musket","smg","flintlock","flint lock"}
-local specificFirearmTokens={"flintlock","flint lock","pistol","rifle","shotgun","revolver","carbine","musket","smg"}
-local obviousMeleeTokens={"spear","javelin","throwingknife","throwing knife","sword","axe","hatchet","hammer","mace","pickaxe","club"}
 local function objectMatchesTokens(obj,tokens)
     if typeof(obj)~="Instance" then return false end
     local n=obj.Name:lower()
@@ -1395,10 +1404,10 @@ end
 local function isRangedWeaponObject(obj)
     if typeof(obj)~="Instance" then return false end
     local identity=itemIdentity(obj)
-    if containsAny(identity,obviousMeleeTokens) or descendantMatchesTokens(obj,obviousMeleeTokens) then return false end
-    if containsAny(identity,bowWeaponTokens) or containsAny(identity,gunWeaponTokens)
-        or descendantMatchesTokens(obj,bowWeaponTokens) or descendantMatchesTokens(obj,bowViewmodelTokens)
-        or descendantMatchesTokens(obj,gunWeaponTokens) then return true end
+    if containsAny(identity,CONST.obviousMeleeTokens) or descendantMatchesTokens(obj,CONST.obviousMeleeTokens) then return false end
+    if containsAny(identity,CONST.bowWeaponTokens) or containsAny(identity,CONST.gunWeaponTokens)
+        or descendantMatchesTokens(obj,CONST.bowWeaponTokens) or descendantMatchesTokens(obj,CONST.bowViewmodelTokens)
+        or descendantMatchesTokens(obj,CONST.gunWeaponTokens) then return true end
     for _,name in ipairs({"IsRanged","Ranged"}) do if obj:GetAttribute(name)==true then return true end end
     for _,name in ipairs({"ProjectileSpeed","ProjectileVelocity","BulletSpeed","ArrowSpeed","MuzzleVelocity"}) do
         local v=obj:GetAttribute(name)
@@ -1419,8 +1428,8 @@ local function equippedAimObject()
     -- architecture. Accept ranged-looking character wrappers at any shallow depth.
     for _,child in ipairs(char:GetChildren()) do
         if (child:IsA("Model") or child:IsA("Folder"))
-            and (isRangedWeaponObject(child) or descendantMatchesTokens(child,bowWeaponTokens)
-                or descendantMatchesTokens(child,gunWeaponTokens)) then
+            and (isRangedWeaponObject(child) or descendantMatchesTokens(child,CONST.bowWeaponTokens)
+                or descendantMatchesTokens(child,CONST.gunWeaponTokens)) then
             return child
         end
     end
@@ -1431,18 +1440,18 @@ local function equippedAimObject()
     if cam then
         for _,child in ipairs(cam:GetChildren()) do
             if (child:IsA("Model") or child:IsA("Folder"))
-                and (isRangedWeaponObject(child) or descendantMatchesTokens(child,bowWeaponTokens)
-                    or descendantMatchesTokens(child,bowViewmodelTokens)
-                    or descendantMatchesTokens(child,gunWeaponTokens)) then
+                and (isRangedWeaponObject(child) or descendantMatchesTokens(child,CONST.bowWeaponTokens)
+                    or descendantMatchesTokens(child,CONST.bowViewmodelTokens)
+                    or descendantMatchesTokens(child,CONST.gunWeaponTokens)) then
                 return child
             end
         end
         for _,d in ipairs(cam:GetDescendants()) do
             if (d:IsA("Model") or d:IsA("Folder"))
-                and (isRangedWeaponObject(d) or objectMatchesTokens(d,bowWeaponTokens)
-                    or objectMatchesTokens(d,bowViewmodelTokens)
-                    or descendantMatchesTokens(d,bowViewmodelTokens)
-                    or objectMatchesTokens(d,gunWeaponTokens)) then
+                and (isRangedWeaponObject(d) or objectMatchesTokens(d,CONST.bowWeaponTokens)
+                    or objectMatchesTokens(d,CONST.bowViewmodelTokens)
+                    or descendantMatchesTokens(d,CONST.bowViewmodelTokens)
+                    or objectMatchesTokens(d,CONST.gunWeaponTokens)) then
                 return d
             end
         end
@@ -1455,11 +1464,9 @@ end
 local function isObviousMelee(obj)
     if typeof(obj)~="Instance" then return false end
     local identity=itemIdentity(obj)
-    return containsAny(identity,obviousMeleeTokens) or descendantMatchesTokens(obj,obviousMeleeTokens)
+    return containsAny(identity,CONST.obviousMeleeTokens) or descendantMatchesTokens(obj,CONST.obviousMeleeTokens)
 end
 
-local launchPointNames={"Muzzle","MuzzleAttachment","MuzzlePoint","FirePoint","FireAttachment","ShootPoint","ShotOrigin","ProjectileOrigin","ArrowOrigin","BarrelEnd","BarrelTip","Tip"}
-local launchPointTokens={"muzzle","firepoint","fireattachment","shootpoint","shotorigin","projectileorigin","arroworigin","barrelend","barreltip"}
 local function worldPositionOf(obj)
     if not obj then return nil end
     if obj:IsA("Attachment") then return obj.WorldPosition end
@@ -1468,7 +1475,7 @@ local function worldPositionOf(obj)
 end
 local function projectileLaunchOrigin(obj)
     if typeof(obj)~="Instance" then return nil,nil end
-    for _,name in ipairs(launchPointNames) do
+    for _,name in ipairs(CONST.launchPointNames) do
         local found=obj:FindFirstChild(name,true)
         local point=worldPositionOf(found)
         if point then return point,found end
@@ -1477,7 +1484,7 @@ local function projectileLaunchOrigin(obj)
     for _,d in ipairs(obj:GetDescendants()) do
         if d:IsA("Attachment") or d:IsA("BasePart") then
             local low=d.Name:lower()
-            local score=containsAny(low,launchPointTokens) and 100 or 0
+            local score=containsAny(low,CONST.launchPointTokens) and 100 or 0
             if d:IsA("Attachment") then score+=12 end
             if low=="muzzle" or low=="firepoint" or low=="shootpoint" then score+=50 end
             if score>0 and (not bestScore or score>bestScore) then best,bestScore=d,score end
@@ -1486,8 +1493,6 @@ local function projectileLaunchOrigin(obj)
     return worldPositionOf(best),best
 end
 
-local speedAttrs={"ProjectileSpeed","ProjectileVelocity","BulletSpeed","ArrowSpeed","MuzzleVelocity","Velocity","Speed"}
-local gravityAttrs={"ProjectileGravity","Gravity","DropGravity","BulletGravity","ArrowGravity"}
 local function numberFromObject(obj,names)
     local cursor=obj
     for _=1,3 do
@@ -1613,15 +1618,15 @@ local function weaponProfile(preferred)
     if cached and cached.expires>t and (obj.Parent or hub.aimReleaseCommit==true) then return cached.profile end
     local name=obj.Name
     local low=itemIdentity(obj)
-    local speed=numberFromObject(obj,speedAttrs)
-    local gravity=numberFromObject(obj,gravityAttrs)
-    local explicitFirearm=containsAny(low,specificFirearmTokens) or descendantMatchesTokens(obj,specificFirearmTokens)
+    local speed=numberFromObject(obj,CONST.speedAttrs)
+    local gravity=numberFromObject(obj,CONST.gravityAttrs)
+    local explicitFirearm=containsAny(low,CONST.specificFirearmTokens) or descendantMatchesTokens(obj,CONST.specificFirearmTokens)
     local isCrossbow=not explicitFirearm and (low:find("crossbow",1,true)~=nil or descendantMatchesTokens(obj,{"crossbow"}))
     local isLongbow=not explicitFirearm and (low:find("longbow",1,true)~=nil or descendantMatchesTokens(obj,{"longbow"}))
     local isBow=(not explicitFirearm) and (not isCrossbow) and (not isLongbow)
-        and (containsAny(low,bowWeaponTokens) or descendantMatchesTokens(obj,bowWeaponTokens)
-            or containsAny(low,bowViewmodelTokens) or descendantMatchesTokens(obj,bowViewmodelTokens))
-    local firearm=explicitFirearm or ((not isBow) and (containsAny(low,gunWeaponTokens) or descendantMatchesTokens(obj,gunWeaponTokens)))
+        and (containsAny(low,CONST.bowWeaponTokens) or descendantMatchesTokens(obj,CONST.bowWeaponTokens)
+            or containsAny(low,CONST.bowViewmodelTokens) or descendantMatchesTokens(obj,CONST.bowViewmodelTokens))
+    local firearm=explicitFirearm or ((not isBow) and (containsAny(low,CONST.gunWeaponTokens) or descendantMatchesTokens(obj,CONST.gunWeaponTokens)))
     local kind="unknown"
     if firearm then kind="firearm"
     elseif isCrossbow then kind="crossbow"
@@ -2192,8 +2197,6 @@ local function isAirdrop(obj)
     return false
 end
 local airdropStateCache=setmetatable({}, {__mode="k"})
-local openedStateAttrs={"Opened","IsOpened","Open","IsOpen","Looted","IsLooted","Claimed","IsClaimed","Empty","IsEmpty","Depleted","IsDepleted"}
-local unopenedStateAttrs={"Closed","IsClosed","Sealed","IsSealed","Full","IsFull","Unopened","IsUnopened"}
 local function stateWord(value)
     if type(value)~="string" then return nil end
     local s=value:lower()
@@ -2211,11 +2214,11 @@ local function computeAirdropState(obj)
         local low=node.Name:lower():gsub("[%s_%-]","")
         if low=="crateempty" or low=="emptycrate" or low=="openedcrate" or low=="opencrate"
             or low=="lootedcrate" or low=="depletedcrate" then opened=true end
-        for _,name in ipairs(openedStateAttrs) do
+        for _,name in ipairs(CONST.openedStateAttrs) do
             local v=node:GetAttribute(name)
             if v==true or stateWord(v)=="OPENED" then opened=true end
         end
-        for _,name in ipairs(unopenedStateAttrs) do
+        for _,name in ipairs(CONST.unopenedStateAttrs) do
             local v=node:GetAttribute(name)
             if v==true or stateWord(v)=="UNOPENED" then unopened=true end
         end
@@ -2509,15 +2512,24 @@ local function sendAimMouseDelta(dx,dy,preferFallback)
     local function absolute()
         if not aimMouseAbs then return false end
         local current=UserInputService:GetMouseLocation()
-        local ok=pcall(aimMouseAbs,current.X+dx,current.Y+dy)
-        return ok
+        return pcall(aimMouseAbs,current.X+dx,current.Y+dy)
     end
-    if preferFallback and absolute() then return true,aimMouseAbsRoute end
+    local function virtual()
+        local ok,vim=pcall(function() return game:GetService("VirtualInputManager") end)
+        if not ok or not vim then return false end
+        local current=UserInputService:GetMouseLocation()
+        return pcall(function() vim:SendMouseMoveEvent(current.X+dx,current.Y+dy,game) end)
+    end
+    if preferFallback then
+        if absolute() then return true,aimMouseAbsRoute end
+        if virtual() then return true,"VirtualInputManager" end
+    end
     if aimMouseMove then
         local ok=pcall(aimMouseMove,dx,dy)
         if ok then return true,aimMouseRoute end
     end
     if absolute() then return true,aimMouseAbsRoute end
+    if virtual() then return true,"VirtualInputManager" end
     return false,"no route"
 end
 
@@ -2782,7 +2794,7 @@ local function applyAimHelper(target,dt)
     -- Response is fully automatic. Measured mouse response and current error
     -- choose the correction; saved/manual aim-strength values are ignored.
     if moveX~=0 or moveY~=0 then
-        local moved,route=sendAimMouseDelta(moveX,moveY,aimInputServo.stalledFrames>=9)
+        local moved,route=sendAimMouseDelta(moveX,moveY,aimInputServo.stalledFrames>=6)
         hub.aimInputRoute=route or hub.aimInputRoute
         if not moved then
             hub.aimDiagnostics.reason=route=="not focused" and "ROBLOX NOT FOCUSED" or "INPUT FAILED"
@@ -3819,6 +3831,7 @@ end
 buildUi()
 hub.health.camera=true
 function hub:healthCheck()
+    self.health.runtimeSafe=true
     return self.active==true
         and type(self.health)=="table"
         and self.health.gui==true
