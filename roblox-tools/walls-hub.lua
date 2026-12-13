@@ -1,22 +1,19 @@
--- Vexed Walls Hub stable loader (v4.1.16).
+-- Vexed Walls Hub stable loader (v4.1.17 primary, v4.1.16 fallback).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
-local SOURCE_COMMIT="9023aec9bb675d90a343493ece7460b9fd2ecf58"
-local URL="https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..SOURCE_COMMIT.."/roblox-tools/walls-hub-v4.1.16.lua"
-local ok,body
-for attempt=1,3 do
- ok,body=pcall(function() return game:HttpGet(URL) end)
- if ok and type(body)=="string" and #body==84325 and body:find('local VERSION = "4.1.16"',1,true) then break end
- if attempt<3 then task.wait(0.35*attempt) end
+local PRIMARY={version="4.1.17",commit="cc2f7658bb9f3f5db154f5e038387a86afaa53bc",path="roblox-tools/walls-hub-v4.1.17.lua",bytes=90602,markers={'local VERSION = "4.1.17"',"Vexed Walls Hub 4.1.17","function hub:healthCheck()"}}
+local FALLBACK={version="4.1.16",commit="9023aec9bb675d90a343493ece7460b9fd2ecf58",path="roblox-tools/walls-hub-v4.1.16.lua",bytes=84325,markers={'local VERSION = "4.1.16"',"Vexed Walls Hub 4.1.16"}}
+local function run(spec,health)
+ local url="https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..spec.commit.."/"..spec.path
+ local ok,body=pcall(function() return game:HttpGet(url) end)
+ if not ok or type(body)~="string" or #body~=spec.bytes then return nil,"fetch/size" end
+ for _,m in ipairs(spec.markers) do if not body:find(m,1,true) then return nil,"identity" end end
+ local chunk,err=loadstring(body); if not chunk then return nil,"compile: "..tostring(err) end
+ local ran,result=pcall(chunk); if not ran or type(result)~="table" or result.active~=true then return nil,"runtime: "..tostring(result) end
+ if health and (type(result.healthCheck)~="function" or not result:healthCheck()) then return nil,"health" end
+ return result
 end
-if not ok or type(body)~="string" or #body~=84325
- or not body:find('local VERSION = "4.1.16"',1,true)
- or not body:find("Vexed Walls Hub 4.1.16",1,true)
- or not body:find("creatureDisplayName",1,true)
- or not body:find("WORLD CATEGORIES",1,true)
- or not body:find("ResponsiveScale",1,true)
- or not body:find("AirdropOpened",1,true)
-then error("[Walls Hub] v4.1.16 source identity check failed") end
-local chunk,err=loadstring(body)
-if not chunk then error("[Walls Hub] v4.1.16 compile failed: "..tostring(err)) end
-return chunk()
+local result,err=run(PRIMARY,true)
+if result then return result end
+warn("[Walls Hub] Stable primary rejected; using v4.1.16 fallback: "..tostring(err))
+return (run(FALLBACK,false))
