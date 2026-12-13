@@ -2414,7 +2414,7 @@ function hub:debugAimSnapshot()
             root=root and root.Name or "none",
             head=headLabel or "none",
             hasHead=head~=nil,
-            U.alive=U.alive(entry.model),
+            alive=U.alive(entry.model),
         }
     end
     table.sort(nearby,function(a,b) return a.distance<b.distance end)
