@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (v4.1.66 simplified scoped sniper primary).
+-- Vexed Walls Hub stable loader (v4.1.67 scoped sniper lock retention primary).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="4.1.67",commit="b4c21437ede5c1a0498e9664e8dbbf63681bc8a2",path="roblox-tools/walls-hub-v4.1.67.lua",bytes=224527,health=true,markers={'local VERSION = "4.1.67"',"Vexed Walls Hub 4.1.67","self.health.sniperOffscreenRetention=true","self.health.sniperAdsWeaponRetention=true","self.health.sniperHoldTrace=true","cfg.settingsRevision=21"}},
  {version="4.1.66",commit="1423a75db5d68870e81e2bf20b7a92a55f3ec166",path="roblox-tools/walls-hub-v4.1.66.lua",bytes=219371,health=true,markers={'local VERSION = "4.1.66"',"Vexed Walls Hub 4.1.66","self.health.sniperSingleLoop=true","self.health.sniperFovTransitionSafe=true","cfg.settingsRevision=21"}},
  {version="4.1.65",commit="353256e4e1b6c2207e8f877feb41b42f920b2c12",path="roblox-tools/walls-hub-v4.1.65.lua",bytes=218064,health=true,markers={'local VERSION = "4.1.65"',"Vexed Walls Hub 4.1.65","self.health.scopedHeadMicroTracking=true","self.health.wolfGroundRecovery=true","cfg.settingsRevision=21"}},
  {version="4.1.64",commit="093c383c90295a3a8b7e2ffa4d608988504d6aa0",path="roblox-tools/walls-hub-v4.1.64.lua",bytes=217165,health=true,markers={'local VERSION = "4.1.64"',"Vexed Walls Hub 4.1.64","self.health.wolfGroundAdvisory=true","self.health.wolfGroundRecovery=true","cfg.settingsRevision=21"}},
