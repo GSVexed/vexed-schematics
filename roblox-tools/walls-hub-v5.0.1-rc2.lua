@@ -142,6 +142,8 @@ local defaults = {
         worldESP = true,
         players = true,
         playerTags = true,
+        -- Player ESP is independent of shorter world/mob scanning distance.
+        playerRange = 15000,
         sleepingBags = true,
         hostiles = true,
         hostileTags = true,
@@ -402,6 +404,7 @@ if type(isfolder) == "function" and type(makefolder) == "function" and type(read
         cfg.visuals.worldESP=boolOr(cfg.visuals.worldESP,defaults.visuals.worldESP)
         cfg.visuals.players=boolOr(cfg.visuals.players,defaults.visuals.players)
         cfg.visuals.playerTags=boolOr(cfg.visuals.playerTags,defaults.visuals.playerTags)
+        cfg.visuals.playerRange=numOr(cfg.visuals.playerRange,defaults.visuals.playerRange,500,30000)
         cfg.visuals.sleepingBags=boolOr(cfg.visuals.sleepingBags,defaults.visuals.sleepingBags)
         cfg.visuals.hostiles=boolOr(cfg.visuals.hostiles,defaults.visuals.hostiles)
         cfg.visuals.hostileTags=boolOr(cfg.visuals.hostileTags,defaults.visuals.hostileTags)
@@ -4139,7 +4142,10 @@ local function updatePlayerVisual(player,ownRoot)
     ownRoot=ownRoot or (LocalPlayer.Character and U.getRoot(LocalPlayer.Character))
     local observer=ownRoot and ownRoot.Position
         or (Workspace.CurrentCamera and Workspace.CurrentCamera.CFrame.Position)
-    if not root or not observer or (root.Position-observer).Magnitude>cfg.visuals.maxDistance then
+    -- Apply long-range player policy separately from world/mob range. This
+    -- affects already-replicated characters only: it cannot force Roblox
+    -- to replicate a distant player model that the server has streamed out.
+    if not root or not observer or (root.Position-observer).Magnitude>cfg.visuals.playerRange then
         clearVisual(model)
         return
     end
@@ -4155,9 +4161,11 @@ local function updatePlayerVisual(player,ownRoot)
     end
     if cfg.visuals.playerTags then
         local dist=math.floor(distance+0.5)
-        local tagRange=math.min(cfg.visuals.maxDistance,900)
+        local tagRange=cfg.visuals.playerRange
         if dist<=tagRange then
-            addTag(model,category,string.format("%s  •  %d",player.Name,dist),tagRange,10)
+            local nameText=dist>1800 and player.Name
+                or string.format("%s  •  %d",player.Name,dist)
+            addTag(model,category,nameText,tagRange,10)
         else
             removeTag(model)
         end
@@ -4280,7 +4288,9 @@ task.spawn(function()
                     local root=U.getRoot(model)
                     if root then
                         local distance=(root.Position-observer).Magnitude
-                        if distance<=cfg.visuals.maxDistance then
+                        local coverage=record.userId and cfg.visuals.playerRange
+                            or cfg.visuals.maxDistance
+                        if distance<=coverage then
                             missing+=1
                             candidates[#candidates+1]={
                                 model=model,record=record,distance=distance,
@@ -6263,9 +6273,10 @@ end)
 y=worldRowY+37
 y=addToggle(vf,y,"Player ESP",function()return cfg.visuals.players end,function(v)cfg.visuals.players=v end)
 y=addToggle(vf,y,"Player names",function()return cfg.visuals.playerTags end,function(v)cfg.visuals.playerTags=v end)
-y=addNumber(vf,y,"ESP distance",function()return cfg.visuals.maxDistance end,function(v)cfg.visuals.maxDistance=v end,250,10000,250,"")
+y=addNumber(vf,y,"World ESP range",function()return cfg.visuals.maxDistance end,function(v)cfg.visuals.maxDistance=v end,250,10000,250,"")
+y=addNumber(vf,y,"Player ESP range",function()return cfg.visuals.playerRange end,function(v)cfg.visuals.playerRange=v end,500,30000,500,"")
 
-local visualNote=label(vf,"Far mobs keep outlines; labels collapse automatically to prevent overlap.",2,220,448,18,9,C.dim)
+local visualNote=label(vf,"Players: long range • World ESP: separate, lighter scanning.",2,y+4,448,18,9,C.dim)
 
 local worldDropdown=panel(vf,190,63,252,174,8)
 worldDropdown.Name="WorldESPDropdown"
@@ -6335,6 +6346,7 @@ connect(copyReportButton.MouseButton1Click,function()
             esp=hub:debugEspCoverage(450),
             interaction=hub:debugInteractionMode(),
             worldStreaming=hub:debugWorldStreaming(),
+            playerRange=hub:debugPlayerRangeCoverage(),
         })
     end)
     if not ok then announce("DIAGNOSTICS UNAVAILABLE") return end
@@ -6670,6 +6682,7 @@ function hub:debugRuntimeHealth()
             nearSaturated=threatRescueStats.nearSaturated,
             outerSaturated=threatRescueStats.outerSaturated},
         performance=deepCopy(self.performance),
+        playerRange=self:debugPlayerRangeCoverage(),
         worldStreaming=self:debugWorldStreaming(),
         aim={state=self.aimState,weapon=self.aimDiagnostics and self.aimDiagnostics.weapon,
             reason=self.aimDiagnostics and self.aimDiagnostics.reason,
@@ -6681,6 +6694,56 @@ end
 
 -- Read-only coverage report: distinguishes an unreplicated character from
 -- an outline that should have rendered. Never changes character transparency.
+-- Current player coverage is distinct from world-object range. It separates
+-- fully replicated characters beyond the former 900/2500 caps from characters
+-- with missing streamed roots. It never invents an unseen player's location.
+function hub:debugPlayerRangeCoverage()
+    local own=LocalPlayer.Character and U.getRoot(LocalPlayer.Character)
+    local cam=Workspace.CurrentCamera
+    local observer=own and own.Position or (cam and cam.CFrame.Position)
+    local report={version=VERSION,range=cfg.visuals.playerRange,
+        visualWorldRange=cfg.visuals.maxDistance,
+        playersTotal=0,eligible=0,outlined=0,tagged=0,
+        rootNotReplicated=0,outsideConfiguredRange=0,missingOutline=0,
+        farBeyondLegacyRange=0,examples={}}
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player~=LocalPlayer then
+            report.playersTotal+=1
+            local model=player.Character
+            if model and model.Parent and U.alive(model) then
+                local root=U.getRoot(model)
+                if not root or not observer then
+                    report.rootNotReplicated+=1
+                else
+                    local distance=(root.Position-observer).Magnitude
+                    if distance>cfg.visuals.playerRange then
+                        report.outsideConfiguredRange+=1
+                    else
+                        report.eligible+=1
+                        if distance>2500 then report.farBeyondLegacyRange+=1 end
+                        local h=hub.highlights[model]
+                        if h and h.Parent and h.Adornee==model and h.Enabled then
+                            report.outlined+=1
+                        else
+                            report.missingOutline+=1
+                            if #report.examples<8 then
+                                report.examples[#report.examples+1]={
+                                    name=player.Name,distance=math.floor(distance+0.5),
+                                }
+                            end
+                        end
+                        local tag=hub.tags[model]
+                        if tag and tag.Parent and tag.Adornee then report.tagged+=1 end
+                    end
+                end
+            else
+                report.rootNotReplicated+=1
+            end
+        end
+    end
+    return report
+end
+
 function hub:debugEspCoverage(maxDistance)
     local range=math.clamp(tonumber(maxDistance) or 500,50,2500)
     local own=LocalPlayer.Character and U.getRoot(LocalPlayer.Character)
@@ -6790,6 +6853,9 @@ function hub:healthCheck()
     self.health.registryEspReconciliation=true
     self.health.nearestFirstEspRepair=true
     self.health.emergencyThreatMarker=true
+    self.health.independentLongRangePlayerESP=true
+    self.health.playerNameFullRange=true
+    self.health.playerStreamingTransparency=true
     self.health.terrainStreamingLoadGuard=true
     self.health.incrementalWorldScan=true
     self.health.noStreamingRadiusOverrides=true
