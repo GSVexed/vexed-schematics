@@ -1,0 +1,23 @@
+{
+  "version": "5.0.7-rc8",
+  "source_format": "concatenate-exact-utf8-bytes-in-order",
+  "bundle": "roblox-tools/walls-hub-v5.0.7-rc8.lua",
+  "bundle_bytes": 355913,
+  "bundle_git_blob_sha1": "0b570d81c2bd50ce09a33f885d88f57425d5b985",
+  "modules": [
+    "roblox-tools/walls-v5.0.7-src/00_bootstrap.lua",
+    "roblox-tools/walls-v5.0.7-src/10_relationships.lua",
+    "roblox-tools/walls-v5.0.7-src/20_entities.lua",
+    "roblox-tools/walls-v5.0.7-src/22_weapons_and_ballistics.lua",
+    "roblox-tools/walls-v5.0.7-src/24_target_selection.lua",
+    "roblox-tools/walls-v5.0.7-src/30_esp_and_discovery.lua",
+    "roblox-tools/walls-v5.0.7-src/35_ore_finder.lua",
+    "roblox-tools/walls-v5.0.7-src/40_compatibility.lua",
+    "roblox-tools/walls-v5.0.7-src/50_visible_aim.lua",
+    "roblox-tools/walls-v5.0.7-src/60_camera.lua",
+    "roblox-tools/walls-v5.0.7-src/70_user_interface.lua",
+    "roblox-tools/walls-v5.0.7-src/80_health_and_cleanup.lua"
+  ],
+  "rollback_version": "5.0.6-rc7",
+  "safety": "Bow trajectory only: preserves all ESP no-cap scanning, native input, camera ownership and UI. Old schema-1 bow ballistics ignored, legacy spear calibration still supported. No server remotes or terrain modification."
+}
