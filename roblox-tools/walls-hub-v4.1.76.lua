@@ -1843,7 +1843,14 @@ local function isRangedWeaponObject(obj)
     local cached=hub.runtime.rangedEvidenceCache[obj]
     if cached and cached.expires>t then return cached.value end
     local identity=itemIdentity(obj)
-    local melee=U.containsAny(identity,CONST.obviousMeleeTokens) or descendantMatchesTokens(obj,CONST.obviousMeleeTokens)
+    -- A confirmed sniper/pistol/bow Tool can contain harmless parts such as
+    -- Hammer/Blade named by the game's asset author. Never let those internal
+    -- names override a strongly identified equipped ranged weapon.
+    local directRanged=U.containsAny(identity,CONST.gunWeaponTokens)
+        or U.containsAny(identity,CONST.bowWeaponTokens)
+        or U.containsAny(identity,CONST.throwableSpearTokens)
+    local melee=U.containsAny(identity,CONST.obviousMeleeTokens)
+        or (not directRanged and descendantMatchesTokens(obj,CONST.obviousMeleeTokens))
     if melee then
         hub.runtime.rangedEvidenceCache[obj]={value=false,expires=t+0.18}
         return false
@@ -5642,6 +5649,7 @@ function hub:healthCheck()
     self.health.retiredPlayerCorpseIsolation=true
     self.health.eventDrivenDeathWatch=true
     self.health.sniperFirearmPriority=true
+    self.health.directRangedIdentityPriority=true
     self.health.firearmLeadMarkerOff=true
     self.health.playerNativeHeadPriority=true
     self.health.armorCacheInvalidation=true
