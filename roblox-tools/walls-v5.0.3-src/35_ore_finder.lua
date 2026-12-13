@@ -60,18 +60,21 @@ function U.oreClassifySignals(name,tags,attributes,parentName)
     local taggedOre=oreContainsAny(tag,{"ore","mineral","mining","mineable","resource","drillable"})
     local typedOre=oreContainsAny(attr,{"oretype","mineraltype","resourcetype","deposittype","nodetype"})
     local containerOre=oreContainsAny(parent,{"orenodes","oredeposits","mineralnodes",
-        "mineraldeposits","resources","miningnodes","oreveins","oreseams"})
+        "mineraldeposits","resourcedeposits","resources","miningnodes","oreveins","oreseams"})
+    local explicitDrill=oreContainsAny(attr,{"isdrillabletrue","drillabletrue"})
     local deposit=oreContainsAny(n,{"deposit","seam","vein","drillsite","drillspot"})
         or oreContainsAny(tag,{"drilldeposit","oredeposit","mineraldeposit",
             "drillabledeposit","oreseam","orevein"})
-        or oreContainsAny(attr,{"isdrillabletrue","drillabletrue","deposittype"})
-    if deposit and (namedOre or taggedOre or typedOre or subtype) then
+        or explicitDrill or (containerOre and subtype~=nil
+            and oreContainsAny(parent,{"deposits","seams","veins"}))
+    if deposit and (namedOre or taggedOre or typedOre or subtype or explicitDrill) then
         return "DrillDeposit",subtype or "Ore"
     end
     local node=oreContainsAny(n,{"orenode","orerock","orechunk","mineralnode",
         "mineralrock","mineralseam","mineablerock"})
         or oreContainsAny(tag,{"orenode","orevein","minerals","mineable","miningnode"})
-        or typedOre or (containerOre and subtype~=nil)
+        or (typedOre and (taggedOre or subtype~=nil or namedOre))
+        or (containerOre and subtype~=nil)
         or (namedOre and subtype~=nil)
     if node then return "OreNode",subtype or "Ore" end
     return nil,nil
@@ -275,6 +278,10 @@ function hub:debugOreFinder()
         pending=oreFinder.stats.pending or 0}
 end
 
+-- Saved enabled setting must still perform the initial scan on first load.
+if cfg.visuals.ores then
+    task.spawn(function() scanOreWorld(oreFinder.generation) end)
+end
 connect(Workspace.DescendantAdded,enqueueOre)
 connect(Workspace.DescendantRemoving,function(obj)
     if oreFinder.records[obj] then
