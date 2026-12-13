@@ -3144,6 +3144,12 @@ local function activeAimContext()
     hub.aimReleaseCommit=releaseCommit
     diag.releaseCommit=releaseCommit
     if not aimRmbHeld and not physicalRmb and not releaseCommit then
+        diag.projectile=false
+        diag.firearm=false
+        diag.calibrationSamples=0
+        diag.gravitySamples=0
+        diag.gravityMeasured=false
+        diag.predictionBounded=false
         diag.reason="READY"
         return false,nil
     end
