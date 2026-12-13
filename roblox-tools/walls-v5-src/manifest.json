@@ -1,0 +1,21 @@
+{
+  "version": "5.0.0-rc1",
+  "source_format": "concatenate-exact-utf8-bytes-in-order",
+  "loader_compatibility": "single-file Luau bundle",
+  "bundle": "roblox-tools/walls-hub-v5.0.0-rc1.lua",
+  "bundle_bytes": 307606,
+  "bundle_git_blob_sha1": "84ad9a9d2eee7250a9063bf609fb87ee31ce0fd7",
+  "modules": [
+    "roblox-tools/walls-v5-src/00_bootstrap.lua",
+    "roblox-tools/walls-v5-src/10_relationships.lua",
+    "roblox-tools/walls-v5-src/20_entities.lua",
+    "roblox-tools/walls-v5-src/22_weapons_and_ballistics.lua",
+    "roblox-tools/walls-v5-src/24_target_selection.lua",
+    "roblox-tools/walls-v5-src/30_esp_and_discovery.lua",
+    "roblox-tools/walls-v5-src/40_compatibility.lua",
+    "roblox-tools/walls-v5-src/50_visible_aim.lua",
+    "roblox-tools/walls-v5-src/60_camera.lua",
+    "roblox-tools/walls-v5-src/70_user_interface.lua",
+    "roblox-tools/walls-v5-src/80_health_and_cleanup.lua"
+  ]
+}
