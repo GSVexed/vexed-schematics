@@ -2459,7 +2459,7 @@ local function selectTarget(fresh,preferredWeapon)
 
     -- A held RMB session owns one target. Do not continuously re-shop for a marginally
     -- better target; release only for death/range/FOV or sustained real occlusion.
-    if cfg.combat.stickiness and aimRuntime.lockedModel then
+    if (cfg.combat.stickiness or scopedSniper) and aimRuntime.lockedModel then
         local player=aimRuntime.lockedPlayer
         local category=aimRuntime.lockedCategory
         if player and player.Character~=aimRuntime.lockedModel then
@@ -3233,12 +3233,14 @@ local function activeAimContext()
         return false,nil
     end
     if cfg.menuVisible then
+        hub.runtime.scopedSniperHold=nil
         aimReleaseHoldUntil=0
         hub.aimReleaseCommit=false
         diag.reason="MENU"
         return false,nil
     end
     if freecamActive then
+        hub.runtime.scopedSniperHold=nil
         aimReleaseHoldUntil=0
         hub.aimReleaseCommit=false
         diag.reason="FREECAM"
@@ -3253,6 +3255,8 @@ local function activeAimContext()
     end
     aimUiBlocked=false
     local physicalRmb=UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+    if not aimRmbHeld and not physicalRmb then hub.runtime.scopedSniperHold=nil end
+    hub.aimDiagnostics.physicalRmb=physicalRmb
     local releaseCommit=not aimRmbHeld and not physicalRmb and now()<aimReleaseHoldUntil
     hub.aimReleaseCommit=releaseCommit
     diag.releaseCommit=releaseCommit
@@ -3271,6 +3275,7 @@ local function activeAimContext()
     -- is equipped. Food/consumables/utilities keep their native RMB behaviour.
     local blockingItem=heldNonRangedUseObject()
     if blockingItem then
+        hub.runtime.scopedSniperHold=nil
         lastAimWeapon=nil
         hub._lastWeaponSeenAt=0
         aimReleaseHoldUntil=0
@@ -3295,6 +3300,16 @@ local function activeAimContext()
         else
             lastAimWeapon=equipped
             hub._lastWeaponSeenAt=now()
+            -- A scoped viewmodel can briefly disappear/reparent during the zoom
+            -- transition. Retain only a previously verified sniper while RMB
+            -- stays physically held and the same character remains equipped.
+            if profile.firearm and equipped.Parent
+                and (itemIdentity(equipped):find("sniper",1,true)
+                    or descendantMatchesTokens(equipped,{"sniper"})) then
+                hub.runtime.scopedSniperHold={
+                    object=equipped,character=LocalPlayer.Character,seenAt=now()
+                }
+            end
         end
     elseif lastAimWeapon and lastAimWeapon.Parent
         and now()-(hub._lastWeaponSeenAt or 0)<=0.55 then
@@ -3309,6 +3324,21 @@ local function activeAimContext()
         -- second, but only a verified projectile profile is allowed to use it.
         local retained=weaponProfile(lastAimWeapon)
         if retained.projectile then equipped=lastAimWeapon end
+    end
+
+    -- Never drop a verified sniper merely because its render/viewmodel wrapper
+    -- changes during ADS. A narrow optic or a brief (0.9 s) transition is
+    -- required; inventory, food, menu and freecam have already been excluded.
+    diag.scopedEquipmentRetained=false
+    if not equipped and (aimRmbHeld or physicalRmb) then
+        local hold=hub.runtime.scopedSniperHold
+        if hold and hold.object and hold.character==LocalPlayer.Character
+            and ((Camera and Camera.FieldOfView<50)
+                or now()-(hold.seenAt or 0)<=0.9) then
+            equipped=hold.object
+            lastAimWeapon=equipped
+            diag.scopedEquipmentRetained=true
+        end
     end
 
     if not equipped then
@@ -4905,6 +4935,7 @@ function hub:healthCheck()
     self.health.scopedHeadMicroTracking=true
     self.health.sniperSingleLoop=true
     self.health.sniperOffscreenRetention=true
+    self.health.sniperAdsWeaponRetention=true
     self.health.sniperFovTransitionSafe=true
     self.health.menuStateSnapshot=true
     self.health.uiScaleConnectionSafe=true
