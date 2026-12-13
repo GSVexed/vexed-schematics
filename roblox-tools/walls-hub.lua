@@ -1,17 +1,12 @@
--- Vexed Walls Hub stable loader (v4.1.25 release-safe projectile lock primary + recovery chain).
+-- Vexed Walls Hub stable loader (v4.1.51 native-aim primary + verified recovery chain).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
- {version="4.1.25",commit="76feacb42cccbde5efb87b8a1cffc2b431792995",path="roblox-tools/walls-hub-v4.1.25.lua",bytes=124315,health=true,markers={'local VERSION = "4.1.25"',"Vexed Walls Hub 4.1.25","function hub:healthCheck()","beginAimReleaseCommit","SHOT COMMIT","aimReleaseHoldUntil"}},
- {version="4.1.24",commit="36279dd11a39ef5d2a2acf80bde12ba6e9ff7f3d",path="roblox-tools/walls-hub-v4.1.24.lua",bytes=122585,health=true,markers={'local VERSION = "4.1.24"',"Vexed Walls Hub 4.1.24","function hub:healthCheck()","AimStatusHUD","GetPropertyChangedSignal(\"CFrame\")","CAMERA HELD"}},
- {version="4.1.23",commit="dc2e9ecd1d44f9da9749a53bd7f6c0852df2d374",path="roblox-tools/walls-hub-v4.1.23.lua",bytes=113612,health=true,markers={'local VERSION = "4.1.23"',"Vexed Walls Hub 4.1.23","function hub:healthCheck()","PredictedAimPoint","Enum.RenderPriority.Last.Value+100","CFRAME+INPUT"}},
- {version="4.1.22",commit="20ea554004c3c654b61611b1c3e9cbc20408c3d3",path="roblox-tools/walls-hub-v4.1.22.lua",bytes=111806,health=true,markers={'local VERSION = "4.1.22"',"Vexed Walls Hub 4.1.22","function hub:healthCheck()","PredictedAimPoint","local function compensatedDelta(t)","Enum.RenderPriority.Last.Value-1"}},
- {version="4.1.21",commit="857ffcc049166428219c4823d126b090daaa45dc",path="roblox-tools/walls-hub-v4.1.21.lua",bytes=103888,health=true,markers={'local VERSION = "4.1.21"',"Vexed Walls Hub 4.1.21","function hub:healthCheck()","PredictedAimPoint"}},
- {version="4.1.20",commit="43b22274eb0ee6f332041788c5921d55d0bb55d5",path="roblox-tools/walls-hub-v4.1.20.lua",bytes=100002,health=true,markers={'local VERSION = "4.1.20"',"Vexed Walls Hub 4.1.20","function hub:healthCheck()"}},
- {version="4.1.19",commit="af89f105666680e4d5793c9daab9af502267b0c1",path="roblox-tools/walls-hub-v4.1.19.lua",bytes=95273,health=true,markers={'local VERSION = "4.1.19"',"Vexed Walls Hub 4.1.19","function hub:healthCheck()"}},
- {version="4.1.18",commit="1a0cfc9d92d7db2c94df8e6f9fe18e6bf3092350",path="roblox-tools/walls-hub-v4.1.18.lua",bytes=93927,health=true,markers={'local VERSION = "4.1.18"',"Vexed Walls Hub 4.1.18","function hub:healthCheck()"}},
- {version="4.1.17",commit="cc2f7658bb9f3f5db154f5e038387a86afaa53bc",path="roblox-tools/walls-hub-v4.1.17.lua",bytes=90602,health=true,markers={'local VERSION = "4.1.17"',"Vexed Walls Hub 4.1.17","function hub:healthCheck()"}},
- {version="4.1.16",commit="9023aec9bb675d90a343493ece7460b9fd2ecf58",path="roblox-tools/walls-hub-v4.1.16.lua",bytes=84325,health=false,markers={'local VERSION = "4.1.16"',"Vexed Walls Hub 4.1.16"}}
+ {version="4.1.51",commit="4420a8389b3e45e4bac76cf838e79d45aefbea2f",path="roblox-tools/walls-hub-v4.1.51.lua",bytes=186329,health=true,markers={'local VERSION = "4.1.51"',"Vexed Walls Hub 4.1.51","self.health.nativeAimSync=true","self.health.lifecycleSafe=true","resetAimSession","cfg.settingsRevision=20"}},
+ {version="4.1.50",commit="091861912488031f97bc2306a76449f67a4a8c8f",path="roblox-tools/walls-hub-v4.1.50.lua",bytes=181589,health=true,markers={'local VERSION = "4.1.50"',"Vexed Walls Hub 4.1.50","heldNonRangedUseObject","self.health.shotSynchronized=true","cfg.settingsRevision=19"}},
+ {version="4.1.49",commit="4dd1432fd6d507b24abda82e8d97102007be13bb",path="roblox-tools/walls-hub-v4.1.49.lua",bytes=178232,health=true,markers={'local VERSION = "4.1.49"',"Vexed Walls Hub 4.1.49","uiRmbGuardStrict=true","self.health.shotSynchronized=true","cfg.settingsRevision=19"}},
+ {version="4.1.45",commit="bd3e3681314b6babf3be071dd73ea397516bf156",path="roblox-tools/walls-hub-v4.1.45.lua",bytes=174914,health=true,markers={'local VERSION = "4.1.45"',"Vexed Walls Hub 4.1.45","calibrationCache","response<=0.02","cfg.settingsRevision=19"}},
+ {version="4.1.44",commit="08e3d67733cb2dd47d8425b67e8796eede1258f4",path="roblox-tools/walls-hub-v4.1.44.lua",bytes=173145,health=true,markers={'local VERSION = "4.1.44"',"Vexed Walls Hub 4.1.44","VirtualInputManager","self.health.runtimeSafe=true","cfg.settingsRevision=19"}}
 }
 local function healthy(h)
  if type(h)~="table" or h.active~=true then return false end
