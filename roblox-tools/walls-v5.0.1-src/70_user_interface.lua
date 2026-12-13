@@ -417,9 +417,10 @@ end)
 y=worldRowY+37
 y=addToggle(vf,y,"Player ESP",function()return cfg.visuals.players end,function(v)cfg.visuals.players=v end)
 y=addToggle(vf,y,"Player names",function()return cfg.visuals.playerTags end,function(v)cfg.visuals.playerTags=v end)
-y=addNumber(vf,y,"ESP distance",function()return cfg.visuals.maxDistance end,function(v)cfg.visuals.maxDistance=v end,250,10000,250,"")
+y=addNumber(vf,y,"World ESP range",function()return cfg.visuals.maxDistance end,function(v)cfg.visuals.maxDistance=v end,250,10000,250,"")
+y=addNumber(vf,y,"Player ESP range",function()return cfg.visuals.playerRange end,function(v)cfg.visuals.playerRange=v end,500,30000,500,"")
 
-local visualNote=label(vf,"Far mobs keep outlines; labels collapse automatically to prevent overlap.",2,220,448,18,9,C.dim)
+local visualNote=label(vf,"Players: long range • World ESP: separate, lighter scanning.",2,y+4,448,18,9,C.dim)
 
 local worldDropdown=panel(vf,190,63,252,174,8)
 worldDropdown.Name="WorldESPDropdown"
@@ -489,6 +490,7 @@ connect(copyReportButton.MouseButton1Click,function()
             esp=hub:debugEspCoverage(450),
             interaction=hub:debugInteractionMode(),
             worldStreaming=hub:debugWorldStreaming(),
+            playerRange=hub:debugPlayerRangeCoverage(),
         })
     end)
     if not ok then announce("DIAGNOSTICS UNAVAILABLE") return end
