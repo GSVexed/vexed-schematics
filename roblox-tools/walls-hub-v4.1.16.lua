@@ -1500,6 +1500,7 @@ RunService:BindToRenderStep(CAMERA_RENDER_ACTION,Enum.RenderPriority.Camera.Valu
 end)
 
 -- ---------- UI ----------
+local function buildUi()
 local function parentForGui()
     if type(gethui)=="function" then local ok,v=pcall(gethui) if ok and typeof(v)=="Instance" then return v end end
     return CoreGui
@@ -1982,6 +1983,8 @@ connect(RunService.RenderStepped,function()
     if value~=lastStatusText then status.Text=value lastStatusText=value end
 end)
 setMenu(cfg.menuVisible)
+end
+buildUi()
 
 function hub:unload(reason)
     if not self.active then return end
