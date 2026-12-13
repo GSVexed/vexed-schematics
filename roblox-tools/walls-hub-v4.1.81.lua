@@ -4089,6 +4089,11 @@ end
 -- The registry remains the canonical actor membership source; only a small
 -- nearest-first batch of missing outlines is retried each cycle.
 local espNextRepair=setmetatable({}, {__mode="k"})
+function U.espRepairPriority(record,distance)
+    if record and record.userId then return 3 end
+    if distance<180 then return 2 end
+    return 1
+end
 task.spawn(function()
     while hub.active do
         local stats=hub.espReconcile
@@ -4114,8 +4119,7 @@ task.spawn(function()
                             missing+=1
                             candidates[#candidates+1]={
                                 model=model,record=record,distance=distance,
-                                priority=record.userId and 3
-                                    or (distance<180 and 2 or 1)
+                                priority=U.espRepairPriority(record,distance)
                             }
                         end
                     end
