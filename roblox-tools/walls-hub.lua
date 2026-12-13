@@ -1,7 +1,9 @@
--- Vexed Walls Hub stable loader (RC17 priority section deposits and UK menu; rollback maintained).
+-- Vexed Walls Hub stable loader (RC18 reliability polish; pinned rollback and boot diagnostics).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="5.0.17-rc18",commit="d08f474ce966985233b17bdac9849dd1298ffb6b",path="roblox-tools/walls-hub-v5.0.17-rc18.lua",bytes=377344,markers={"local VERSION = \"5.0.17-rc18\"","Vexed Walls Hub 5.0.17-rc18","self.health.oreCanonicalCleanupBounded=true","self.health.serializedTaggedOreScan=true","self.health.menuMissedKeyReleaseRecovery=true","self.health.nativeBowGuideOriginGate=true","self.health.separateBowNativeInputCalibration=true","self.health.sectorTeleportSettings=true","self.health.oreSectionStatusHonesty=true","cfg.settingsRevision=25"},health=true},
+
  {version="5.0.16-rc17",commit="b6f68ca192ab0ca5e64f555974823cf12b0ac71a",path="roblox-tools/walls-hub-v5.0.16-rc17.lua",bytes=376083,markers={"local VERSION = \"5.0.16-rc17\"","Vexed Walls Hub 5.0.16-rc17","self.health.ukWorldKeyMenuRecovery=true","self.health.oreSectionPriorityDiscovery=true","self.health.oreSectionStatusHonesty=true","self.health.oreTaggedScanBounded=true","self.health.sectorTeleportSettings=true","self.health.nativeBowArcAim=true","cfg.settingsRevision=25"},health=true},
 
  {version="5.0.14-rc15",commit="e6df3d84fafada44d7c594fd5cfc0f50200ceff9",path="roblox-tools/walls-hub-v5.0.14-rc15.lua",bytes=370389,markers={"local VERSION = \"5.0.14-rc15\"","Vexed Walls Hub 5.0.14-rc15","function U.decodeSettingsSnapshot(","function U.publishSettingsSnapshot(","self.health.nativeBowArcAim=true","self.health.sectorTeleportSettings=true","self.health.settingsFalsePreserved=true","cfg.settingsRevision=25"},health=true},
