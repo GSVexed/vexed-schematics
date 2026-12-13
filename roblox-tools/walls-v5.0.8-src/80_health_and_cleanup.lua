@@ -234,6 +234,8 @@ function hub:healthCheck()
     self.health.oreEProximityPromptGuard=true
     self.health.oreECustomUiGuard=true
     self.health.oreEHoldGuard=true
+    self.health.ukBackquoteTildeMenu=true
+    self.health.priorityMenuInputBinding=true
     self.health.backquoteMenuOnly=true
     self.health.rightCtrlUnbound=true
     self.health.oreReadOnlyScan=true
@@ -354,6 +356,12 @@ function hub:unload(reason)
     self.resetAimSession("UNLOADED",true)
     if self.health then self.health.gui=false self.health.input=false self.health.camera=false end
     saveSettings()
+    pcall(function()
+        if self._menuHotkeyAction then
+            ContextActionService:UnbindAction(self._menuHotkeyAction)
+            self._menuHotkeyAction=nil
+        end
+    end)
     pcall(function() ContextActionService:UnbindAction(AIM_PRIME_ACTION) end)
     pcall(function() ContextActionService:UnbindAction(self._aimShotObserverAction) end)
     pcall(function() RunService:UnbindFromRenderStep(CAMERA_RENDER_ACTION) end)
