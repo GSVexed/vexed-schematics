@@ -1761,7 +1761,13 @@ RunService:BindToRenderStep(CAMERA_RENDER_ACTION,Enum.RenderPriority.Camera.Valu
             LocalPlayer.CameraMaxZoomDistance=cfg.camera.zoomDistance
             LocalPlayer.CameraMinZoomDistance=0.5
         end
-        if Camera and cfg.camera.fov then Camera.FieldOfView=cfg.camera.fovValue end
+        if Camera then
+            if cfg.camera.fov then
+                Camera.FieldOfView=cfg.camera.fovValue
+            else
+                hub._cameraNativeFov=Camera.FieldOfView
+            end
+        end
     end
 
     local aiming,weapon=activeAimContext()
