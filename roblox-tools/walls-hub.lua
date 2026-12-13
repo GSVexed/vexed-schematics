@@ -1,4 +1,4 @@
--- Vexed Walls Hub stable loader (RC18 reliability polish; pinned rollback and boot diagnostics).
+-- Vexed Walls Hub stable loader (RC18, manifest freshness, pinned rollback, runtime diagnostics).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
@@ -55,6 +55,35 @@ local releases={
  {version="4.1.45",commit="bd3e3681314b6babf3be071dd73ea397516bf156",path="roblox-tools/walls-hub-v4.1.45.lua",bytes=174914,health=true,markers={'local VERSION = "4.1.45"',"Vexed Walls Hub 4.1.45","calibrationCache","response<=0.02","cfg.settingsRevision=19"}},
  {version="4.1.44",commit="08e3d67733cb2dd47d8425b67e8796eede1258f4",path="roblox-tools/walls-hub-v4.1.44.lua",bytes=173145,health=true,markers={'local VERSION = "4.1.44"',"Vexed Walls Hub 4.1.44","VirtualInputManager","self.health.runtimeSafe=true","cfg.settingsRevision=19"}}
 }
+-- A small cache-busted manifest means the 120-byte Potassium autoexec can
+-- acquire a newly published stable release without a local file replacement.
+-- Every candidate is still bound to an immutable commit and exact byte count.
+do
+ local query="https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/walls-current.json"
+  .."?wallshub="..tostring(os.time()).."-"..tostring(math.floor(os.clock()*1000))
+ local ok,body=pcall(function() return game:HttpGet(query) end)
+ if ok and type(body)=="string" and #body>50 and #body<4000 then
+  local decoded,manifest=pcall(function() return game:GetService("HttpService"):JSONDecode(body) end)
+  if decoded and type(manifest)=="table" then
+   local v,c,p,b=manifest.version,manifest.commit,manifest.path,manifest.bytes
+   local valid=manifest.schema==1 and manifest.gameId==10771328092
+    and type(v)=="string" and v:match("^%d+%.%d+%.%d+%-rc%d+$")~=nil
+    and type(c)=="string" and #c==40 and not c:find("[^0-9a-f]")
+    and type(p)=="string" and p=="roblox-tools/walls-hub-v"..v..".lua"
+    and type(b)=="number" and b>=250000 and b<=850000 and b%1==0
+   if valid then
+    if releases[1].version~=v then
+     table.insert(releases,1,{version=v,commit=c,path=p,bytes=b,
+      markers={'local VERSION = "'..v..'"',"Vexed Walls Hub "..v,
+       "function hub:healthCheck()"},health=true})
+    end
+    print("[Walls Hub] Verified manifest candidate "..v)
+   else warn("[Walls Hub] Manifest rejected: invalid release identity") end
+  end
+ else
+  warn("[Walls Hub] Release manifest unavailable; using pinned rollback chain")
+ end
+end
 local function healthy(h)
  if type(h)~="table" or h.active~=true then return false end
  if type(h.healthCheck)=="function" then local ok,v=pcall(h.healthCheck,h); return ok and v==true end
