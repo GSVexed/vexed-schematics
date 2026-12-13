@@ -1,7 +1,9 @@
--- Vexed Walls Hub stable loader (v4.1.54 Potassium-safe primary + verified recovery chain).
+-- Vexed Walls Hub stable loader (v4.1.55 final-polish primary + verified recovery chain).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="4.1.55",commit="e662c0c0703df53325768f75716a1fae22b02f8f",path="roblox-tools/walls-hub-v4.1.55.lua",bytes=196982,health=true,markers={'local VERSION = "4.1.55"',"Vexed Walls Hub 4.1.55","self.health.nativeAimSync=true","self.health.bowHeadAnchor=true","self.health.boundedProjectileLead=true","self.health.projectileShotObserver=true","self.health.potassiumRegisterSafe=true","self.health.projectilePoolSafe=true","self.health.weaponSpecificBallistics=true","self.health.gravityConsensus=true","self.health.menuReleaseSafe=true","self.health.nativeCursorRestore=true","resolveExecutorFunction","cfg.settingsRevision=21"}},
+
  {version="4.1.54",commit="2238687e654789e1e90e5a9d12f371bf396c8f93",path="roblox-tools/walls-hub-v4.1.54.lua",bytes=194421,health=true,markers={'local VERSION = "4.1.54"',"Vexed Walls Hub 4.1.54","self.health.nativeAimSync=true","self.health.bowHeadAnchor=true","self.health.boundedProjectileLead=true","self.health.projectileShotObserver=true","self.health.potassiumRegisterSafe=true","self.health.uniqueProjectileCalibration=true","self.health.boundedWildlifeRefresh=true","resolveExecutorFunction","cfg.settingsRevision=21"}},
 
  {version="4.1.53",commit="05b289d2fcdf5ad76b7416daf4ed45a3185647d3",path="roblox-tools/walls-hub-v4.1.53.lua",bytes=191812,health=true,markers={'local VERSION = "4.1.53"',"Vexed Walls Hub 4.1.53","self.health.nativeAimSync=true","self.health.bowHeadAnchor=true","self.health.boundedProjectileLead=true","self.health.projectileShotObserver=true","AIM_SHOT_OBSERVER_ACTION","armBallisticLearning","HEAD-ANCHORED INTERCEPT","cfg.settingsRevision=21"}},
