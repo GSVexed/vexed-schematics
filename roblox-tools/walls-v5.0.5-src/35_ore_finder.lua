@@ -21,9 +21,11 @@ local ORE_KINDS={
     {"copper","Copper"},{"silver","Silver"},{"gold","Gold"},
     {"coal","Coal"},{"iron","Iron"},{"frost","Frost"}
 }
-local ORE_MARKERS={"ore","mineral","deposit","seam","vein","mining","mineable","drillspot","drillsite"}
-local ORE_ATTRIBUTE_NAMES={"OreType","MineralType","ResourceType","DepositType","NodeType","MaterialType",
-    "Drillable","IsDrillable","Mineable","IsMineable"}
+local ORE_MARKERS={"ore","mineral","deposit","seam","vein","mining","mineable",
+    "drillspot","drillsite","rocknode","rockore","resource","harvest","boulder"}
+local ORE_ATTRIBUTE_NAMES={"OreType","OreName","MineralType","MineralName","ResourceType",
+    "ResourceName","DepositType","DepositName","NodeType","MaterialType","RockType",
+    "Drillable","IsDrillable","Mineable","IsMineable","Harvestable","IsHarvestable"}
 local function oreCompact(v)
     return tostring(v or ""):lower():gsub("[^%w]","")
 end
@@ -60,7 +62,8 @@ function U.oreClassifySignals(name,tags,attributes,parentName)
     local taggedOre=oreContainsAny(tag,{"ore","mineral","mining","mineable","resource","drillable"})
     local typedOre=oreContainsAny(attr,{"oretype","mineraltype","resourcetype","deposittype","nodetype"})
     local containerOre=oreContainsAny(parent,{"orenodes","oredeposits","mineralnodes",
-        "mineraldeposits","resourcedeposits","resources","miningnodes","oreveins","oreseams"})
+        "mineraldeposits","resourcedeposits","resources","miningnodes","rocknodes",
+        "miningrocks","mineables","harvestables","oreveins","oreseams"})
     local explicitDrill=oreContainsAny(attr,{"isdrillabletrue","drillabletrue"})
     local explicitSite=oreContainsAny(n,{"drillspot","drillsite","drilldeposit",
         "oredeposit","mineraldeposit","oreseam","orevein"})
@@ -72,72 +75,225 @@ function U.oreClassifySignals(name,tags,attributes,parentName)
     if deposit and (namedOre or taggedOre or typedOre or subtype or explicitDrill or explicitSite) then
         return "DrillDeposit",subtype or "Ore"
     end
+    local materialRock=false
+    if subtype then
+        for _,entry in ipairs(ORE_KINDS) do
+            local token=entry[1]
+            if n==token or n==token.."rock" or n==token.."node" or n==token.."ore"
+                or n==token.."boulder" or n==token.."stone"
+                or n==token.."cluster" or n==token.."orechunk" then
+                materialRock=true break
+            end
+        end
+    end
     local node=oreContainsAny(n,{"orenode","orerock","orechunk","mineralnode",
-        "mineralrock","mineralseam","mineablerock"})
-        or oreContainsAny(tag,{"orenode","orevein","minerals","mineable","miningnode"})
+        "mineralrock","mineralseam","mineablerock","rocknode","resourcenode"})
+        or oreContainsAny(tag,{"orenode","orevein","minerals","mineable","miningnode",
+            "harvestable","miningrock"})
         or (typedOre and (taggedOre or subtype~=nil or namedOre))
         or (containerOre and subtype~=nil)
         or (namedOre and subtype~=nil)
+        or (materialRock and (containerOre or n~="iron"))
     if node then return "OreNode",subtype or "Ore" end
     return nil,nil
 end
 
-local function oreCandidateFast(obj)
-    if not obj or not obj.Parent or not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
-    local n=oreCompact(obj.Name)
-    if oreContainsAny(n,ORE_MARKERS) then return true end
-    -- An unnamed rock can still carry a typed ore/deposit attribute.
-    for _,key in ipairs({"OreType","ResourceType","MineralType","DepositType","IsDrillable"}) do
-        if obj:GetAttribute(key)~=nil then return true end
+-- Only names/tags/evidence observed on the client are presented.
+-- Never infer a high-value material from the biome or a visual colour.
+function U.oreDisplayName(instanceName,kind,category,promptText)
+    local function good(v)
+        local s=tostring(v or ""):gsub("_"," "):gsub("%s+"," ")
+            :gsub("^%s+",""):gsub("%s+$","")
+        local k=oreCompact(s)
+        if k=="" or k=="model" or k=="meshpart" or k=="part"
+            or k=="ore" or k=="deposit" or k=="oredeposit"
+            or k=="drilldeposit" or k=="drillspot" or k=="drillsite"
+            or k=="node" or k=="orenode" or k=="resource"
+            or k=="mine" or k=="rock" or k=="mining" then return nil end
+        if #s>45 then s=s:sub(1,45) end
+        return s
     end
-    if obj:IsA("Model") then
-        local parent=obj.Parent
-        if parent and oreContainsAny(oreCompact(parent.Name),
-            {"orenodes","oredeposits","mineralnodes","mineraldeposits","miningnodes"}) then
-            return true
+    local identified=kind and kind~="Ore" and kind or nil
+    local prompt=good(promptText)
+    if prompt then return prompt end
+    local own=good(instanceName)
+    if identified then
+        -- A generic numbered deposit model should display the actual material
+        -- from OreType/ResourceType instead of its internal instance ID.
+        if not own or oreCompact(own):match("^deposit%d+$")
+            or oreCompact(own):match("^orenode%d+$") then
+            own=identified..(category=="DrillDeposit" and " Deposit" or " Ore")
         end
     end
-    -- Explicitly tagged anonymous parts are valid. Avoid tag enumeration on
-    -- every decorative part; HasTag is a bounded direct membership query.
+    return own or (identified and
+        (identified..(category=="DrillDeposit" and " Deposit" or " Ore")))
+        or (category=="DrillDeposit" and "Ore Deposit" or "Ore Node")
+end
+
+local function parentOreContext(obj)
+    local parent=obj and obj.Parent
+    local n=oreCompact(parent and parent.Name or "")
+    return oreContainsAny(n,{"orenodes","oredeposits","mineralnodes","mineraldeposits",
+        "rocknodes","resources","mineables","miningrocks","harvestables",
+        "drillsite","drillspot","oreseams"})
+end
+local function exactMaterialRock(n)
+    for _,entry in ipairs(ORE_KINDS) do
+        local key=entry[1]
+        if n==key or n==key.."rock" or n==key.."node" or n==key.."ore"
+            or n==key.."boulder" or n==key.."stone"
+            or n==key.."cluster" or n==key.."orechunk" then return true end
+    end
+    return false
+end
+local function promptIndicatesOre(obj)
+    if not obj or not obj:IsA("ProximityPrompt") then return false end
+    local text=oreCompact(tostring(obj.ActionText or "").." "..
+        tostring(obj.ObjectText or ""))
+    return oreContainsAny(text,{"mine","ore","mineral","extract","harvest","drill"})
+end
+
+local function oreCandidateFast(obj)
+    if not obj or not obj.Parent then return false end
+    if obj:IsA("ProximityPrompt") then return promptIndicatesOre(obj) end
+    if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
+    local n=oreCompact(obj.Name)
+    if oreContainsAny(n,ORE_MARKERS) then return true end
+    -- Resource nodes may be named "Iron", "GoldRock" or "Copper"
+    -- rather than "OreNode". Exact matching avoids buildings such as IronWall.
+    if exactMaterialRock(n) then return true end
+    if parentOreContext(obj) then return true end
+    for _,key in ipairs(ORE_ATTRIBUTE_NAMES) do
+        if obj:GetAttribute(key)~=nil then return true end
+    end
     return CollectionService:HasTag(obj,"OreDeposit")
         or CollectionService:HasTag(obj,"OreNode")
         or CollectionService:HasTag(obj,"DrillDeposit")
         or CollectionService:HasTag(obj,"MiningNode")
+        or CollectionService:HasTag(obj,"Mineable")
+end
+
+local function oreSignals(obj,inspectPrompts)
+    local tags={}
+    pcall(function() tags=CollectionService:GetTags(obj) end)
+    local attrs={}
+    local explicitKind=nil
+    for _,key in ipairs(ORE_ATTRIBUTE_NAMES) do
+        local value=obj:GetAttribute(key)
+        if value~=nil then
+            attrs[#attrs+1]=key.."="..tostring(value)
+            if key=="OreType" or key=="MineralType" or key=="ResourceType"
+                or key=="DepositType" or key=="NodeType" or key=="ResourceName"
+                or key=="OreName" then
+                local candidate=oreCompact(value)
+                if candidate~="" and candidate~="ore" and candidate~="deposit" then
+                    explicitKind=tostring(value)
+                end
+            end
+        end
+    end
+    local promptName=nil
+    if inspectPrompts then
+        local visit={obj}
+        local count=0
+        while #visit>0 and count<90 do
+            local cur=visit[#visit]
+            visit[#visit]=nil
+            count+=1
+            if cur:IsA("ProximityPrompt") then
+                if promptIndicatesOre(cur) then
+                    tags[#tags+1]="Mineable"
+                    local label=tostring(cur.ObjectText or "")
+                    if label~="" then promptName=label end
+                end
+            elseif cur:IsA("StringValue") and
+                oreContainsAny(oreCompact(cur.Name),{"oretype","resourcetype",
+                    "mineraltype","depositname","orekind","resourcename"}) then
+                local v=tostring(cur.Value or "")
+                if v~="" and v~="Ore" then attrs[#attrs+1]=cur.Name.."="..v end
+            end
+            if cur==obj or cur:IsA("Model") or cur:IsA("Folder") then
+                local children=cur:GetChildren()
+                for i=#children,1,-1 do visit[#visit+1]=children[i] end
+            end
+        end
+    end
+    return table.concat(tags,","),table.concat(attrs,","),promptName,explicitKind
+end
+
+local function isOreCollectionName(n)
+    return n=="ores" or n=="orenodes" or n=="oredeposits"
+        or n=="minerals" or n=="resources" or n=="deposits"
+        or n=="mineables" or n=="miningnodes" or n=="rocknodes"
+        or n=="mine" or n=="mines" or n=="map" or n=="world"
+        or n=="terrain" or n=="decorations" or n=="rocks"
+end
+
+-- Find the entire model containing all visible meshes of a deposit. The
+-- candidate child is not assigned an independent outline if it belongs to a
+-- semantic ore ancestor. Never merge an entire ore collection or biome.
+local function oreOwner(obj,category)
+    local candidate=obj
+    local node=obj
+    local best=nil
+    local depth=0
+    while node and node~=Workspace and depth<7 do
+        if node:IsA("Model") or node:IsA("Folder") then
+            local n=oreCompact(node.Name)
+            if isOreCollectionName(n) then break end
+            local parent=node.Parent
+            local t,a=oreSignals(node,false)
+            local cat=U.oreClassifySignals(node.Name,t,a,
+                parent and parent.Name or "")
+            if cat and (cat==category or (category=="OreNode" and cat=="DrillDeposit"))
+                and (node:IsA("Model") or n:find("deposit",1,true)
+                    or n:find("vein",1,true) or n:find("seam",1,true)
+                    or n:find("node",1,true)) then
+                best=node
+            elseif not best and node:IsA("Model") and (n=="model"
+                or n=="orecluster" or n=="rockcluster" or n=="parts") then
+                -- Generic wrapper, but only if the immediate candidate is
+                -- actually inside it; never hoist to a whole-map model.
+                best=node
+            end
+        end
+        node=node.Parent
+        depth+=1
+    end
+    return best or candidate
 end
 
 local function oreSnapshot(obj)
     if not obj or not obj.Parent then return nil end
+    if obj:IsA("ProximityPrompt") then obj=obj.Parent end
+    if not obj or not (obj:IsA("Model") or obj:IsA("BasePart")) then return nil end
     local camera=Workspace.CurrentCamera
     if camera and obj:IsDescendantOf(camera) then return nil end
     if obj:FindFirstAncestorOfClass("Tool") or obj:FindFirstAncestorOfClass("Accessory")
         or U.playerCharacterAncestor(obj) then return nil end
-    local tagText=""
-    pcall(function() tagText=table.concat(CollectionService:GetTags(obj),",") end)
-    local attributes={}
-    for _,key in ipairs(ORE_ATTRIBUTE_NAMES) do
-        local value=obj:GetAttribute(key)
-        if value~=nil then attributes[#attributes+1]=key.."="..tostring(value) end
-    end
-    local parent=obj.Parent
-    local parentName=parent and parent.Name or ""
-    local category,kind=U.oreClassifySignals(obj.Name,tagText,
-        table.concat(attributes,","),parentName)
+    local tags,attributes,promptName,kindAttr=oreSignals(obj,true)
+    local parentName=obj.Parent and obj.Parent.Name or ""
+    local category,kind=U.oreClassifySignals(obj.Name,tags,attributes,parentName)
     if not category then return nil end
-    local canonical=obj
-    if obj:IsA("BasePart") and parent and parent:IsA("Model") then
-        local parentTags=""
-        pcall(function() parentTags=table.concat(CollectionService:GetTags(parent),",") end)
-        local parentCat,parentKind=U.oreClassifySignals(parent.Name,
-            parentTags,"",parent.Parent and parent.Parent.Name)
-        if parentCat==category then
-            canonical=parent
-            kind=parentKind~="Ore" and parentKind or kind
-        end
+    local canonical=oreOwner(obj,category)
+    local visual=canonical
+    if canonical:IsA("Folder") then
+        visual=canonical:FindFirstChildWhichIsA("BasePart",true)
+        if not visual then return nil end
     end
-    if canonical:IsA("Model") and not canonical:FindFirstChildWhichIsA("BasePart",true) then
+    if visual:IsA("Model") and not visual:FindFirstChildWhichIsA("BasePart",true) then
         return nil
     end
-    return canonical,category,kind
+    -- Prefer ancestor material identity to a generic child name like Rock.
+    local ownerTags,ownerAttrs,ownerPrompt,ownerKind=oreSignals(canonical,true)
+    local ownerCat,ownerMaterial=U.oreClassifySignals(canonical.Name,ownerTags,
+        ownerAttrs,canonical.Parent and canonical.Parent.Name or "")
+    if ownerCat=="DrillDeposit" then category="DrillDeposit" end
+    if ownerMaterial and ownerMaterial~="Ore" then kind=ownerMaterial end
+    if kindAttr and kind=="Ore" then kind=kindAttr end
+    if ownerKind and kind=="Ore" then kind=ownerKind end
+    local displayName=U.oreDisplayName(canonical.Name,kind,category,ownerPrompt or promptName)
+    return canonical,category,kind,displayName,visual
 end
 
 local function enqueueOre(obj)
