@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (v4.1.52 head-anchored bow primary + verified recovery chain).
+-- Vexed Walls Hub stable loader (v4.1.53 shot-calibrated bow primary + verified recovery chain).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="4.1.53",commit="05b289d2fcdf5ad76b7416daf4ed45a3185647d3",path="roblox-tools/walls-hub-v4.1.53.lua",bytes=191812,health=true,markers={'local VERSION = "4.1.53"',"Vexed Walls Hub 4.1.53","self.health.nativeAimSync=true","self.health.bowHeadAnchor=true","self.health.boundedProjectileLead=true","self.health.projectileShotObserver=true","AIM_SHOT_OBSERVER_ACTION","armBallisticLearning","HEAD-ANCHORED INTERCEPT","cfg.settingsRevision=21"}},
  {version="4.1.52",commit="a961e9e0322990937112f3b164fca226cf2f02f5",path="roblox-tools/walls-hub-v4.1.52.lua",bytes=189854,health=true,markers={'local VERSION = "4.1.52"',"Vexed Walls Hub 4.1.52","self.health.nativeAimSync=true","self.health.bowHeadAnchor=true","self.health.boundedProjectileLead=true","HEAD-ANCHORED INTERCEPT","cfg.settingsRevision=21"}},
  {version="4.1.51",commit="4420a8389b3e45e4bac76cf838e79d45aefbea2f",path="roblox-tools/walls-hub-v4.1.51.lua",bytes=186329,health=true,markers={'local VERSION = "4.1.51"',"Vexed Walls Hub 4.1.51","self.health.nativeAimSync=true","self.health.lifecycleSafe=true","resetAimSession","cfg.settingsRevision=20"}},
  {version="4.1.50",commit="091861912488031f97bc2306a76449f67a4a8c8f",path="roblox-tools/walls-hub-v4.1.50.lua",bytes=181589,health=true,markers={'local VERSION = "4.1.50"',"Vexed Walls Hub 4.1.50","heldNonRangedUseObject","self.health.shotSynchronized=true","cfg.settingsRevision=19"}},
