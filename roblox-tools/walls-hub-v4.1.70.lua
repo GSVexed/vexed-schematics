@@ -1942,6 +1942,73 @@ local weaponProfileCache=setmetatable({}, {__mode="k"})
 -- gameplay. Measurements stay in memory only; no diagnostics, exports, remotes, or decompile.
 local learnedBallistics={}
 local ballisticLearnWindow={untilAt=0,releasedAt=0,origin=nil,look=nil,key=nil,kind=nil,sequence=0}
+-- Keep weapon-specific trajectory measurements across reconnects without
+-- mixing spear, bow or crossbow models. Malformed/stale local data is ignored.
+function U.saveBallistics()
+    if not hub.capability.persistence or type(writefile)~="function" then return end
+    local records={}
+    local count=0
+    for key,record in pairs(learnedBallistics) do
+        if type(key)=="string" and #key<=180 and type(record)=="table"
+            and (key:find("^spear") or key:find("^bow") or key:find("^longbow")
+                or key:find("^crossbow")) and count<36 then
+            local speed=tonumber(record.speed)
+            if speed and speed>=45 and speed<=4000 then
+                records[key]={
+                    speed=speed,gravity=tonumber(record.gravity),
+                    releaseDelay=tonumber(record.releaseDelay),
+                    samples=math.clamp(tonumber(record.samples) or 1,1,200),
+                    gravitySamples=math.clamp(tonumber(record.gravitySamples) or 0,0,200),
+                    delaySamples=math.clamp(tonumber(record.delaySamples) or 0,0,200)
+                }
+                count+=1
+            end
+        end
+    end
+    local ok=pcall(function()
+        writefile(settingsFolder.."/Walls-Ballistics.json",
+            HttpService:JSONEncode({schema=1,records=records}))
+    end)
+    hub.runtime.ballisticsPersisted=ok
+end
+function U.loadBallistics()
+    if not hub.capability.persistence or type(readfile)~="function"
+        or type(isfile)~="function" then return end
+    pcall(function()
+        local path=settingsFolder.."/Walls-Ballistics.json"
+        if not isfile(path) then return end
+        local raw=readfile(path)
+        if type(raw)~="string" or #raw>28000 then return end
+        local decoded=HttpService:JSONDecode(raw)
+        if type(decoded)~="table" or decoded.schema~=1
+            or type(decoded.records)~="table" then return end
+        local count=0
+        for key,record in pairs(decoded.records) do
+            if count>=36 then break end
+            if type(key)=="string" and #key<=180 and type(record)=="table"
+                and (key:find("^spear") or key:find("^bow")
+                    or key:find("^longbow") or key:find("^crossbow")) then
+                local speed=tonumber(record.speed)
+                local gravity=tonumber(record.gravity)
+                if speed and speed>=45 and speed<=4000 then
+                    if gravity and (gravity<Workspace.Gravity*0.08
+                        or gravity>Workspace.Gravity*1.6) then gravity=nil end
+                    learnedBallistics[key]={
+                        speed=speed,gravity=gravity,
+                        releaseDelay=math.clamp(tonumber(record.releaseDelay) or 0,0,0.22),
+                        samples=math.clamp(tonumber(record.samples) or 1,1,200),
+                        gravitySamples=math.clamp(tonumber(record.gravitySamples) or 0,0,200),
+                        delaySamples=math.clamp(tonumber(record.delaySamples) or 0,0,200),
+                        updatedAt=now()
+                    }
+                    count+=1
+                end
+            end
+        end
+        hub.runtime.ballisticsRestored=count
+    end)
+end
+U.loadBallistics()
 local function ballisticKey(obj,kind)
     local generic=tostring(kind or "projectile")
     local id=typeof(obj)=="Instance" and itemIdentity(obj) or ""
@@ -2006,6 +2073,14 @@ local function rememberBallistics(key,kind,speed,gravity,releaseDelay)
     if key==generic then learnedBallistics[generic]=learned end
     table.clear(weaponProfileCache)
     hub.learnedBallistics=learnedBallistics
+    -- A short debounce prevents a disk write on each observed projectile.
+    if not hub.runtime.ballisticsSavePending then
+        hub.runtime.ballisticsSavePending=true
+        task.delay(5,function()
+            hub.runtime.ballisticsSavePending=false
+            if hub.active then U.saveBallistics() end
+        end)
+    end
 end
 
 local function inspectLaunchedPart(part)
@@ -5113,6 +5188,7 @@ function hub:healthCheck()
     self.health.explicitFactionAllies=true
     self.health.selectiveTargetInvalidation=true
     self.health.lowerDiscoveryScanRate=true
+    self.health.persistedProjectileCalibration=true
     self.health.sniperFovTransitionSafe=true
     self.health.menuStateSnapshot=true
     self.health.uiScaleConnectionSafe=true
@@ -5145,6 +5221,7 @@ end
 
 function hub:unload(reason)
     if not self.active then return end
+    pcall(U.saveBallistics)
     self.active=false
     self.resetAimSession("UNLOADED",true)
     if self.health then self.health.gui=false self.health.input=false self.health.camera=false end
