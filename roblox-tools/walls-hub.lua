@@ -1,7 +1,9 @@
--- Vexed Walls Hub stable loader (RC14 bow arc/teleport preferences; RC13/RC12/RC9 rollbacks).
+-- Vexed Walls Hub stable loader (RC15 register-safe settings; diagnostic fallback and earlier releases).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="5.0.14-rc15",commit="e6df3d84fafada44d7c594fd5cfc0f50200ceff9",path="roblox-tools/walls-hub-v5.0.14-rc15.lua",bytes=370389,markers={"local VERSION = \"5.0.14-rc15\"","Vexed Walls Hub 5.0.14-rc15","function U.decodeSettingsSnapshot(","function U.publishSettingsSnapshot(","self.health.nativeBowArcAim=true","self.health.sectorTeleportSettings=true","self.health.settingsFalsePreserved=true","cfg.settingsRevision=25"},health=true},
+
  {version="5.0.13-rc14",commit="002e1919fbe50cfbf3d04b1ce8c9a70746237ce8",path="roblox-tools/walls-hub-v5.0.13-rc14.lua",bytes=370319,markers={"local VERSION = \"5.0.13-rc14\"","Vexed Walls Hub 5.0.13-rc14","self.health.nativeBowArcAim=true","self.health.sectorTeleportSettings=true","self.health.settingsFalsePreserved=true","function U.nativeSpearGuideClosest(","function hub:refreshOreFinder()","cfg.settingsRevision=25"},health=true},
  {version="5.0.12-rc13",commit="1184c3f9dd7df61151781606cfb651359283a22f",path="roblox-tools/walls-hub-v5.0.12-rc13.lua",bytes=369077,markers={"local VERSION = \"5.0.12-rc13\"","Vexed Walls Hub 5.0.12-rc13","self.health.sectorTeleportSettings=true","self.health.settingsFalsePreserved=true","cfg.settingsRevision=25"},health=true},
  {version="5.0.11-rc12",commit="831af6f17a42f9725384a609f96c23eee8f5ccd0",path="roblox-tools/walls-hub-v5.0.11-rc12.lua",bytes=366309,markers={"local VERSION = \"5.0.11-rc12\"","Vexed Walls Hub 5.0.11-rc12","local function oreOwner(","function U.oreDisplayName(","function hub:refreshOreFinder()","self.health.ukBackquoteTildeMenu=true","self.health.oreEInteractionPriority=true","cfg.settingsRevision=24"},health=true},
@@ -81,9 +83,14 @@ local function run(spec)
  return result
 end
 local lastErr
-for _,spec in ipairs(releases) do
+for index,spec in ipairs(releases) do
  local result,err=run(spec)
- if result then return result end
+ if result then
+  print("[Walls Hub] Stable loaded "..spec.version)
+  if index>1 then warn("[Walls Hub] Fallback selected "..spec.version.." after "..tostring(index-1).." rejected release(s)") end
+  return result
+ end
+ if index<=5 then warn("[Walls Hub] "..spec.version.." rejected: "..tostring(err)) end
  lastErr=err
 end
 warn("[Walls Hub] Stable recovery chain failed: "..tostring(lastErr))
