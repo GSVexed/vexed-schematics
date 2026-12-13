@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (v4.1.24 authoritative automatic camera lock primary + recovery chain).
+-- Vexed Walls Hub stable loader (v4.1.25 release-safe projectile lock primary + recovery chain).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="4.1.25",commit="76feacb42cccbde5efb87b8a1cffc2b431792995",path="roblox-tools/walls-hub-v4.1.25.lua",bytes=124315,health=true,markers={'local VERSION = "4.1.25"',"Vexed Walls Hub 4.1.25","function hub:healthCheck()","beginAimReleaseCommit","SHOT COMMIT","aimReleaseHoldUntil"}},
  {version="4.1.24",commit="36279dd11a39ef5d2a2acf80bde12ba6e9ff7f3d",path="roblox-tools/walls-hub-v4.1.24.lua",bytes=122585,health=true,markers={'local VERSION = "4.1.24"',"Vexed Walls Hub 4.1.24","function hub:healthCheck()","AimStatusHUD","GetPropertyChangedSignal(\"CFrame\")","CAMERA HELD"}},
  {version="4.1.23",commit="dc2e9ecd1d44f9da9749a53bd7f6c0852df2d374",path="roblox-tools/walls-hub-v4.1.23.lua",bytes=113612,health=true,markers={'local VERSION = "4.1.23"',"Vexed Walls Hub 4.1.23","function hub:healthCheck()","PredictedAimPoint","Enum.RenderPriority.Last.Value+100","CFRAME+INPUT"}},
  {version="4.1.22",commit="20ea554004c3c654b61611b1c3e9cbc20408c3d3",path="roblox-tools/walls-hub-v4.1.22.lua",bytes=111806,health=true,markers={'local VERSION = "4.1.22"',"Vexed Walls Hub 4.1.22","function hub:healthCheck()","PredictedAimPoint","local function compensatedDelta(t)","Enum.RenderPriority.Last.Value-1"}},
