@@ -1764,7 +1764,11 @@ function U.mountedAimContext()
                             break
                         end
                     end
-                    node=node.Parent and node.Parent:FindFirstAncestorOfClass("Model") or nil
+                    if node.Parent and node.Parent:IsA("Model") then
+                        node=node.Parent
+                    else
+                        node=node.Parent and node.Parent:FindFirstAncestorOfClass("Model") or nil
+                    end
                 end
                 if mountModel then break end
             end
@@ -3498,6 +3502,10 @@ local function activeAimContext()
     aimUiBlocked=false
     local physicalRmb=UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
     if not aimRmbHeld and not physicalRmb then hub.runtime.scopedSniperHold=nil end
+    local mounted=U.mountedAimContext()
+    diag.mountedThirdPerson=mounted.active
+    diag.mountedCameraDistance=mounted.separation
+    diag.mountedModel=mounted.model and mounted.model.Name or nil
     hub.aimDiagnostics.physicalRmb=physicalRmb
     local releaseCommit=not aimRmbHeld and not physicalRmb and now()<aimReleaseHoldUntil
     hub.aimReleaseCommit=releaseCommit
@@ -3518,6 +3526,7 @@ local function activeAimContext()
     local blockingItem=heldNonRangedUseObject()
     if blockingItem then
         hub.runtime.scopedSniperHold=nil
+        hub.runtime.lastVerifiedRangedWeapon=nil
         lastAimWeapon=nil
         hub._lastWeaponSeenAt=0
         aimReleaseHoldUntil=0
@@ -3542,6 +3551,9 @@ local function activeAimContext()
         else
             lastAimWeapon=equipped
             hub._lastWeaponSeenAt=now()
+            hub.runtime.lastVerifiedRangedWeapon={
+                object=equipped,character=LocalPlayer.Character,seenAt=now()
+            }
             -- A scoped viewmodel can briefly disappear/reparent during the zoom
             -- transition. Retain only a previously verified sniper while RMB
             -- stays physically held and the same character remains equipped.
@@ -3568,6 +3580,25 @@ local function activeAimContext()
         if retained.projectile then equipped=lastAimWeapon end
     end
 
+    -- Walls may hide or reparent the weapon viewmodel when Ctrl pulls the
+    -- mount camera behind the wolf. Reuse only a recently VERIFIED ranged
+    -- object while RMB is held, for the same living character. Never infer a
+    -- weapon from a backpack slot or activate while food is in use.
+    diag.mountedWeaponRetained=false
+    if not equipped and mounted.active and (aimRmbHeld or physicalRmb) then
+        local last=hub.runtime.lastVerifiedRangedWeapon
+        if last and last.object and last.character==LocalPlayer.Character
+            and now()-(last.seenAt or 0)<=4.0 then
+            local retainedProfile=weaponProfile(last.object)
+            if retainedProfile.firearm or retainedProfile.projectile then
+                equipped=last.object
+                lastAimWeapon=equipped
+                diag.mountedWeaponRetained=true
+                if equipped.Parent then last.seenAt=now() end
+            end
+        end
+    end
+
     -- Never drop a verified sniper merely because its render/viewmodel wrapper
     -- changes during ADS. A narrow optic or a brief (0.9 s) transition is
     -- required; inventory, food, menu and freecam have already been excluded.
@@ -3592,7 +3623,7 @@ local function activeAimContext()
         diag.gravitySamples=0
         diag.gravityMeasured=false
         diag.predictionBounded=false
-        diag.reason="NO RANGED WEAPON"
+        diag.reason=mounted.active and "MOUNT WEAPON NOT FOUND" or "NO RANGED WEAPON"
         aimReleaseHoldUntil=0
         hub.aimReleaseCommit=false
         return false,nil
@@ -3860,7 +3891,11 @@ local function applyAimHelper(target,dt)
     local sniperWeapon=profile.firearm==true and (
         sniperIdentity:find("sniper",1,true)~=nil
         or (profile.object and descendantMatchesTokens(profile.object,{"sniper"})))
-    local scopedOptic=profile.firearm==true and (sniperWeapon or effectiveFov<43)
+    local mounted=U.mountedAimContext()
+    -- Mounted orbit input is NOT a sniper scope. Give its controller its own
+    -- sensitivity history instead of reusing the proven first-person optic.
+    local scopedOptic=not mounted.active and profile.firearm==true
+        and (sniperWeapon or effectiveFov<43)
     hub.aimDiagnostics.sniperWeapon=sniperWeapon==true
     -- A zoom animation crosses multiple 2-degree buckets per second. Repeated
     -- calibration resets are particularly destructive on the sniper's low
@@ -3868,7 +3903,8 @@ local function applyAimHelper(target,dt)
     local fovBucket=math.floor((effectiveFov/5)+0.5)*5
     local weaponContext=profile.object and ballisticKey(profile.object,profile.kind or "unknown")
         or tostring(profile.kind or (profile.firearm and "firearm" or "unknown"))
-    local contextKey=weaponContext..(scopedOptic and ":SCOPE" or (":ADS:"..tostring(fovBucket)))
+    local contextKey=weaponContext..(mounted.active and ":MOUNT:3P"
+        or (scopedOptic and ":SCOPE" or (":ADS:"..tostring(fovBucket))))
     hub.aimDiagnostics.scopedOptic=scopedOptic
     hub.aimDiagnostics.effectiveFov=effectiveFov
     if aimInputServo.contextKey~=contextKey then
@@ -4382,9 +4418,11 @@ RunService:BindToRenderStep(CAMERA_RENDER_ACTION,Enum.RenderPriority.Last.Value+
                 local isSniperHeld=heldWeapon and (
                     itemIdentity(heldWeapon):find("sniper",1,true)~=nil
                     or descendantMatchesTokens(heldWeapon,{"sniper"}))
+                local mounted=U.mountedAimContext()
                 local scopedWeapon=aimRmbHeld and (isSniperHeld
-                    or (nativeFov<43 and nativeFov<cfg.camera.fovValue-7))
-                if not scopedWeapon then
+                    or (nativeFov<43 and nativeFov<cfg.camera.fovValue-7)))
+                -- Respect Walls' native over-the-shoulder mount FOV too.
+                if not scopedWeapon and not mounted.active then
                     Camera.FieldOfView=cfg.camera.fovValue
                 end
             else
@@ -5168,7 +5206,14 @@ connect(RunService.RenderStepped,function()
             idleUtility=heldNonRangedUseObject()
             if not idleUtility then
                 idleWeapon=equippedAimObject()
-                if idleWeapon then idleProfile=weaponProfile(idleWeapon) end
+                if idleWeapon then
+                    idleProfile=weaponProfile(idleWeapon)
+                    if idleProfile.firearm or idleProfile.projectile then
+                        hub.runtime.lastVerifiedRangedWeapon={
+                            object=idleWeapon,character=LocalPlayer.Character,seenAt=now()
+                        }
+                    end
+                end
             end
         end
         local learned=diag.projectile and learnedProfileFor(lastAimWeapon,diag.weaponKind) or nil
@@ -5210,10 +5255,10 @@ connect(RunService.RenderStepped,function()
             hudValue="HOLD  •  "..target.."  •  OCCLUDED"
             hudColour=Color3.fromRGB(167,157,196)
         elseif hub.aimState=="LOCK" then
-            hudValue="LOCK  •  "..target.."  •  "..pointMode
+            hudValue=(diag.mountedThirdPerson and "MOUNT LOCK" or "LOCK").."  •  "..target.."  •  "..pointMode
             hudColour=Color3.fromRGB(83,216,151)
         elseif hub.aimState=="PULL" then
-            hudValue="TRACK  •  "..target.."  •  "..pointMode
+            hudValue=(diag.mountedThirdPerson and "MOUNT TRACK" or "TRACK").."  •  "..target.."  •  "..pointMode
             hudColour=Color3.fromRGB(255,199,92)
         else
             hudValue="SEARCH  •  "..mode:upper().."  •  "..tostring(diag.reason or "NO TARGET"):upper()
@@ -5272,6 +5317,10 @@ function hub:healthCheck()
     self.health.selectiveTargetInvalidation=true
     self.health.lowerDiscoveryScanRate=true
     self.health.persistedProjectileCalibration=true
+    self.health.mountedThirdPersonDetection=true
+    self.health.mountedRiderOcclusion=true
+    self.health.mountedWeaponHandoff=true
+    self.health.mountedInputCalibrationIsolation=true
     self.health.sniperFovTransitionSafe=true
     self.health.menuStateSnapshot=true
     self.health.uiScaleConnectionSafe=true
