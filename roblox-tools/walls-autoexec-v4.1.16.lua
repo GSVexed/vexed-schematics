@@ -5,15 +5,15 @@ local env=type(getgenv)=="function" and getgenv() or _G
 local state=env.VEXED_WALLS_BOOT
 if type(state)=="table" and state.job==game.JobId and (state.loading or (state.hub and state.hub.active)) then return end
 state={job=game.JobId,loading=true}; env.VEXED_WALLS_BOOT=state
-local SOURCE_COMMIT="1b0ad471286328ba115932f978de743de12992e4"
+local SOURCE_COMMIT="5839c45ccc1ca01d882c3e1fc30da763364069d8"
 local URL="https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..SOURCE_COMMIT.."/roblox-tools/walls-hub-v4.1.16.lua"
 local ok,body
 for attempt=1,3 do
  ok,body=pcall(function() return game:HttpGet(URL) end)
- if ok and type(body)=="string" and #body==84483 and body:find('local VERSION = "4.1.16"',1,true) then break end
+ if ok and type(body)=="string" and #body==84522 and body:find('local VERSION = "4.1.16"',1,true) then break end
  if attempt<3 then task.wait(0.35*attempt) end
 end
-if ok and type(body)=="string" and #body==84483
+if ok and type(body)=="string" and #body==84522
  and body:find('local VERSION = "4.1.16"',1,true)
  and body:find("Vexed Walls Hub 4.1.16",1,true)
  and body:find("creatureDisplayName",1,true)
