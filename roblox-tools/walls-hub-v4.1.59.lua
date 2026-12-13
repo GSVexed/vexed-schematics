@@ -1253,7 +1253,13 @@ end
 function U.namedHeadPart(model)
     for _,name in ipairs(CONST.headStrongNames) do
         local part=model:FindFirstChild(name,true)
-        if U.partUsable(part) then return part,name end
+        -- A transparent named Head/Skull can still be the game's real hit part.
+        -- Accept strong anatomical names unless they belong to equipment.
+        if part and part:IsA("BasePart") and part.Size.Magnitude>0.08
+            and not part:FindFirstAncestorOfClass("Tool")
+            and not part:FindFirstAncestorOfClass("Accessory") then
+            return part,name
+        end
     end
     local best,bestScore
     for _,d in ipairs(model:GetDescendants()) do
@@ -1403,8 +1409,22 @@ function U.pointVisible(origin,point,targetModel)
     local liveCamera=Workspace.CurrentCamera
     if liveCamera then ignore[#ignore+1]=liveCamera end
     params.FilterDescendantsInstances=ignore
-    local hit=Workspace:Raycast(origin,delta,params)
-    return not hit or U.sameCreatureAssembly(hit.Instance,targetModel)
+    for _=1,4 do
+        local hit=Workspace:Raycast(origin,delta,params)
+        if not hit then return true end
+        if U.sameCreatureAssembly(hit.Instance,targetModel) then return true end
+        local blocker=hit.Instance
+        -- Ignore only invisible, non-collidable helper/trigger geometry. Solid or
+        -- visible world cover still blocks acquisition normally.
+        if blocker and blocker:IsA("BasePart") and blocker.Transparency>=0.95
+            and blocker.CanCollide==false then
+            ignore[#ignore+1]=blocker
+            params.FilterDescendantsInstances=ignore
+        else
+            return false
+        end
+    end
+    return false
 end
 
 local function collectTargets(forceFresh)
@@ -4727,6 +4747,8 @@ function hub:healthCheck()
     self.health.matureAimCalibration=true
     self.health.motionSafeOvershoot=true
     self.health.namedHeadCentre=true
+    self.health.transparentNamedHeadSafe=true
+    self.health.helperOcclusionSafe=true
     self.health.uniqueProjectileCalibration=true
     self.health.projectilePoolSafe=true
     self.health.weaponSpecificBallistics=true
