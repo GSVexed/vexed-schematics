@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (v4.1.64 wolf summon ground reliability primary).
+-- Vexed Walls Hub stable loader (v4.1.65 sniper microtracking and wolf reliability primary).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="4.1.65",commit="353256e4e1b6c2207e8f877feb41b42f920b2c12",path="roblox-tools/walls-hub-v4.1.65.lua",bytes=218064,health=true,markers={'local VERSION = "4.1.65"',"Vexed Walls Hub 4.1.65","self.health.scopedHeadMicroTracking=true","self.health.wolfGroundRecovery=true","cfg.settingsRevision=21"}},
  {version="4.1.64",commit="093c383c90295a3a8b7e2ffa4d608988504d6aa0",path="roblox-tools/walls-hub-v4.1.64.lua",bytes=217165,health=true,markers={'local VERSION = "4.1.64"',"Vexed Walls Hub 4.1.64","self.health.wolfGroundAdvisory=true","self.health.wolfGroundRecovery=true","cfg.settingsRevision=21"}},
  {version="4.1.63",commit="8a4400b69d54c9de9f94a37602c3ba70ae9da724",path="roblox-tools/walls-hub-v4.1.63.lua",bytes=215858,health=true,markers={'local VERSION = "4.1.63"',"Vexed Walls Hub 4.1.63","self.health.scopedCalibrationPersistence=true","self.health.scopedLowSensitivityProbe=true","self.health.wolfGroundPreflight=true","cfg.settingsRevision=21"}},
  {version="4.1.62",commit="91b80203cce271e6847c0fc6557d70dd291bf68d",path="roblox-tools/walls-hub-v4.1.62.lua",bytes=212677,health=true,markers={'local VERSION = "4.1.62"',"Vexed Walls Hub 4.1.62","self.health.scopeFovPreservation=true","self.health.scopedAimCalibration=true","self.health.sniperRecognition=true","self.health.freecamHandoffCleanup=true","cfg.settingsRevision=21"}},
