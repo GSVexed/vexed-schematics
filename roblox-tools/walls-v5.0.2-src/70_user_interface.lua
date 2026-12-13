@@ -1,0 +1,798 @@
+-- ---------- UI ----------
+local function buildUi()
+local function parentForGui()
+    if type(gethui)=="function" then local ok,v=pcall(gethui) if ok and typeof(v)=="Instance" then return v end end
+    return CoreGui
+end
+local oldGui=parentForGui():FindFirstChild("VexedWallsHub")
+if oldGui then oldGui:Destroy() end
+local oldAimGui=parentForGui():FindFirstChild("VexedWallsAimGuide")
+if oldAimGui then oldAimGui:Destroy() end
+local gui=Instance.new("ScreenGui")
+gui.Name="VexedWallsHub"
+gui.ResetOnSpawn=false
+gui.DisplayOrder=10000
+gui.IgnoreGuiInset=false
+gui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+gui.Parent=parentForGui()
+hub.gui=gui
+
+-- Independent inset-free overlay for the predicted aim point. Keeping this separate
+-- from the menu prevents HUD scaling/dragging from shifting the guide.
+local aimGui=Instance.new("ScreenGui")
+aimGui.Name="VexedWallsAimGuide"
+aimGui.ResetOnSpawn=false
+aimGui.DisplayOrder=9999
+aimGui.IgnoreGuiInset=true
+aimGui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+aimGui.Parent=parentForGui()
+hub.aimGui=aimGui
+
+aimGuide=Instance.new("Frame")
+aimGuide.Name="PredictedAimPoint"
+aimGuide.AnchorPoint=Vector2.new(0.5,0.5)
+aimGuide.Size=UDim2.fromOffset(12,12)
+aimGuide.BackgroundTransparency=1
+aimGuide.BorderSizePixel=0
+aimGuide.Visible=false
+aimGuide.ZIndex=20
+aimGuide.Parent=aimGui
+local guideCorner=Instance.new("UICorner")
+guideCorner.CornerRadius=UDim.new(1,0)
+guideCorner.Parent=aimGuide
+local guideStroke=Instance.new("UIStroke")
+guideStroke.Thickness=1.5
+guideStroke.Transparency=0.08
+guideStroke.Color=Color3.fromRGB(255,220,120)
+guideStroke.Parent=aimGuide
+local guideDot=Instance.new("Frame")
+guideDot.Name="Center"
+guideDot.AnchorPoint=Vector2.new(0.5,0.5)
+guideDot.Position=UDim2.fromScale(0.5,0.5)
+guideDot.Size=UDim2.fromOffset(2,2)
+guideDot.BorderSizePixel=0
+guideDot.BackgroundColor3=Color3.fromRGB(255,240,190)
+guideDot.ZIndex=21
+guideDot.Parent=aimGuide
+local guideDotCorner=Instance.new("UICorner")
+guideDotCorner.CornerRadius=UDim.new(1,0)
+guideDotCorner.Parent=guideDot
+
+-- Persistent lower HUD: the old diagnostic only lived inside the menu, which
+-- made it impossible to tell READY / NO TARGET / PULL / LOCK during real play.
+aimHudFrame=Instance.new("Frame")
+aimHudFrame.Name="AimStatusHUD"
+aimHudFrame.AnchorPoint=Vector2.new(0.5,1)
+aimHudFrame.Position=UDim2.new(0.5,0,1,-10)
+aimHudFrame.Size=UDim2.fromOffset(370,26)
+aimHudFrame.BackgroundColor3=Color3.fromRGB(13,16,21)
+aimHudFrame.BackgroundTransparency=0.20
+aimHudFrame.BorderSizePixel=0
+aimHudFrame.Visible=false
+aimHudFrame.ZIndex=30
+aimHudFrame.Parent=aimGui
+hub.aimHud=aimHudFrame
+local aimHudCorner=Instance.new("UICorner")
+aimHudCorner.CornerRadius=UDim.new(0,8)
+aimHudCorner.Parent=aimHudFrame
+local aimHudStroke=Instance.new("UIStroke")
+aimHudStroke.Thickness=1
+aimHudStroke.Transparency=0.25
+aimHudStroke.Color=Color3.fromRGB(69,78,94)
+aimHudStroke.Parent=aimHudFrame
+aimHudDot=Instance.new("Frame")
+aimHudDot.Name="StateDot"
+aimHudDot.AnchorPoint=Vector2.new(0.5,0.5)
+aimHudDot.Position=UDim2.fromOffset(14,13)
+aimHudDot.Size=UDim2.fromOffset(7,7)
+aimHudDot.BackgroundColor3=Color3.fromRGB(116,165,230)
+aimHudDot.BorderSizePixel=0
+aimHudDot.ZIndex=31
+aimHudDot.Parent=aimHudFrame
+local aimHudDotCorner=Instance.new("UICorner")
+aimHudDotCorner.CornerRadius=UDim.new(1,0)
+aimHudDotCorner.Parent=aimHudDot
+aimHudText=Instance.new("TextLabel")
+aimHudText.Name="Status"
+aimHudText.BackgroundTransparency=1
+aimHudText.Position=UDim2.fromOffset(26,0)
+aimHudText.Size=UDim2.fromOffset(334,26)
+aimHudText.Font=Enum.Font.GothamMedium
+aimHudText.TextSize=10
+aimHudText.TextColor3=Color3.fromRGB(228,233,241)
+aimHudText.TextXAlignment=Enum.TextXAlignment.Left
+aimHudText.TextTruncate=Enum.TextTruncate.AtEnd
+aimHudText.Text="READY  •  RMB TO LOCK"
+aimHudText.ZIndex=31
+aimHudText.Parent=aimHudFrame
+
+local C={
+    bg=Color3.fromRGB(15,17,21),
+    panel=Color3.fromRGB(22,25,31),
+    row=Color3.fromRGB(28,32,39),
+    rowHover=Color3.fromRGB(33,38,46),
+    line=Color3.fromRGB(48,54,65),
+    text=Color3.fromRGB(240,243,248),
+    dim=Color3.fromRGB(148,155,169),
+    accent=Color3.fromRGB(99,166,255),
+    danger=Color3.fromRGB(255,110,110),
+    on=Color3.fromRGB(49,112,78),
+    off=Color3.fromRGB(52,57,67)
+}
+local function corner(obj,r)
+    local c=Instance.new("UICorner")
+    c.CornerRadius=UDim.new(0,r or 7)
+    c.Parent=obj
+    return obj
+end
+local function stroke(obj,col,t)
+    local st=Instance.new("UIStroke")
+    st.Color=col or C.line
+    st.Transparency=t or 0
+    st.Thickness=1
+    st.Parent=obj
+    return obj
+end
+local function label(parent,text,x,y,w,h,size,col)
+    local l=Instance.new("TextLabel")
+    l.BackgroundTransparency=1
+    l.Text=tostring(text or "")
+    l.TextColor3=col or C.text
+    l.Font=Enum.Font.GothamMedium
+    l.TextSize=size or 12
+    l.TextXAlignment=Enum.TextXAlignment.Left
+    l.TextYAlignment=Enum.TextYAlignment.Center
+    l.TextWrapped=false
+    l.TextTruncate=Enum.TextTruncate.AtEnd
+    l.Position=UDim2.fromOffset(x,y)
+    l.Size=UDim2.fromOffset(w,h)
+    l.Parent=parent
+    return l
+end
+local function button(parent,text,x,y,w,h)
+    local b=Instance.new("TextButton")
+    b.AutoButtonColor=false
+    b.Text=tostring(text or "")
+    b.TextColor3=C.text
+    b.Font=Enum.Font.GothamMedium
+    b.TextSize=11
+    b.BackgroundColor3=C.off
+    b.BorderSizePixel=0
+    b.Position=UDim2.fromOffset(x,y)
+    b.Size=UDim2.fromOffset(w,h)
+    b.TextTruncate=Enum.TextTruncate.AtEnd
+    b.Parent=parent
+    corner(b,6)
+    stroke(b,C.line,0.15)
+    connect(b.MouseEnter,function() if b.BackgroundColor3==C.off then b.BackgroundColor3=C.rowHover end end)
+    connect(b.MouseLeave,function() if b.BackgroundColor3==C.rowHover then b.BackgroundColor3=C.off end end)
+    return b
+end
+local function panel(parent,x,y,w,h,r)
+    local f=corner(Instance.new("Frame"),r or 8)
+    f.BackgroundColor3=C.panel
+    f.BorderSizePixel=0
+    f.Position=UDim2.fromOffset(x,y)
+    f.Size=UDim2.fromOffset(w,h)
+    f.Parent=parent
+    stroke(f,C.line,0.25)
+    return f
+end
+
+local window=corner(Instance.new("Frame"),11)
+window.Name="Window"
+window.Size=UDim2.fromOffset(500,462)
+window.AnchorPoint=Vector2.new(.5,.5)
+window.Position=UDim2.fromScale(.5,.5)
+window.BackgroundColor3=C.bg
+window.BorderSizePixel=0
+window.Parent=gui
+window.Active=true
+stroke(window,C.line,0)
+local uiScale=Instance.new("UIScale")
+uiScale.Name="ResponsiveScale"
+uiScale.Scale=1
+uiScale.Parent=window
+local scaleCamera=nil
+local function refreshUiScale()
+    Camera=Workspace.CurrentCamera or Camera
+    if Camera~=scaleCamera then
+        if hub._scaleCameraConnection then
+            pcall(function() hub._scaleCameraConnection:Disconnect() end)
+            hub._scaleCameraConnection=nil
+        end
+        scaleCamera=Camera
+        if scaleCamera then
+            hub._scaleCameraConnection=scaleCamera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshUiScale)
+        end
+    end
+    local viewport=Camera and Camera.ViewportSize or Vector2.new(1920,1080)
+    uiScale.Scale=math.clamp(math.min(1,viewport.X/620,viewport.Y/600),0.76,1)
+end
+refreshUiScale()
+connect(Workspace:GetPropertyChangedSignal("CurrentCamera"),refreshUiScale)
+
+local title=label(window,"VEXED  /  WALLS",18,13,260,24,16,C.text)
+local versionLabel=label(window,"v"..VERSION,18,37,90,16,10,C.dim)
+local saveLabel=label(window,"AUTO-SAVE",108,37,76,16,9,C.dim)
+local close=button(window,"X",452,14,30,28)
+
+local tabs={}
+local tabNames={"Visuals","Combat","Camera","Utility"}
+for i,name in ipairs(tabNames) do
+    local x=14+(i-1)*118
+    local b=button(window,name,x,68,110,28)
+    tabs[name]=b
+end
+
+local bodyPanel=panel(window,14,106,472,302,9)
+bodyPanel.ClipsDescendants=true
+local body=Instance.new("Frame")
+body.Name="Body"
+body.BackgroundTransparency=1
+body.Position=UDim2.fromOffset(10,10)
+body.Size=UDim2.fromOffset(452,282)
+body.ClipsDescendants=true
+body.Parent=bodyPanel
+
+local statusPanel=panel(window,14,420,472,28,7)
+local status=label(statusPanel,"",10,4,452,20,10,C.dim)
+status.TextXAlignment=Enum.TextXAlignment.Center
+status.TextTruncate=Enum.TextTruncate.AtEnd
+local toastText=""
+local toastUntil=0
+local function announce(text)
+    toastText=tostring(text or "")
+    toastUntil=now()+1.5
+end
+
+local pageFrames={}
+for _,name in ipairs(tabNames) do
+    local f=Instance.new("Frame")
+    f.Name=name
+    f.BackgroundTransparency=1
+    f.Size=UDim2.fromScale(1,1)
+    f.Visible=false
+    f.ClipsDescendants=true
+    f.Parent=body
+    pageFrames[name]=f
+end
+
+local rows={}
+local function refreshRow(row)
+    local value=row.get()
+    if row.kind=="toggle" then
+        row.button.Text=value and "ON" or "OFF"
+        row.button.BackgroundColor3=value and C.on or C.off
+    elseif row.kind=="choice" then
+        row.button.Text=tostring(value)
+        row.button.BackgroundColor3=C.off
+    elseif row.kind=="number" then
+        row.button.Text=tostring(math.floor(value+0.5))..(row.suffix or "")
+        row.button.BackgroundColor3=C.off
+    end
+end
+local function rowFrame(parent,y)
+    local f=corner(Instance.new("Frame"),7)
+    f.BackgroundColor3=C.row
+    f.BorderSizePixel=0
+    f.Position=UDim2.fromOffset(0,y)
+    f.Size=UDim2.fromOffset(452,32)
+    f.ClipsDescendants=true
+    f.Parent=parent
+    return f
+end
+local function addToggle(parent,y,name,get,set)
+    local f=rowFrame(parent,y)
+    label(f,name,12,6,320,20,11,C.text)
+    local b=button(f,"OFF",362,4,78,24)
+    local row={kind="toggle",button=b,get=get}
+    rows[#rows+1]=row
+    refreshRow(row)
+    connect(b.Activated,function()
+        set(not get())
+        refreshRow(row)
+        saveSettings()
+    end)
+    return y+37
+end
+local function addChoice(parent,y,name,get,set,values)
+    local f=rowFrame(parent,y)
+    label(f,name,12,6,286,20,11,C.text)
+    local b=button(f,tostring(get()),320,4,120,24)
+    local row={kind="choice",button=b,get=get}
+    rows[#rows+1]=row
+    refreshRow(row)
+    connect(b.Activated,function()
+        local cur=get()
+        local idx=table.find(values,cur) or 1
+        idx=idx%#values+1
+        set(values[idx])
+        for _,other in ipairs(rows) do refreshRow(other) end
+        saveSettings()
+    end)
+    return y+37
+end
+local function addNumber(parent,y,name,get,set,lo,hi,step,suffix)
+    local f=rowFrame(parent,y)
+    label(f,name,12,6,285,20,11,C.text)
+    local minus=button(f,"-",314,4,30,24)
+    local value=button(f,"",348,4,66,24)
+    local plus=button(f,"+",418,4,30,24)
+    local row={kind="number",button=value,get=get,suffix=suffix}
+    rows[#rows+1]=row
+    refreshRow(row)
+    local function change(delta)
+        set(math.clamp(get()+delta,lo,hi))
+        refreshRow(row)
+        saveSettings()
+    end
+    connect(minus.Activated,function() change(-step) end)
+    connect(plus.Activated,function() change(step) end)
+    return y+37
+end
+local function addAction(parent,y,name,actionText,callback)
+    local f=rowFrame(parent,y)
+    label(f,name,12,6,286,20,11,C.text)
+    local b=button(f,actionText,320,4,120,24)
+    connect(b.Activated,function()
+        callback(b)
+    end)
+    return y+37,b
+end
+local function pageHint(parent,text)
+    local l=label(parent,text,2,0,448,20,9,C.dim)
+    l.TextXAlignment=Enum.TextXAlignment.Left
+    return 27
+end
+
+local worldUiRefreshGeneration=0
+local function refreshWorldVisualsNow()
+    -- Preset changes on large maps must not block the menu for a whole scan.
+    worldUiRefreshGeneration+=1
+    local generation=worldUiRefreshGeneration
+    task.defer(function()
+        local handled=0
+        for obj,cat in pairs(hub.trackedWorld) do
+            if not hub.active or generation~=worldUiRefreshGeneration then return end
+            updateWorldVisual(obj,cat)
+            handled+=1
+            if handled%72==0 then task.wait() end
+        end
+    end)
+end
+
+local function applyVisualPreset(name)
+    cfg.visuals.preset=name
+    if name=="Clean" then
+        cfg.visuals.players=true
+        cfg.visuals.playerTags=true
+        cfg.visuals.sleepingBags=true
+        cfg.visuals.hostiles=true
+        cfg.visuals.hostileTags=false
+        cfg.visuals.airdrops=true
+        cfg.visuals.worldTags=true
+        cfg.visuals.maxDistance=2500
+    elseif name=="Explore" then
+        cfg.visuals.players=true
+        cfg.visuals.playerTags=true
+        cfg.visuals.sleepingBags=true
+        cfg.visuals.hostiles=true
+        cfg.visuals.hostileTags=true
+        cfg.visuals.airdrops=true
+        cfg.visuals.worldTags=true
+        cfg.visuals.maxDistance=5000
+    elseif name=="Raid" then
+        cfg.visuals.players=true
+        cfg.visuals.playerTags=true
+        cfg.visuals.sleepingBags=true
+        cfg.visuals.hostiles=true
+        cfg.visuals.hostileTags=false
+        cfg.visuals.airdrops=false
+        cfg.visuals.worldTags=true
+        cfg.visuals.maxDistance=3000
+    end
+end
+
+local vf=pageFrames.Visuals
+local y=pageHint(vf,"Clean outlines + smart nearby labels. Z toggles World ESP.")
+y=addChoice(vf,y,"Visual preset",function()return cfg.visuals.preset end,function(v)applyVisualPreset(v) refreshWorldVisualsNow() end,{"Clean","Explore","Raid"})
+
+local worldRowY=y
+local worldRow=rowFrame(vf,worldRowY)
+label(worldRow,"World ESP",12,6,235,20,11,C.text)
+local worldDropButton=button(worldRow,"CATEGORIES",258,4,94,24)
+local worldMasterButton=button(worldRow,"OFF",362,4,78,24)
+local worldMasterRow={kind="toggle",button=worldMasterButton,get=function()return cfg.visuals.worldESP~=false end}
+rows[#rows+1]=worldMasterRow
+refreshRow(worldMasterRow)
+connect(worldMasterButton.Activated,function()
+    local value=not (cfg.visuals.worldESP~=false)
+    setWorldESP(value)
+    refreshRow(worldMasterRow)
+    refreshWorldVisualsNow()
+    announce("World ESP "..(value and "ON" or "OFF"))
+    saveSettings()
+end)
+y=worldRowY+37
+y=addToggle(vf,y,"Player ESP",function()return cfg.visuals.players end,function(v)cfg.visuals.players=v end)
+y=addToggle(vf,y,"Player names",function()return cfg.visuals.playerTags end,function(v)cfg.visuals.playerTags=v end)
+y=addNumber(vf,y,"World ESP range",function()return cfg.visuals.maxDistance end,function(v)cfg.visuals.maxDistance=v end,250,10000,250,"")
+y=addNumber(vf,y,"Player ESP range",function()return cfg.visuals.playerRange end,function(v)cfg.visuals.playerRange=v end,500,30000,500,"")
+
+local visualNote=label(vf,"Players: long range • World ESP: separate, lighter scanning.",2,y+4,448,18,9,C.dim)
+
+local worldDropdown=panel(vf,190,63,252,174,8)
+worldDropdown.Name="WorldESPDropdown"
+worldDropdown.Visible=false
+worldDropdown.ZIndex=40
+worldDropdown.ClipsDescendants=true
+local ddTitle=label(worldDropdown,"WORLD CATEGORIES",10,7,170,18,10,C.dim)
+ddTitle.ZIndex=41
+local ddClose=button(worldDropdown,"X",216,6,26,22)
+ddClose.ZIndex=41
+local function addDropToggle(yPos,name,get,set)
+    local l=label(worldDropdown,name,10,yPos,145,22,10,C.text)
+    l.ZIndex=41
+    local b=button(worldDropdown,"OFF",166,yPos,74,24)
+    b.ZIndex=41
+    local row={kind="toggle",button=b,get=get}
+    rows[#rows+1]=row
+    refreshRow(row)
+    connect(b.Activated,function()
+        set(not get())
+        refreshRow(row)
+        refreshWorldVisualsNow()
+        saveSettings()
+    end)
+end
+addDropToggle(31,"Sleeping bags",function()return cfg.visuals.sleepingBags end,function(v)cfg.visuals.sleepingBags=v end)
+addDropToggle(58,"Hostile PvE",function()return cfg.visuals.hostiles end,function(v)cfg.visuals.hostiles=v end)
+addDropToggle(85,"Airdrops",function()return cfg.visuals.airdrops end,function(v)cfg.visuals.airdrops=v end)
+addDropToggle(112,"World labels",function()return cfg.visuals.worldTags end,function(v)cfg.visuals.worldTags=v end)
+addDropToggle(139,"Hostile labels",function()return cfg.visuals.hostileTags end,function(v)cfg.visuals.hostileTags=v end)
+local function setWorldDropdown(value)
+    worldDropdown.Visible=value==true
+    worldDropButton.BackgroundColor3=worldDropdown.Visible and C.accent or C.off
+end
+connect(worldDropButton.Activated,function() setWorldDropdown(not worldDropdown.Visible) end)
+connect(ddClose.Activated,function() setWorldDropdown(false) end)
+
+local cf=pageFrames.Combat
+y=pageHint(cf,"Hold RMB: automatic response locks to head/intercept; no strength tuning needed.")
+y=addToggle(cf,y,"Aim helper",function()return cfg.combat.aimAssist end,function(v)cfg.combat.aimAssist=v end)
+cfg.combat.aimWhileFiring=false
+y=addChoice(cf,y,"Target mode",function()return cfg.combat.targetMode end,function(v)cfg.combat.targetMode=v end,{"Smart","Players","PvE"})
+y=addToggle(cf,y,"Head lock",function()return cfg.combat.headPriority end,function(v)cfg.combat.headPriority=v end)
+y=addToggle(cf,y,"Sticky target",function()return cfg.combat.stickiness end,function(v)cfg.combat.stickiness=v end)
+y=addToggle(cf,y,"Projectile prediction",function()return cfg.combat.prediction end,function(v)cfg.combat.prediction=v end)
+y=addNumber(cf,y,"Selection radius",function()return cfg.combat.radius end,function(v)cfg.combat.radius=v end,120,1400,40," px")
+
+local uf=pageFrames.Utility
+local uy=pageHint(uf,"Summon through Walls' own WolfPaw. Hub makes no extra server requests.")
+local mountStateLabel=label(uf,"",2,74,448,18,9,C.dim)
+mountStateLabel.TextXAlignment=Enum.TextXAlignment.Left
+local mountNote=label(uf,"Native cooldown and eligibility are controlled by Walls.",2,96,448,18,9,C.dim)
+mountNote.TextXAlignment=Enum.TextXAlignment.Left
+local utilityStatus=label(uf,"PERFORMANCE  •  initializing",2,133,448,18,9,C.dim)
+utilityStatus.TextXAlignment=Enum.TextXAlignment.Left
+local utilityEsp=label(uf,"ESP  •  initializing",2,155,448,18,9,C.dim)
+utilityEsp.TextXAlignment=Enum.TextXAlignment.Left
+local terrainStatus=label(uf,"TERRAIN  •  observing streaming",2,174,448,18,9,C.dim)
+terrainStatus.TextXAlignment=Enum.TextXAlignment.Left
+local copyReportButton=button(uf,"COPY DIAGNOSTICS",2,192,172,27)
+connect(copyReportButton.MouseButton1Click,function()
+    local ok,result=pcall(function()
+        return HttpService:JSONEncode({
+            version=VERSION,
+            runtime=hub:debugRuntimeHealth(),
+            registry=hub:debugEntityRegistry(450),
+            esp=hub:debugEspCoverage(450),
+            interaction=hub:debugInteractionMode(),
+            worldStreaming=hub:debugWorldStreaming(),
+            playerRange=hub:debugPlayerRangeCoverage(),
+        })
+    end)
+    if not ok then announce("DIAGNOSTICS UNAVAILABLE") return end
+    local setter=resolveExecutorFunction({"setclipboard","toclipboard","set_clipboard"})
+    if not setter then announce("CLIPBOARD NOT SUPPORTED") return end
+    local wrote=pcall(setter,result)
+    announce(wrote and "DIAGNOSTICS COPIED" or "CLIPBOARD FAILED")
+end)
+
+local camf=pageFrames.Camera
+y=pageHint(camf,"Tap Left Alt: freecam. Alt+click still splits inventory items.")
+y=addToggle(camf,y,"Zoom unlocker",function()return cfg.camera.zoom end,function(v)
+    cfg.camera.zoom=v
+    if not v then
+        LocalPlayer.CameraMinZoomDistance=originalZoomMin
+        LocalPlayer.CameraMaxZoomDistance=originalZoomMax
+    end
+end)
+y=addNumber(camf,y,"Maximum zoom",function()return cfg.camera.zoomDistance end,function(v)cfg.camera.zoomDistance=v end,50,5000,50,"")
+y=addToggle(camf,y,"Custom FOV",function()return cfg.camera.fov end,function(v)
+    cfg.camera.fov=v
+    if not v and Camera then Camera.FieldOfView=hub._cameraNativeFov or originalFov end
+end)
+y=addNumber(camf,y,"Field of view",function()return cfg.camera.fovValue end,function(v)cfg.camera.fovValue=v end,50,120,5,"°")
+y=addToggle(camf,y,"Freecam",function()return cfg.camera.freeView end,function(v)setFreecam(v) end)
+y=addNumber(camf,y,"Freecam speed",function()return cfg.camera.freecamSpeed end,function(v)cfg.camera.freecamSpeed=v end,20,300,10,"")
+local cameraNote=label(camf,"Freecam movement: WASD • Space/Ctrl vertical • Shift boost",2,258,448,14,9,C.dim)
+
+local function showPage(name)
+    if not pageFrames[name] then name="Visuals" end
+    cfg.page=name
+    setWorldDropdown(false)
+    for page,frame in pairs(pageFrames) do
+        frame.Visible=page==name
+        tabs[page].BackgroundColor3=page==name and C.accent or C.off
+    end
+    saveSettings()
+end
+for name,b in pairs(tabs) do
+    connect(b.Activated,function() showPage(name) end)
+end
+showPage(cfg.page)
+
+-- drag window
+local dragging,dragAt,windowAt
+connect(window.InputBegan,function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton1 and input.Position.Y-window.AbsolutePosition.Y<58 then
+        dragging=true dragAt=Vector2.new(input.Position.X,input.Position.Y) windowAt=window.Position
+    end
+end)
+connect(UserInputService.InputChanged,function(input)
+    if dragging and input.UserInputType==Enum.UserInputType.MouseMovement then
+        local delta=Vector2.new(input.Position.X,input.Position.Y)-dragAt
+        Camera=Workspace.CurrentCamera or Camera
+        local viewport=Camera and Camera.ViewportSize or Vector2.new(1920,1080)
+        local centre=Vector2.new(windowAt.X.Scale*viewport.X+windowAt.X.Offset,windowAt.Y.Scale*viewport.Y+windowAt.Y.Offset)+delta
+        local half=window.AbsoluteSize*0.5
+        centre=Vector2.new(
+            math.clamp(centre.X,half.X+8,math.max(half.X+8,viewport.X-half.X-8)),
+            math.clamp(centre.Y,half.Y+8,math.max(half.Y+8,viewport.Y-half.Y-8))
+        )
+        window.Position=UDim2.fromOffset(centre.X,centre.Y)
+    end
+end)
+connect(UserInputService.InputEnded,function(input) if input.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end end)
+
+hub._priorMouseIcon=UserInputService.MouseIconEnabled
+hub._priorMouseBehavior=UserInputService.MouseBehavior
+local cameraHold=false
+local lastMenuToggleAt=0
+local menuRestore={captured=false,mouseIcon=false,mouseBehavior=Enum.MouseBehavior.Default}
+local function applyCursor()
+    if not hub.active then return end
+    if cfg.menuVisible then
+        -- Menu owns a free cursor except while its RMB-look override is held.
+        if not cameraHold then
+            if UserInputService.MouseBehavior~=Enum.MouseBehavior.Default then
+                UserInputService.MouseBehavior=Enum.MouseBehavior.Default
+            end
+            if not UserInputService.MouseIconEnabled then UserInputService.MouseIconEnabled=true end
+        end
+    elseif freecamActive then
+        UserInputService.MouseIconEnabled=false
+        UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+    else
+        -- Never restore a captured LockCenter after RMB has been released.
+        -- The captured value may have come from scoped ADS or a transient
+        -- Roblox camera frame and is NOT a stable gameplay preference.
+        if mouseOwnedByGameUi() then
+            UserInputService.MouseBehavior=Enum.MouseBehavior.Default
+            UserInputService.MouseIconEnabled=true
+        else
+            UserInputService.MouseIconEnabled=false
+            if not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+                and LocalPlayer.CameraMode~=Enum.CameraMode.LockFirstPerson then
+                UserInputService.MouseBehavior=Enum.MouseBehavior.Default
+            end
+        end
+    end
+end
+local function setMenu(value)
+    value=value==true
+    local wasVisible=cfg.menuVisible==true
+    if value and not wasVisible then
+        menuRestore.captured=true
+        menuRestore.mouseIcon=UserInputService.MouseIconEnabled
+        menuRestore.mouseBehavior=UserInputService.MouseBehavior
+    end
+    cfg.menuVisible=value
+    window.Visible=value
+    if not value and worldDropdown then setWorldDropdown(false) end
+    if value then
+        cameraHold=false
+        applyCursor()
+    else
+        cameraHold=false
+        -- Restore by current game state, not by the old menu-opening snapshot:
+        -- that snapshot could be LockCenter from a just-finished sniper scope.
+        applyCursor()
+        menuRestore.captured=false
+    end
+end
+connect(close.Activated,function() setMenu(false) saveSettings() end)
+
+local function toggleMenu()
+    local t=now()
+    if t-lastMenuToggleAt<0.12 then return end
+    lastMenuToggleAt=t
+    setMenu(not cfg.menuVisible)
+    saveSettings()
+end
+
+connect(UserInputService.InputBegan,function(input,gp)
+    -- Menu keys are handled even when Roblox marks the input as processed.
+    -- This prevents the menu itself from swallowing the close press.
+    if input.KeyCode==Enum.KeyCode.Backquote or input.KeyCode==Enum.KeyCode.RightShift
+        or input.KeyCode==Enum.KeyCode.RightControl then
+        -- Never let a menu hotkey interfere with Roblox chat or any focused text field.
+        if UserInputService:GetFocusedTextBox() then return end
+        toggleMenu()
+        return
+    end
+    if gp then return end
+    if input.KeyCode==Enum.KeyCode.Z then
+        local value=not (cfg.visuals.worldESP~=false)
+        setWorldESP(value)
+        for _,row in ipairs(rows) do refreshRow(row) end
+        announce("World ESP "..(value and "ON" or "OFF"))
+        saveSettings()
+    elseif input.UserInputType==Enum.UserInputType.MouseButton2 and cfg.menuVisible then
+        cameraHold=true UserInputService.MouseIconEnabled=false UserInputService.MouseBehavior=Enum.MouseBehavior.LockCenter
+    end
+end)
+connect(UserInputService.InputEnded,function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton2 then
+        -- Release the menu/free-look cursor ownership even if the menu was
+        -- closed while RMB was held; never leave LockCenter stranded.
+        cameraHold=false
+        applyCursor()
+        -- Native camera input can reclaim the state on the same frame.
+        task.defer(function()
+            if hub.active and not cfg.menuVisible and not freecamActive
+                and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+                applyCursor()
+            end
+        end)
+    end
+end)
+local nextStatusAt=0
+local lastStatusText=""
+connect(RunService.RenderStepped,function()
+    if cfg.menuVisible and not cameraHold then
+        applyCursor()
+    elseif not cfg.menuVisible and not freecamActive
+        and UserInputService.MouseIconEnabled
+        and UserInputService.MouseBehavior==Enum.MouseBehavior.LockCenter
+        and not UserInputService:GetFocusedTextBox() then
+        -- Repair only the abnormal visible-and-centred pointer combination.
+        -- Do not disturb hidden native first-person or scoped mouse lock.
+        applyCursor()
+    end
+    local t=now()
+    if t<nextStatusAt then return end
+    nextStatusAt=t+0.18
+    local value
+    if hub.saveState=="ERROR" then
+        saveLabel.Text="SAVE ERROR"
+        saveLabel.TextColor3=C.danger or Color3.fromRGB(255,110,110)
+    elseif hub.saveState=="UNAVAILABLE" then
+        saveLabel.Text="NO SAVE"
+        saveLabel.TextColor3=C.dim
+    elseif hub.saveState=="SAVED" and t-hub.lastSaveAt<1.8 then
+        saveLabel.Text="SAVED"
+        saveLabel.TextColor3=C.on
+    else
+        saveLabel.Text="AUTO-SAVE"
+        saveLabel.TextColor3=C.dim
+    end
+    if t<toastUntil then
+        value=toastText
+    else
+        local diag=hub.aimDiagnostics or {}
+        local aimState=cfg.combat.aimAssist and tostring(hub.aimState or diag.reason or "IDLE") or "OFF"
+        local world=cfg.visuals.worldESP~=false and "WORLD ON" or "WORLD OFF"
+        local tracking=hub.aimState=="LOCK" or hub.aimState=="PULL" or hub.aimState=="HOLD"
+        local targetName=tracking and tostring(hub.aimTargetName or "target") or "-"
+        local weapon=tostring(diag.weapon or "UNKNOWN")
+        value=string.format("AIM %s  •  %s  •  %s  •  %s",aimState,weapon,world,targetName)
+    end
+    if mountStateLabel and cfg.menuVisible and cfg.page=="Utility" then
+        mountStateLabel.Text="WOLF  •  "..passiveWolfMountStatus()
+        local perf=hub.performance
+        local fps=math.floor(1000/math.max(perf.avgFrameMs,1)+0.5)
+        utilityStatus.Text=string.format("PERFORMANCE  •  %d FPS avg  •  %d frame spikes",
+            fps,perf.spikes)
+        utilityEsp.Text=string.format("ESP  •  %d missing  •  %d recovered  •  %d limits",
+            hub.espReconcile.missing,hub.espReconcile.repaired,
+            hub.highlightStats.denied)
+        terrainStatus.Text="TERRAIN/STREAMING  •  "..hub.streamingGuard.mode
+    end
+    if aimHudFrame and aimHudText and aimHudDot then
+        local diag=hub.aimDiagnostics or {}
+        local held=aimRmbHeld or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+        local committing=hub.aimReleaseCommit==true
+        local uiPaused=mouseOwnedByGameUi()
+        local mode=tostring(cfg.combat.targetMode or "Smart")
+        local target=tostring(hub.aimTargetName or "TARGET"):upper()
+        local idleWeapon,idleProfile,idleUtility
+        if not held and not committing and not uiPaused and not freecamActive and not cfg.menuVisible then
+            idleUtility=heldNonRangedUseObject()
+            if not idleUtility then
+                idleWeapon=equippedAimObject()
+                if idleWeapon then
+                    idleProfile=weaponProfile(idleWeapon)
+                    if idleProfile.firearm or idleProfile.projectile then
+                        hub.runtime.lastVerifiedRangedWeapon={
+                            object=idleWeapon,character=LocalPlayer.Character,seenAt=now()
+                        }
+                    end
+                end
+            end
+        end
+        local learned=diag.projectile and learnedProfileFor(lastAimWeapon,diag.weaponKind) or nil
+        local pointMode
+        if diag.firearm then
+            pointMode="DIRECT HEAD"
+        elseif diag.projectile then
+            local samples=learned and tonumber(learned.samples) or 0
+            local gravitySamples=learned and tonumber(learned.gravitySamples) or 0
+            local measured=diag.gravityMeasured==true and samples>=2 and gravitySamples>=2
+            if diag.weaponKind=="spear" then
+                pointMode=diag.spearNativeGuide and "NATIVE SPEAR GUIDE"
+                    or (measured and "SPEAR ARC LEARNED" or "SPEAR ARC LEARNING")
+            else
+                pointMode=measured and "CALIBRATED INTERCEPT" or "HEAD-ANCHORED INTERCEPT"
+            end
+        else
+            pointMode=tostring(hub.aimPart or "HEAD"):upper()
+        end
+        local hudValue
+        local hudColour
+        if committing and (hub.aimState=="LOCK" or hub.aimState=="PULL") then
+            hudValue="RELEASE  •  "..target.."  •  "..pointMode
+            hudColour=Color3.fromRGB(189,126,255)
+        elseif not held then
+            if not hub.capability.aimInput then
+                hudValue="AIM INPUT UNAVAILABLE"
+                hudColour=Color3.fromRGB(255,113,126)
+            elseif idleUtility then
+                hudValue="AIM PAUSED  •  ITEM USE SAFE"
+                hudColour=Color3.fromRGB(167,157,196)
+            elseif idleWeapon then
+                hudValue="READY  •  "..weaponDisplayName(idleWeapon,idleProfile).."  •  RMB TO LOCK"
+                hudColour=Color3.fromRGB(105,169,255)
+            else
+                hudValue="READY  •  EQUIP RANGED WEAPON  •  "..mode:upper()
+                hudColour=Color3.fromRGB(105,169,255)
+            end
+        elseif hub.aimState=="HOLD" then
+            hudValue="HOLD  •  "..target.."  •  OCCLUDED"
+            hudColour=Color3.fromRGB(167,157,196)
+        elseif hub.aimState=="LOCK" then
+            hudValue=(diag.mountedThirdPerson and "MOUNT LOCK" or "LOCK").."  •  "..target.."  •  "..pointMode
+            hudColour=Color3.fromRGB(83,216,151)
+        elseif hub.aimState=="PULL" then
+            hudValue=(diag.mountedThirdPerson and "MOUNT TRACK" or "TRACK").."  •  "..target.."  •  "..pointMode
+            hudColour=Color3.fromRGB(255,199,92)
+        else
+            hudValue="SEARCH  •  "..mode:upper().."  •  "..tostring(diag.reason or "NO TARGET"):upper()
+            hudColour=Color3.fromRGB(255,113,126)
+        end
+        aimHudFrame.Visible=cfg.combat.aimAssist and not cfg.menuVisible and not freecamActive and not uiPaused
+        aimHudText.Text=hudValue
+        aimHudDot.BackgroundColor3=hudColour
+    end
+    if value~=lastStatusText then status.Text=value lastStatusText=value end
+end)
+setMenu(cfg.menuVisible)
+hub.health.gui=gui.Parent~=nil
+hub.health.input=true
+end
+buildUi()
+hub.health.camera=true
+-- Compact read-only health snapshot for debugging long matches without
+-- changing any game assets, player data, or input.
