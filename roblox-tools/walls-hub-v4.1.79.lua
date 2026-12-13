@@ -6133,6 +6133,79 @@ function hub:debugRuntimeHealth()
     }
 end
 
+-- Read-only coverage report: distinguishes an unreplicated character from
+-- an outline that should have rendered. Never changes character transparency.
+function hub:debugEspCoverage(maxDistance)
+    local range=math.clamp(tonumber(maxDistance) or 500,50,2500)
+    local own=LocalPlayer.Character and U.getRoot(LocalPlayer.Character)
+    local cam=Workspace.CurrentCamera
+    local observer=own and own.Position or (cam and cam.CFrame.Position)
+    local report={
+        version=VERSION,range=range,
+        players={inRange=0,outlined=0,missingOutline=0,unreplicated=0},
+        hostiles={tracked=0,outlined=0,missingOutline=0},
+        examples={},highlightBudget=200,
+        highlightsCreated=self.highlightStats.created,
+        highlightsEvicted=self.highlightStats.evicted,
+        highlightsDenied=self.highlightStats.denied,
+        nearQuerySaturated=threatRescueStats.nearSaturated,
+        outerQuerySaturated=threatRescueStats.outerSaturated,
+    }
+    local function outlined(model)
+        local h=self.highlights[model]
+        return h~=nil and h.Parent~=nil and h.Enabled==true
+            and h.Adornee==model and h.OutlineTransparency<1
+    end
+    local function example(kind,model,distance)
+        if #report.examples>=10 then return end
+        report.examples[#report.examples+1]={
+            type=kind,name=model.Name,
+            distance=math.floor(distance+0.5)
+        }
+    end
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player~=LocalPlayer and player.Character then
+            local model=player.Character
+            if U.alive(model) then
+                local root=U.getRoot(model)
+                if not root then
+                    report.players.unreplicated+=1
+                elseif observer then
+                    local distance=(root.Position-observer).Magnitude
+                    if distance<=range then
+                        report.players.inRange+=1
+                        if outlined(model) then
+                            report.players.outlined+=1
+                        else
+                            report.players.missingOutline+=1
+                            example("PLAYER",model,distance)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for model,category in pairs(self.trackedWorld) do
+        if (category=="Boss" or category=="Elite" or category=="Mob")
+            and model and model.Parent and U.alive(model) and observer then
+            local root=U.getRoot(model)
+            if root then
+                local distance=(root.Position-observer).Magnitude
+                if distance<=range then
+                    report.hostiles.tracked+=1
+                    if outlined(model) then
+                        report.hostiles.outlined+=1
+                    else
+                        report.hostiles.missingOutline+=1
+                        example("MOB",model,distance)
+                    end
+                end
+            end
+        end
+    end
+    return report
+end
+
 function hub:healthCheck()
     self.health.runtimeSafe=true
     self.health.aimInput=self.capability and self.capability.aimInput==true or false
@@ -6159,6 +6232,7 @@ function hub:healthCheck()
     self.health.scopedAimCalibration=true
     self.health.scopedCalibrationPersistence=true
     self.health.scopedLowSensitivityProbe=true
+    self.health.readOnlyEspCoverage=true
     self.health.twoTierThreatDiscovery=true
     self.health.closeThreatRefreshPriority=true
     self.health.scanSaturationDiagnostics=true
