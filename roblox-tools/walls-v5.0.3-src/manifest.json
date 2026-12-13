@@ -1,0 +1,23 @@
+{
+  "version": "5.0.3-rc4",
+  "source_format": "concatenate-exact-utf8-bytes-in-order",
+  "bundle": "roblox-tools/walls-hub-v5.0.3-rc4.lua",
+  "bundle_bytes": 338905,
+  "bundle_git_blob_sha1": "48296467e1625dbd6aafc3c447bbd15a88a95b3a",
+  "modules": [
+    "roblox-tools/walls-v5.0.3-src/00_bootstrap.lua",
+    "roblox-tools/walls-v5.0.3-src/10_relationships.lua",
+    "roblox-tools/walls-v5.0.3-src/20_entities.lua",
+    "roblox-tools/walls-v5.0.3-src/22_weapons_and_ballistics.lua",
+    "roblox-tools/walls-v5.0.3-src/24_target_selection.lua",
+    "roblox-tools/walls-v5.0.3-src/30_esp_and_discovery.lua",
+    "roblox-tools/walls-v5.0.3-src/35_ore_finder.lua",
+    "roblox-tools/walls-v5.0.3-src/40_compatibility.lua",
+    "roblox-tools/walls-v5.0.3-src/50_visible_aim.lua",
+    "roblox-tools/walls-v5.0.3-src/60_camera.lua",
+    "roblox-tools/walls-v5.0.3-src/70_user_interface.lua",
+    "roblox-tools/walls-v5.0.3-src/80_health_and_cleanup.lua"
+  ],
+  "rollback_version": "5.0.2-rc3",
+  "safety": "No Terrain or streaming-radius mutation. Ore Finder scans only replicated Workspace Instances and shows client-local UI; all controls are saved."
+}
