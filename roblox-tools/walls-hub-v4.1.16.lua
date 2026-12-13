@@ -1906,8 +1906,7 @@ connect(UserInputService.InputEnded,function(input) if input.UserInputType==Enum
 local priorMouseIcon=UserInputService.MouseIconEnabled
 local priorMouseBehavior=UserInputService.MouseBehavior
 local cameraHold=false
-local menuKeyDown=false
-local rightShiftDown=false
+local lastMenuToggleAt=0
 local function applyCursor()
     if not hub.active then return end
     if cfg.menuVisible and not cameraHold then
@@ -1931,9 +1930,23 @@ local function setMenu(value)
 end
 connect(close.Activated,function() setMenu(false) saveSettings() end)
 
+local function toggleMenu()
+    local t=now()
+    if t-lastMenuToggleAt<0.12 then return end
+    lastMenuToggleAt=t
+    setMenu(not cfg.menuVisible)
+    saveSettings()
+end
+
 connect(UserInputService.InputBegan,function(input,gp)
+    -- Menu keys are handled even when Roblox marks the input as processed.
+    -- This prevents the menu itself from swallowing the close press.
+    if input.KeyCode==Enum.KeyCode.Backquote or input.KeyCode==Enum.KeyCode.RightShift then
+        toggleMenu()
+        return
+    end
     if gp then return end
-    if input.KeyCode==Enum.KeyCode.RightControl then setMenu(true) saveSettings()
+    if input.KeyCode==Enum.KeyCode.RightControl then toggleMenu()
     elseif input.KeyCode==Enum.KeyCode.Z then
         local value=not (cfg.visuals.worldESP~=false)
         setWorldESP(value)
@@ -1950,22 +1963,6 @@ end)
 local nextStatusAt=0
 local lastStatusText=""
 connect(RunService.RenderStepped,function()
-    -- Poll the physical key state instead of relying on processed keyboard events.
-    -- Rising-edge detection guarantees one toggle per press, both open and closed.
-    local backquoteNow=UserInputService:IsKeyDown(Enum.KeyCode.Backquote)
-    if backquoteNow and not menuKeyDown then
-        setMenu(not window.Visible)
-        saveSettings()
-    end
-    menuKeyDown=backquoteNow
-
-    local rightShiftNow=UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
-    if rightShiftNow and not rightShiftDown then
-        setMenu(not window.Visible)
-        saveSettings()
-    end
-    rightShiftDown=rightShiftNow
-
     if cfg.menuVisible and not cameraHold then applyCursor() end
     local t=now()
     if t<nextStatusAt then return end
