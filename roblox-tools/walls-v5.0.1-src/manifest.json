@@ -2,8 +2,8 @@
   "version": "5.0.1-rc2",
   "source_format": "concatenate-exact-utf8-bytes-in-order",
   "bundle": "roblox-tools/walls-hub-v5.0.1-rc2.lua",
-  "bundle_bytes": 313285,
-  "bundle_git_blob_sha1": "927e125d34727cfa0beb377fc8b68564837d181f",
+  "bundle_bytes": 317346,
+  "bundle_git_blob_sha1": "62d062ce7eb6e00974d61848538193b3d04025ae",
   "modules": [
     "roblox-tools/walls-v5.0.1-src/00_bootstrap.lua",
     "roblox-tools/walls-v5.0.1-src/10_relationships.lua",
@@ -18,5 +18,5 @@
     "roblox-tools/walls-v5.0.1-src/80_health_and_cleanup.lua"
   ],
   "rollback_version": "5.0.0-rc1",
-  "safety": "Does not mutate Roblox Terrain, streaming radii, or network streaming requests."
+  "safety": "No Terrain or streaming-radius mutations. Separately configured 15,000-stud player ESP for already-replicated characters."
 }
