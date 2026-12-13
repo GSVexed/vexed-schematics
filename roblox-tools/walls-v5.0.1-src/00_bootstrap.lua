@@ -142,6 +142,8 @@ local defaults = {
         worldESP = true,
         players = true,
         playerTags = true,
+        -- Player ESP is independent of shorter world/mob scanning distance.
+        playerRange = 15000,
         sleepingBags = true,
         hostiles = true,
         hostileTags = true,
@@ -402,6 +404,7 @@ if type(isfolder) == "function" and type(makefolder) == "function" and type(read
         cfg.visuals.worldESP=boolOr(cfg.visuals.worldESP,defaults.visuals.worldESP)
         cfg.visuals.players=boolOr(cfg.visuals.players,defaults.visuals.players)
         cfg.visuals.playerTags=boolOr(cfg.visuals.playerTags,defaults.visuals.playerTags)
+        cfg.visuals.playerRange=numOr(cfg.visuals.playerRange,defaults.visuals.playerRange,500,30000)
         cfg.visuals.sleepingBags=boolOr(cfg.visuals.sleepingBags,defaults.visuals.sleepingBags)
         cfg.visuals.hostiles=boolOr(cfg.visuals.hostiles,defaults.visuals.hostiles)
         cfg.visuals.hostileTags=boolOr(cfg.visuals.hostileTags,defaults.visuals.hostileTags)
