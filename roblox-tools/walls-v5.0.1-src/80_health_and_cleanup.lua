@@ -28,6 +28,7 @@ function hub:debugRuntimeHealth()
             nearSaturated=threatRescueStats.nearSaturated,
             outerSaturated=threatRescueStats.outerSaturated},
         performance=deepCopy(self.performance),
+        playerRange=self:debugPlayerRangeCoverage(),
         worldStreaming=self:debugWorldStreaming(),
         aim={state=self.aimState,weapon=self.aimDiagnostics and self.aimDiagnostics.weapon,
             reason=self.aimDiagnostics and self.aimDiagnostics.reason,
@@ -39,6 +40,56 @@ end
 
 -- Read-only coverage report: distinguishes an unreplicated character from
 -- an outline that should have rendered. Never changes character transparency.
+-- Current player coverage is distinct from world-object range. It separates
+-- fully replicated characters beyond the former 900/2500 caps from characters
+-- with missing streamed roots. It never invents an unseen player's location.
+function hub:debugPlayerRangeCoverage()
+    local own=LocalPlayer.Character and U.getRoot(LocalPlayer.Character)
+    local cam=Workspace.CurrentCamera
+    local observer=own and own.Position or (cam and cam.CFrame.Position)
+    local report={version=VERSION,range=cfg.visuals.playerRange,
+        visualWorldRange=cfg.visuals.maxDistance,
+        playersTotal=0,eligible=0,outlined=0,tagged=0,
+        rootNotReplicated=0,outsideConfiguredRange=0,missingOutline=0,
+        farBeyondLegacyRange=0,examples={}}
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player~=LocalPlayer then
+            report.playersTotal+=1
+            local model=player.Character
+            if model and model.Parent and U.alive(model) then
+                local root=U.getRoot(model)
+                if not root or not observer then
+                    report.rootNotReplicated+=1
+                else
+                    local distance=(root.Position-observer).Magnitude
+                    if distance>cfg.visuals.playerRange then
+                        report.outsideConfiguredRange+=1
+                    else
+                        report.eligible+=1
+                        if distance>2500 then report.farBeyondLegacyRange+=1 end
+                        local h=hub.highlights[model]
+                        if h and h.Parent and h.Adornee==model and h.Enabled then
+                            report.outlined+=1
+                        else
+                            report.missingOutline+=1
+                            if #report.examples<8 then
+                                report.examples[#report.examples+1]={
+                                    name=player.Name,distance=math.floor(distance+0.5),
+                                }
+                            end
+                        end
+                        local tag=hub.tags[model]
+                        if tag and tag.Parent and tag.Adornee then report.tagged+=1 end
+                    end
+                end
+            else
+                report.rootNotReplicated+=1
+            end
+        end
+    end
+    return report
+end
+
 function hub:debugEspCoverage(maxDistance)
     local range=math.clamp(tonumber(maxDistance) or 500,50,2500)
     local own=LocalPlayer.Character and U.getRoot(LocalPlayer.Character)
@@ -148,6 +199,9 @@ function hub:healthCheck()
     self.health.registryEspReconciliation=true
     self.health.nearestFirstEspRepair=true
     self.health.emergencyThreatMarker=true
+    self.health.independentLongRangePlayerESP=true
+    self.health.playerNameFullRange=true
+    self.health.playerStreamingTransparency=true
     self.health.terrainStreamingLoadGuard=true
     self.health.incrementalWorldScan=true
     self.health.noStreamingRadiusOverrides=true
