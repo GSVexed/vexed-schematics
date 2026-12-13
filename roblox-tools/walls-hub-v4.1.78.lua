@@ -1117,7 +1117,9 @@ function U.creatureViewAncestor(model)
             local n=node.Name:lower():gsub("[%s_%-]","")
             if n=="wildlifeviews" or n=="animalviews" or n=="creatureviews"
                 or n=="zombieviews" or n=="npcviews" or n=="mobviews"
-                or n=="enemyviews" or (n:find("view",1,true) and
+                or n=="enemyviews" or n=="zombies" or n=="npcs"
+                or n=="mobs" or n=="enemies" or n=="creatures"
+                or n=="animals" or (n:find("view",1,true) and
                 (n:find("wild",1,true) or n:find("animal",1,true)
                  or n:find("zombie",1,true) or n:find("creature",1,true)
                  or n:find("npc",1,true) or n:find("mob",1,true)
@@ -3515,12 +3517,16 @@ task.spawn(function()
             local seenViews=0
             for _,container in ipairs(Workspace:GetChildren()) do
                 local n=container.Name:lower()
+                local simple=n:gsub("[%s_%-]","")
+                local namedActors=simple=="zombies" or simple=="npcs"
+                    or simple=="mobs" or simple=="enemies"
+                    or simple=="creatures" or simple=="animals"
                 if (container:IsA("Folder") or container:IsA("Model"))
-                    and n:find("view",1,true)
-                    and (n:find("wild",1,true) or n:find("animal",1,true)
-                        or n:find("zombie",1,true) or n:find("creature",1,true)
-                        or n:find("npc",1,true) or n:find("mob",1,true)
-                        or n:find("enemy",1,true)) then
+                    and (namedActors or (n:find("view",1,true)
+                        and (n:find("wild",1,true) or n:find("animal",1,true)
+                            or n:find("zombie",1,true) or n:find("creature",1,true)
+                            or n:find("npc",1,true) or n:find("mob",1,true)
+                            or n:find("enemy",1,true)))) then
                     seenViews+=1
                     local children=container:GetChildren()
                     local count=#children
@@ -3542,6 +3548,25 @@ task.spawn(function()
                 end
             end
             threatRescueStats.views=seenViews
+            -- Roblox server scripts can tag zombies without naming the model.
+            -- Sweep the explicit hostile tags at a lower cadence (not per frame).
+            if threatRescueStats.passes%4==0 then
+                for _,tag in ipairs({"Zombie","Zombies","Mob","NPC","Enemy","Hostile","Creature"}) do
+                    local ok,tagged=pcall(function() return CollectionService:GetTagged(tag) end)
+                    if ok and type(tagged)=="table" then
+                        for i=1,math.min(#tagged,50) do
+                            local node=tagged[i]
+                            local model=node:IsA("Model") and node
+                                or node:FindFirstAncestorOfClass("Model")
+                            if model and U.potentialNPC(model) and U.alive(model) then
+                                queueCombatModel(model)
+                                queueWorldModel(model)
+                                queued+=1
+                            end
+                        end
+                    end
+                end
+            end
             threatRescueStats.passes+=1
             threatRescueStats.queued+=queued
             threatRescueStats.lastAt=now()
@@ -6065,6 +6090,7 @@ function hub:healthCheck()
     self.health.scopedCalibrationPersistence=true
     self.health.scopedLowSensitivityProbe=true
     self.health.nearbyThreatESPRecovery=true
+    self.health.taggedZombieRescan=true
     self.health.roundRobinZombieDiscovery=true
     self.health.hammerRepairInputIsolation=true
     self.health.noHammerBallisticLearning=true
