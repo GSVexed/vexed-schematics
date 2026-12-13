@@ -7397,11 +7397,18 @@ local function toggleMenu()
     saveSettings()
 end
 
+-- Some UK layouts report the physical key above Tab as Tilde rather than
+-- Backquote; both map to the same ` label in this client's Roblox layout.
+function U.wallsIsMenuKey(keyCode)
+    return keyCode==Enum.KeyCode.Backquote
+        or keyCode==Enum.KeyCode.Tilde
+        or keyCode==Enum.KeyCode.RightShift
+end
 -- Menu and ore shortcuts are mutually exclusive. An E press only arms the
 -- toggle; it can complete on release if no game interaction used that press.
 function U.wallsHotkeyIntent(keyCode,gameProcessed,textFocused,interacting)
     if textFocused then return nil end
-    if keyCode==Enum.KeyCode.Backquote or keyCode==Enum.KeyCode.RightShift then
+    if U.wallsIsMenuKey(keyCode) then
         return "MENU"
     end
     if keyCode==Enum.KeyCode.E and not gameProcessed and not interacting then
@@ -7409,6 +7416,29 @@ function U.wallsHotkeyIntent(keyCode,gameProcessed,textFocused,interacting)
     end
     return nil
 end
+-- Register Backquote and Tilde at high priority to avoid a game action
+-- swallowing the menu key before the standard InputBegan fallback sees it.
+-- The menu's existing short debounce prevents a double toggle if both fire.
+local MENU_TILDE_ACTION="VexedWallsMenuTilde"
+hub._menuHotkeyAction=MENU_TILDE_ACTION
+pcall(function()
+    ContextActionService:BindActionAtPriority(
+        MENU_TILDE_ACTION,
+        function(_,state,input)
+            if state~=Enum.UserInputState.Begin then
+                return Enum.ContextActionResult.Pass
+            end
+            if UserInputService:GetFocusedTextBox() then
+                return Enum.ContextActionResult.Pass
+            end
+            if input and U.wallsIsMenuKey(input.KeyCode) then
+                toggleMenu()
+                return Enum.ContextActionResult.Sink
+            end
+            return Enum.ContextActionResult.Pass
+        end,false,4000,Enum.KeyCode.Backquote,Enum.KeyCode.Tilde
+    )
+end)
 local lastOreHotkeyAt=-math.huge
 local oreEPressAt=nil
 local oreEArmed=false
@@ -7840,6 +7870,8 @@ function hub:healthCheck()
     self.health.oreEProximityPromptGuard=true
     self.health.oreECustomUiGuard=true
     self.health.oreEHoldGuard=true
+    self.health.ukBackquoteTildeMenu=true
+    self.health.priorityMenuInputBinding=true
     self.health.backquoteMenuOnly=true
     self.health.rightCtrlUnbound=true
     self.health.oreReadOnlyScan=true
@@ -7960,6 +7992,12 @@ function hub:unload(reason)
     self.resetAimSession("UNLOADED",true)
     if self.health then self.health.gui=false self.health.input=false self.health.camera=false end
     saveSettings()
+    pcall(function()
+        if self._menuHotkeyAction then
+            ContextActionService:UnbindAction(self._menuHotkeyAction)
+            self._menuHotkeyAction=nil
+        end
+    end)
     pcall(function() ContextActionService:UnbindAction(AIM_PRIME_ACTION) end)
     pcall(function() ContextActionService:UnbindAction(self._aimShotObserverAction) end)
     pcall(function() RunService:UnbindFromRenderStep(CAMERA_RENDER_ACTION) end)
