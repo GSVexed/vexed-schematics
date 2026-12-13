@@ -596,7 +596,10 @@ local function refreshCombatModel(model)
         local old=hub.trackedWorld[model]
         if old=="Boss" or old=="Elite" or old=="Mob" then
             hub.trackedWorld[model]=nil
-            clearVisual(model)
+            destroyObject(hub.highlights[model])
+            hub.highlights[model]=nil
+            destroyObject(hub.tags[model])
+            hub.tags[model]=nil
         end
     end
 end
