@@ -1,4 +1,4 @@
--- Vexed Walls Hub 4.1.55 - final runtime polish and weapon-specific ballistic consensus.
+-- Vexed Walls Hub 4.1.55 - Potassium register-safe hotfix + final runtime polish.
 -- Scope: Walls by Hook Inc (universe 10771328092).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
@@ -23,6 +23,8 @@ local GuiService = game:GetService("GuiService")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
+
+local U = {} -- register-pressure reduction namespace
 
 local CONST = {
     relationAttrs={"FactionId","FactionID","Faction","SquadId","SquadID","PartyId","PartyID","ClanId","ClanID","Clan","TribeId","TribeID","Tribe"},
@@ -757,12 +759,12 @@ connect(UserInputService.InputBegan,function(input,gp)
 end)
 
 -- ---------- entity classification ----------
-local function containsAny(text, list)
+function U.containsAny(text, list)
     text = tostring(text or ""):lower()
     for _,token in ipairs(list) do if text:find(token,1,true) then return true end end
     return false
 end
-local function creatureRigEvidence(model)
+function U.creatureRigEvidence(model)
     if not model or not model:IsA("Model") then return false,false,false end
     local hum=model:FindFirstChildOfClass("Humanoid")
     local controller=model:FindFirstChildOfClass("AnimationController")
@@ -775,16 +777,16 @@ local function creatureRigEvidence(model)
     local shaped=root~=nil and head~=nil
     return animated or shaped,animated,shaped
 end
-local function hasCreatureRig(model)
-    local rig=creatureRigEvidence(model)
+function U.hasCreatureRig(model)
+    local rig=U.creatureRigEvidence(model)
     return rig==true
 end
-local function strongCreatureRig(model)
-    local _,animated,shaped=creatureRigEvidence(model)
+function U.strongCreatureRig(model)
+    local _,animated,shaped=U.creatureRigEvidence(model)
     if model and model:FindFirstChildOfClass("Humanoid") then return true end
     return animated and shaped
 end
-local function ownedCreature(model)
+function U.ownedCreature(model)
     if not model or not model:IsA("Model") then return false end
     local uid=LocalPlayer.UserId
     local uname=LocalPlayer.Name:lower()
@@ -808,7 +810,7 @@ local function ownedCreature(model)
     end
     return false
 end
-local function getHealthObject(model)
+function U.getHealthObject(model)
     if not model then return nil end
     local hum = model:FindFirstChildOfClass("Humanoid") or model:FindFirstChildWhichIsA("Humanoid",true)
     if hum then return hum end
@@ -817,7 +819,7 @@ local function getHealthObject(model)
         if v and (v:IsA("NumberValue") or v:IsA("IntValue")) then return v end
     end
 end
-local function directEntityId(model)
+function U.directEntityId(model)
     if not model then return nil end
     for _,name in ipairs(CONST.directIdAttrs) do
         local v=model:GetAttribute(name)
@@ -830,25 +832,25 @@ local function directEntityId(model)
     if tostring(model.Name):match("^%d+$") then return tostring(model.Name) end
 end
 local creatureIdCache=setmetatable({}, {__mode="k"})
-local function creatureEntityId(model)
+function U.creatureEntityId(model)
     if not model then return nil end
     local cached=creatureIdCache[model]
     if cached and cached~="" then return cached end
-    local direct=directEntityId(model)
+    local direct=U.directEntityId(model)
     if direct then creatureIdCache[model]=direct return direct end
     local scanned=0
     for _,d in ipairs(model:GetDescendants()) do
         if d:IsA("Model") then
-            local id=directEntityId(d)
+            local id=U.directEntityId(d)
             if id then creatureIdCache[model]=id return id end
         end
         scanned+=1
         if scanned>=180 then break end
     end
 end
-local function explicitDead(model)
+function U.explicitDead(model)
     if not model or not model.Parent then return true end
-    local entityId=creatureEntityId(model)
+    local entityId=U.creatureEntityId(model)
     if entityId and hub.wildlifeDeadById[entityId] then return true end
 
     for _,name in ipairs({"Dead","IsDead","Died","Defeated","Eliminated"}) do
@@ -868,7 +870,7 @@ local function explicitDead(model)
         if child and child:IsA("StringValue") and CONST.deathStateTokens[tostring(child.Value):lower()] then return true end
     end
 
-    local h = getHealthObject(model)
+    local h = U.getHealthObject(model)
     if h and h:IsA("Humanoid") then
         if h.Health<=0 then return true end
         local ok,state=pcall(function() return h:GetState() end)
@@ -880,29 +882,29 @@ local function explicitDead(model)
     if type(a) == "number" and a<=0 then return true end
     return false
 end
-local function alive(model)
-    return not explicitDead(model)
+function U.alive(model)
+    return not U.explicitDead(model)
 end
-local function playerFromCharacter(model)
+function U.playerFromCharacter(model)
     if not model then return nil end
     return Players:GetPlayerFromCharacter(model)
 end
-local function scalarChild(model,names)
+function U.scalarChild(model,names)
     for _,name in ipairs(names) do
         local child=model:FindFirstChild(name)
         if child and (child:IsA("StringValue") or child:IsA("IntValue") or child:IsA("NumberValue")) then return child.Value end
     end
 end
-local function modelEntityId(model)
+function U.modelEntityId(model)
     for _,name in ipairs(CONST.idAttrs) do
         local v=model:GetAttribute(name)
         if type(v)=="number" or type(v)=="string" then return tostring(v) end
     end
-    local child=scalarChild(model,CONST.idAttrs)
+    local child=U.scalarChild(model,CONST.idAttrs)
     if child~=nil then return tostring(child) end
     if tostring(model.Name):match("^%d+$") then return tostring(model.Name) end
 end
-local function modelSpecies(model)
+function U.modelSpecies(model)
     local node=model
     for _=1,4 do
         if not node or node==Workspace then break end
@@ -910,66 +912,66 @@ local function modelSpecies(model)
             local v=node:GetAttribute(name)
             if type(v)=="string" and v~="" then return v:lower() end
         end
-        local child=scalarChild(node,CONST.speciesAttrs)
+        local child=U.scalarChild(node,CONST.speciesAttrs)
         if type(child)=="string" and child~="" then return child:lower() end
-        local id=modelEntityId(node)
+        local id=U.modelEntityId(node)
         if id and hub.wildlifeSpeciesById[id] then return hub.wildlifeSpeciesById[id] end
         node=node.Parent
     end
 end
 
-local function classifyModel(model)
+function U.classifyModel(model)
     if not model or not model:IsA("Model") or not model:IsDescendantOf(Workspace) then return nil end
     local liveCamera=Workspace.CurrentCamera
     if liveCamera and model:IsDescendantOf(liveCamera) then return nil end
-    local player = playerFromCharacter(model)
+    local player = U.playerFromCharacter(model)
     if player then
         if player == LocalPlayer then return nil end
         return isFriendly(player) and "FriendlyPlayer" or "EnemyPlayer"
     end
-    if ownedCreature(model) then return nil end
+    if U.ownedCreature(model) then return nil end
     local n = model.Name:lower()
-    local species = modelSpecies(model) or ""
+    local species = U.modelSpecies(model) or ""
     local hostileAttr = model:GetAttribute("Hostile") or model:GetAttribute("Enemy") or model:GetAttribute("Aggressive")
     local bossAttr = model:GetAttribute("Boss") or model:GetAttribute("IsBoss")
     local npcAttr = model:GetAttribute("NPC") or model:GetAttribute("Mob") or model:GetAttribute("IsNPC")
     local tags = ""
     pcall(function() tags = table.concat(CollectionService:GetTags(model), " "):lower() end)
     local identity=n.." "..species.." "..tags
-    if bossAttr or containsAny(identity, CONST.bossTokens) or tags:find("boss",1,true) then return "Boss" end
-    if identity:find("zombie",1,true) or containsAny(identity, CONST.knownZombieTokens) then
-        return containsAny(identity, CONST.eliteTokens) and "Elite" or "Mob"
+    if bossAttr or U.containsAny(identity, CONST.bossTokens) or tags:find("boss",1,true) then return "Boss" end
+    if identity:find("zombie",1,true) or U.containsAny(identity, CONST.knownZombieTokens) then
+        return U.containsAny(identity, CONST.eliteTokens) and "Elite" or "Mob"
     end
-    if species~="" then return containsAny(identity,CONST.eliteTokens) and "Elite" or "Mob" end
+    if species~="" then return U.containsAny(identity,CONST.eliteTokens) and "Elite" or "Mob" end
     -- Some ordinary wildlife (notably horses) can stream before Walls attaches
     -- species metadata. A conservative name + creature-rig fallback keeps them
     -- targetable without classifying arbitrary scenery/models as mobs.
-    if containsAny(identity,CONST.wildlifeNameTokens) and hasCreatureRig(model) then return "Mob" end
-    if hostileAttr == true and (getHealthObject(model) or npcAttr) then return "Mob" end
+    if U.containsAny(identity,CONST.wildlifeNameTokens) and U.hasCreatureRig(model) then return "Mob" end
+    if hostileAttr == true and (U.getHealthObject(model) or npcAttr) then return "Mob" end
     if (tags:find("hostile",1,true) or tags:find("enemy",1,true) or tags:find("animal",1,true)
         or tags:find("wildlife",1,true) or tags:find("npc",1,true) or tags:find("creature",1,true))
-        and (getHealthObject(model) or npcAttr) then return "Mob" end
-    if npcAttr == true then return containsAny(identity, CONST.eliteTokens) and "Elite" or "Mob" end
+        and (U.getHealthObject(model) or npcAttr) then return "Mob" end
+    if npcAttr == true then return U.containsAny(identity, CONST.eliteTokens) and "Elite" or "Mob" end
     -- Numeric/server wildlife can already be present when the hub starts, after the
     -- one-shot AnimalEvent that named it. A strongly shaped animated creature rig
     -- is therefore valid PvE evidence even when species metadata is no longer replayed.
-    if strongCreatureRig(model) then return containsAny(identity,CONST.eliteTokens) and "Elite" or "Mob" end
+    if U.strongCreatureRig(model) then return U.containsAny(identity,CONST.eliteTokens) and "Elite" or "Mob" end
     return nil
 end
-hub.classifyModel = classifyModel
+hub.classifyModel = U.classifyModel
 
-local function potentialNPC(model)
+function U.potentialNPC(model)
     if not model or not model:IsA("Model") or not model:IsDescendantOf(Workspace) then return false end
     local liveCamera=Workspace.CurrentCamera
     if liveCamera and model:IsDescendantOf(liveCamera) then return false end
-    if Players:GetPlayerFromCharacter(model) or ownedCreature(model) then return false end
+    if Players:GetPlayerFromCharacter(model) or U.ownedCreature(model) then return false end
     local n=model.Name:lower()
-    if containsAny(n,CONST.knownZombieTokens) or containsAny(n,CONST.bossTokens) then return true end
-    if containsAny(n,CONST.wildlifeNameTokens) and hasCreatureRig(model) then return true end
+    if U.containsAny(n,CONST.knownZombieTokens) or U.containsAny(n,CONST.bossTokens) then return true end
+    if U.containsAny(n,CONST.wildlifeNameTokens) and U.hasCreatureRig(model) then return true end
     if model:FindFirstChildOfClass("Humanoid") or model:FindFirstChildOfClass("AnimationController") then return true end
-    local id=modelEntityId(model)
+    local id=U.modelEntityId(model)
     if id and hub.wildlifeSpeciesById[id] then return true end
-    if modelSpecies(model) then return true end
+    if U.modelSpecies(model) then return true end
     for _,name in ipairs({"Hostile","Enemy","Aggressive","NPC","Mob","IsNPC","Boss","IsBoss"}) do
         if model:GetAttribute(name)~=nil then return true end
     end
@@ -984,16 +986,16 @@ local function potentialNPC(model)
     end)
     return tagged
 end
-local function refreshCombatModel(model)
+function U.refreshCombatModel(model)
     if not model or not model.Parent then
         hub.combatCandidates[model]=nil
         hub.combatTargets[model]=nil
         hub.trackedWorld[model]=nil
         return
     end
-    if not potentialNPC(model) then return end
+    if not U.potentialNPC(model) then return end
     hub.combatCandidates[model]=true
-    if not alive(model) then
+    if not U.alive(model) then
         hub.combatTargets[model]=nil
         local old=hub.trackedWorld[model]
         if old=="Boss" or old=="Elite" or old=="Mob" then hub.trackedWorld[model]=nil end
@@ -1003,7 +1005,7 @@ local function refreshCombatModel(model)
         hub.tags[model]=nil
         return
     end
-    local cat=classifyModel(model)
+    local cat=U.classifyModel(model)
     if cat=="Boss" or cat=="Elite" or cat=="Mob" then
         hub.combatTargets[model]=cat
         -- Keep hostile ESP in sync even when species/hostility metadata streams
@@ -1041,7 +1043,7 @@ task.spawn(function()
                     local found=Workspace:FindFirstChild(key,true)
                     local model=found and (found:IsA("Model") and found or found:FindFirstAncestorOfClass("Model"))
                     if model then
-                        refreshCombatModel(model)
+                        U.refreshCombatModel(model)
                         hub.pendingWildlifeIds[key]=nil
                     else
                         record.attempts=(tonumber(record.attempts) or 0)+1
@@ -1055,9 +1057,9 @@ task.spawn(function()
                 local scanned=0
                 for _,d in ipairs(Workspace:GetDescendants()) do
                     if d:IsA("Model") then
-                        local id=modelEntityId(d)
+                        local id=U.modelEntityId(d)
                         if id and unresolved[id] then
-                            refreshCombatModel(d)
+                            U.refreshCombatModel(d)
                             hub.pendingWildlifeIds[id]=nil
                             unresolved[id]=nil
                             if not next(unresolved) then break end
@@ -1076,14 +1078,14 @@ end)
 -- EliteBull/ZombieSpear. Pinned Billboard labels are strongest, followed by
 -- explicit metadata/species, then a cleaned internal fallback.
 local displayNames=setmetatable({}, {__mode="k"})
-local function cleanDisplayText(value)
+function U.cleanDisplayText(value)
     if type(value)~="string" then return nil end
     local s=value:gsub("^%s+",""):gsub("%s+$","")
     if s=="" or #s>60 then return nil end
     if s:match("^%d+[%s%.]*$") or s:lower():find("stud",1,true) then return nil end
     return s
 end
-local function humanizeName(value)
+function U.humanizeName(value)
     local s=tostring(value or "")
     s=s:gsub("_"," "):gsub("%-"," ")
     s=s:gsub("(%l)(%u)","%1 %2")
@@ -1091,23 +1093,23 @@ local function humanizeName(value)
     s=s:gsub("%s+"," "):gsub("^%s+",""):gsub("%s+$","")
     return s
 end
-local function explicitDisplayName(model)
+function U.explicitDisplayName(model)
     local node=model
     for _=1,3 do
         if not node or node==Workspace then break end
         for _,name in ipairs(CONST.displayAttrNames) do
-            local v=cleanDisplayText(node:GetAttribute(name))
+            local v=U.cleanDisplayText(node:GetAttribute(name))
             if v then return v end
             local child=node:FindFirstChild(name)
             if child and child:IsA("StringValue") then
-                v=cleanDisplayText(child.Value)
+                v=U.cleanDisplayText(child.Value)
                 if v then return v end
             end
         end
         node=node.Parent
     end
 end
-local function billboardModel(gui)
+function U.billboardModel(gui)
     if not gui:IsA("BillboardGui") then return nil end
     local adornee=gui.Adornee
     if not adornee then return nil end
@@ -1115,18 +1117,18 @@ local function billboardModel(gui)
     return adornee:FindFirstAncestorOfClass("Model")
 end
 local pinnedBillboards=setmetatable({}, {__mode="k"})
-local function registerPinnedBillboard(obj)
+function U.registerPinnedBillboard(obj)
     if obj and obj:IsA("BillboardGui") then pinnedBillboards[obj]=true end
 end
-local function inspectPinnedBillboard(gui)
+function U.inspectPinnedBillboard(gui)
     if not gui or not gui.Parent then pinnedBillboards[gui]=nil return end
-    local model=billboardModel(gui)
-    if not model or not model:IsDescendantOf(Workspace) or not potentialNPC(model) then return end
+    local model=U.billboardModel(gui)
+    if not model or not model:IsDescendantOf(Workspace) or not U.potentialNPC(model) then return end
     local context=(gui.Name.." "..(gui.Parent and gui.Parent.Name or "")):lower()
     local best
     for _,d in ipairs(gui:GetDescendants()) do
         if d:IsA("TextLabel") or d:IsA("TextButton") then
-            local txt=cleanDisplayText(d.Text)
+            local txt=U.cleanDisplayText(d.Text)
             if txt and not txt:find("HP",1,true) and not txt:find("%",1,true) then
                 local low=txt:lower()
                 local useful=context:find("pin",1,true) or context:find("track",1,true)
@@ -1140,16 +1142,16 @@ local function inspectPinnedBillboard(gui)
     end
     if best then displayNames[model]=best end
 end
-local function refreshPinnedDisplayNames()
-    for gui,_ in pairs(pinnedBillboards) do inspectPinnedBillboard(gui) end
+function U.refreshPinnedDisplayNames()
+    for gui,_ in pairs(pinnedBillboards) do U.inspectPinnedBillboard(gui) end
 end
 local playerGuiForNames=LocalPlayer:FindFirstChildOfClass("PlayerGui")
 if playerGuiForNames then
-    for _,d in ipairs(playerGuiForNames:GetDescendants()) do registerPinnedBillboard(d) end
-    connect(playerGuiForNames.DescendantAdded,registerPinnedBillboard)
+    for _,d in ipairs(playerGuiForNames:GetDescendants()) do U.registerPinnedBillboard(d) end
+    connect(playerGuiForNames.DescendantAdded,U.registerPinnedBillboard)
 end
 local displayNameCache=setmetatable({}, {__mode="k"})
-local function creatureDisplayName(model)
+function U.creatureDisplayName(model)
     if not model then return "Unknown" end
     local t=now()
     local pinned=displayNames[model]
@@ -1159,26 +1161,26 @@ local function creatureDisplayName(model)
     end
     local cached=displayNameCache[model]
     if cached and (cached.strong or cached.expires>t) then return cached.value end
-    local explicit=explicitDisplayName(model)
+    local explicit=U.explicitDisplayName(model)
     if explicit then
         displayNameCache[model]={value=explicit,strong=true,expires=t+30}
         return explicit
     end
-    local species=modelSpecies(model)
+    local species=U.modelSpecies(model)
     if species and species~="" then
-        local value=humanizeName(species)
+        local value=U.humanizeName(species)
         displayNameCache[model]={value=value,strong=true,expires=t+30}
         return value
     end
-    local value=humanizeName(model.Name)
+    local value=U.humanizeName(model.Name)
     -- Internal/fallback names are intentionally short-lived so a streamed
     -- player-facing label can replace them as soon as Walls exposes it.
     displayNameCache[model]={value=value,strong=false,expires=t+1.25}
     return value
 end
-hub.creatureDisplayName=creatureDisplayName
+hub.creatureDisplayName=U.creatureDisplayName
 
-local function creatureRigModels(model)
+function U.creatureRigModels(model)
     local out={}
     local seen={}
     local function add(m,allowPlayerCharacter)
@@ -1197,10 +1199,10 @@ local function creatureRigModels(model)
         if node:IsA("Model") then
             modelLevels+=1
             local low=node.Name:lower()
-            local id=modelEntityId(node)
-            local species=modelSpecies(node)
-            if id or species or containsAny(low,CONST.knownZombieTokens) or containsAny(low,CONST.wildlifeNameTokens)
-                or strongCreatureRig(node) then
+            local id=U.modelEntityId(node)
+            local species=U.modelSpecies(node)
+            if id or species or U.containsAny(low,CONST.knownZombieTokens) or U.containsAny(low,CONST.wildlifeNameTokens)
+                or U.strongCreatureRig(node) then
                 add(node,false)
             end
         end
@@ -1209,9 +1211,9 @@ local function creatureRigModels(model)
     return out
 end
 
-local function getRoot(model)
+function U.getRoot(model)
     if not model then return nil end
-    local rigs=creatureRigModels(model)
+    local rigs=U.creatureRigModels(model)
     for _,m in ipairs(rigs) do
         local root=m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("UpperTorso")
             or m:FindFirstChild("Torso") or m:FindFirstChild("Root") or m:FindFirstChild("RootPart")
@@ -1223,22 +1225,22 @@ local function getRoot(model)
         if any then return any end
     end
 end
-local function partUsable(part)
+function U.partUsable(part)
     if not part or not part:IsA("BasePart") or part.Transparency>=1 or part.Size.Magnitude<=0.08 then return false end
     if part:FindFirstAncestorOfClass("Tool") or part:FindFirstAncestorOfClass("Accessory") then return false end
     return true
 end
-local function namedHeadPart(model)
+function U.namedHeadPart(model)
     for _,name in ipairs(CONST.headStrongNames) do
         local part=model:FindFirstChild(name,true)
-        if partUsable(part) then return part,name end
+        if U.partUsable(part) then return part,name end
     end
     local best,bestScore
     for _,d in ipairs(model:GetDescendants()) do
-        if partUsable(d) then
+        if U.partUsable(d) then
             local low=d.Name:lower()
-            local rejected=containsAny(low,CONST.headRejectTokens)
-            if not rejected and containsAny(low,CONST.headNameTokens) then
+            local rejected=U.containsAny(low,CONST.headRejectTokens)
+            if not rejected and U.containsAny(low,CONST.headNameTokens) then
                 local score=100
                 if low=="head" then score=1000
                 elseif low:find("skull",1,true) then score=900
@@ -1252,15 +1254,15 @@ local function namedHeadPart(model)
     end
     if best then return best,best.Name end
 end
-local function inferredHeadPart(model)
-    local root=getRoot(model)
+function U.inferredHeadPart(model)
+    local root=U.getRoot(model)
     if not root then return nil end
     local best,bestScore
     local rootCF=root.CFrame
     for _,p in ipairs(model:GetDescendants()) do
-        if partUsable(p) and p~=root then
+        if U.partUsable(p) and p~=root then
             local low=p.Name:lower()
-            if not containsAny(low,CONST.headRejectTokens) then
+            if not U.containsAny(low,CONST.headRejectTokens) then
                 local lp=rootCF:PointToObjectSpace(p.Position)
                 -- Roblox forward is -Z. Favor forward + upper anatomy, while
                 -- penalizing tiny decorative pieces and obvious extremities.
@@ -1272,24 +1274,24 @@ local function inferredHeadPart(model)
     return best
 end
 local headAimCache=setmetatable({}, {__mode="k"})
-local function cachedHeadStillValid(model,cached)
-    if not cached or not cached.part or not cached.part.Parent or not partUsable(cached.part) then return false end
-    for _,rig in ipairs(creatureRigModels(model)) do
+function U.cachedHeadStillValid(model,cached)
+    if not cached or not cached.part or not cached.part.Parent or not U.partUsable(cached.part) then return false end
+    for _,rig in ipairs(U.creatureRigModels(model)) do
         if cached.part:IsDescendantOf(rig) then return true end
     end
     return false
 end
-local function resolveHeadAim(model)
+function U.resolveHeadAim(model)
     local cached=headAimCache[model]
-    if cachedHeadStillValid(model,cached) then
+    if U.cachedHeadStillValid(model,cached) then
         local lift=cached.named and math.clamp(cached.part.Size.Y*0.08,0,0.35)
             or math.clamp(cached.part.Size.Y*0.12,0.05,0.45)
         return cached.part.Position+cached.part.CFrame.UpVector*lift,cached.part,cached.label,cached.named
     end
 
-    local rigs=creatureRigModels(model)
+    local rigs=U.creatureRigModels(model)
     for _,rig in ipairs(rigs) do
-        local named,label=namedHeadPart(rig)
+        local named,label=U.namedHeadPart(rig)
         if named then
             headAimCache[model]={part=named,label=label or "Head",named=true}
             local lift=math.clamp(named.Size.Y*0.08,0,0.35)
@@ -1297,7 +1299,7 @@ local function resolveHeadAim(model)
         end
     end
     for _,rig in ipairs(rigs) do
-        local inferred=inferredHeadPart(rig)
+        local inferred=U.inferredHeadPart(rig)
         if inferred then
             headAimCache[model]={part=inferred,label="Upper head",named=false}
             local lift=math.clamp(inferred.Size.Y*0.12,0.05,0.45)
@@ -1305,7 +1307,7 @@ local function resolveHeadAim(model)
         end
     end
 
-    local root=getRoot(model)
+    local root=U.getRoot(model)
     if not root then return nil,nil,"none",false end
     local boundsModel=rigs[#rigs] or model
     local cf,size=boundsModel:GetBoundingBox()
@@ -1313,21 +1315,21 @@ local function resolveHeadAim(model)
     return point,root,"Head point",false
 end
 
-local function categoryPriority(category)
+function U.categoryPriority(category)
     if category=="EnemyPlayer" then return -85 end
     if category=="Boss" then return -70 end
     if category=="Elite" then return -35 end
     if category=="Mob" then return 0 end
     return 1000
 end
-local function modeAllows(category)
+function U.modeAllows(category)
     local mode=cfg.combat.targetMode
     if mode=="Players" then return category=="EnemyPlayer" end
     if mode=="PvE" then return category=="Boss" or category=="Elite" or category=="Mob" end
     return category=="EnemyPlayer" or category=="Boss" or category=="Elite" or category=="Mob"
 end
 
-local function creatureModelDistance(inner,outer,maxLevels)
+function U.creatureModelDistance(inner,outer,maxLevels)
     if not inner or not outer then return nil end
     local node=inner
     local modelLevels=0
@@ -1342,7 +1344,7 @@ local function creatureModelDistance(inner,outer,maxLevels)
     end
 end
 
-local function sameCreatureAssembly(hitInstance,targetModel)
+function U.sameCreatureAssembly(hitInstance,targetModel)
     if not hitInstance or not targetModel then return false end
     if hitInstance:IsDescendantOf(targetModel) then return true end
 
@@ -1354,19 +1356,19 @@ local function sameCreatureAssembly(hitInstance,targetModel)
     -- zombie rig (or the reverse). Accept only a very short model ancestry
     -- relationship so the target's own wrapper/body cannot occlude its head,
     -- while unrelated zombies and world geometry still block normally.
-    local upFromTarget=creatureModelDistance(targetModel,hitModel,3)
+    local upFromTarget=U.creatureModelDistance(targetModel,hitModel,3)
     if upFromTarget~=nil then return true end
-    local upFromHit=creatureModelDistance(hitModel,targetModel,3)
+    local upFromHit=U.creatureModelDistance(hitModel,targetModel,3)
     if upFromHit~=nil then return true end
 
     -- Last conservative check: matching server entity IDs on nested wrappers.
-    local targetId=modelEntityId(targetModel)
-    local hitId=modelEntityId(hitModel)
+    local targetId=U.modelEntityId(targetModel)
+    local hitId=U.modelEntityId(hitModel)
     if targetId and hitId and targetId==hitId then return true end
     return false
 end
 
-local function pointVisible(origin,point,targetModel)
+function U.pointVisible(origin,point,targetModel)
     local own=LocalPlayer.Character
     local delta=point-origin
     if delta.Magnitude<0.01 then return true end
@@ -1382,16 +1384,16 @@ local function pointVisible(origin,point,targetModel)
     if liveCamera then ignore[#ignore+1]=liveCamera end
     params.FilterDescendantsInstances=ignore
     local hit=Workspace:Raycast(origin,delta,params)
-    return not hit or sameCreatureAssembly(hit.Instance,targetModel)
+    return not hit or U.sameCreatureAssembly(hit.Instance,targetModel)
 end
 
 local function collectTargets()
     local t=now()
     local list,seen,seenRoots={}, {}, {}
     local function add(model,category,player)
-        if not model or seen[model] or not model.Parent or not alive(model) then return end
+        if not model or seen[model] or not model.Parent or not U.alive(model) then return end
         if not (category=="EnemyPlayer" or category=="Boss" or category=="Elite" or category=="Mob") then return end
-        local root=getRoot(model)
+        local root=U.getRoot(model)
         if root and seenRoots[root] then
             seen[model]=true
             return
@@ -1413,7 +1415,7 @@ local function collectTargets()
             local category=hub.combatTargets[model]
             local due=hub.runtime.candidateClassifyDue[model] or 0
             if not category and t>=due then
-                category=classifyModel(model)
+                category=U.classifyModel(model)
                 hub.runtime.candidateClassifyDue[model]=t+0.35
             end
             if category=="Boss" or category=="Elite" or category=="Mob" then
@@ -1460,9 +1462,9 @@ local function collectTargets()
                 for _,model in ipairs(container:GetChildren()) do
                     childrenSeen+=1
                     if childrenSeen>320 then break end
-                    if model:IsA("Model") and not ownedCreature(model) then
-                        local category=classifyModel(model)
-                        if not category and strongCreatureRig(model) then category="Mob" end
+                    if model:IsA("Model") and not U.ownedCreature(model) then
+                        local category=U.classifyModel(model)
+                        if not category and U.strongCreatureRig(model) then category="Mob" end
                         if category=="Boss" or category=="Elite" or category=="Mob" then
                             hub.combatCandidates[model]=true
                             hub.combatTargets[model]=category
@@ -1484,7 +1486,7 @@ local function collectTargets()
     if #list<4 and t-(hub._lastProximityScanAt or 0)>=0.70 then
         hub._lastProximityScanAt=t
         local own=LocalPlayer.Character
-        local ownRoot=own and getRoot(own)
+        local ownRoot=own and U.getRoot(own)
         if ownRoot then
             local params=OverlapParams.new()
             params.FilterType=Enum.RaycastFilterType.Exclude
@@ -1511,9 +1513,9 @@ local function collectTargets()
                             end
                             break
                         end
-                        if not ownedCreature(model) and (potentialNPC(model) or strongCreatureRig(model)) then
-                            local category=classifyModel(model)
-                            if not category and strongCreatureRig(model) then category="Mob" end
+                        if not U.ownedCreature(model) and (U.potentialNPC(model) or U.strongCreatureRig(model)) then
+                            local category=U.classifyModel(model)
+                            if not category and U.strongCreatureRig(model) then category="Mob" end
                             if category=="Boss" or category=="Elite" or category=="Mob" then
                                 hub.combatCandidates[model]=true
                                 hub.combatTargets[model]=category
@@ -1531,7 +1533,7 @@ local function collectTargets()
     end
     for model,expires in pairs(hub._nearbyDiscovery) do
         if model and model.Parent and expires>t then
-            local category=hub.combatTargets[model] or classifyModel(model)
+            local category=hub.combatTargets[model] or U.classifyModel(model)
             if category=="Boss" or category=="Elite" or category=="Mob" then add(model,category,nil) end
         else
             hub._nearbyDiscovery[model]=nil
@@ -1544,7 +1546,7 @@ end
 local function currentOrigin()
     Camera=Workspace.CurrentCamera or Camera
     local char=LocalPlayer.Character
-    local root=char and getRoot(char)
+    local root=char and U.getRoot(char)
     return Camera and Camera.CFrame.Position or (root and root.Position)
 end
 
@@ -1590,13 +1592,13 @@ local function isRangedWeaponObject(obj)
     local cached=hub.runtime.rangedEvidenceCache[obj]
     if cached and cached.expires>t then return cached.value end
     local identity=itemIdentity(obj)
-    local melee=containsAny(identity,CONST.obviousMeleeTokens) or descendantMatchesTokens(obj,CONST.obviousMeleeTokens)
+    local melee=U.containsAny(identity,CONST.obviousMeleeTokens) or descendantMatchesTokens(obj,CONST.obviousMeleeTokens)
     if melee then
         hub.runtime.rangedEvidenceCache[obj]={value=false,expires=t+0.18}
         return false
     end
     local ranged=false
-    if containsAny(identity,CONST.bowWeaponTokens) or containsAny(identity,CONST.gunWeaponTokens)
+    if U.containsAny(identity,CONST.bowWeaponTokens) or U.containsAny(identity,CONST.gunWeaponTokens)
         or descendantMatchesTokens(obj,CONST.bowWeaponTokens) or descendantMatchesTokens(obj,CONST.bowViewmodelTokens)
         or descendantMatchesTokens(obj,CONST.gunWeaponTokens) then
         ranged=true
@@ -1686,13 +1688,13 @@ local function isNonRangedUseObject(obj)
     if typeof(obj)~="Instance" then return false end
     if isRangedWeaponObject(obj) then return false end
     local identity=itemIdentity(obj)
-    if containsAny(identity,nonRangedUseTokens) then return true end
+    if U.containsAny(identity,nonRangedUseTokens) then return true end
     for _,name in ipairs({"Consumable","IsConsumable","Edible","IsEdible","Food","IsFood","Drink","IsDrink","Healing","IsHealing"}) do
         if obj:GetAttribute(name)==true then return true end
     end
     for _,name in ipairs({"Use","UseAction","Action","ActionType","ItemType","Category"}) do
         local value=obj:GetAttribute(name)
-        if type(value)=="string" and containsAny(value,nonRangedUseTokens) then return true end
+        if type(value)=="string" and U.containsAny(value,nonRangedUseTokens) then return true end
     end
     return false
 end
@@ -1723,7 +1725,7 @@ hub.heldNonRangedUseObject=heldNonRangedUseObject
 local function isObviousMelee(obj)
     if typeof(obj)~="Instance" then return false end
     local identity=itemIdentity(obj)
-    return containsAny(identity,CONST.obviousMeleeTokens) or descendantMatchesTokens(obj,CONST.obviousMeleeTokens)
+    return U.containsAny(identity,CONST.obviousMeleeTokens) or descendantMatchesTokens(obj,CONST.obviousMeleeTokens)
 end
 
 local function worldPositionOf(obj)
@@ -1743,7 +1745,7 @@ local function projectileLaunchOrigin(obj)
     for _,d in ipairs(obj:GetDescendants()) do
         if d:IsA("Attachment") or d:IsA("BasePart") then
             local low=d.Name:lower()
-            local score=containsAny(low,CONST.launchPointTokens) and 100 or 0
+            local score=U.containsAny(low,CONST.launchPointTokens) and 100 or 0
             if d:IsA("Attachment") then score+=12 end
             if low=="muzzle" or low=="firepoint" or low=="shootpoint" then score+=50 end
             if score>0 and (not bestScore or score>bestScore) then best,bestScore=d,score end
@@ -1856,7 +1858,7 @@ local function inspectLaunchedPart(part)
         local pos0=part.Position
         local vel0=part.AssemblyLinearVelocity
         local lowName=(part.Name.." "..(part.Parent and part.Parent.Name or "")):lower()
-        local projectileNamed=containsAny(lowName,{"arrow","bolt","projectile","bullet","dart","shot"})
+        local projectileNamed=U.containsAny(lowName,{"arrow","bolt","projectile","bullet","dart","shot"})
         local originLimit=projectileNamed and 22 or 11
         if (pos0-sample.origin).Magnitude>originLimit then return end
         local speed0=vel0.Magnitude
@@ -1921,13 +1923,13 @@ local function weaponProfile(preferred)
     local low=itemIdentity(obj)
     local speed=numberFromObject(obj,CONST.speedAttrs)
     local gravity=numberFromObject(obj,CONST.gravityAttrs)
-    local explicitFirearm=containsAny(low,CONST.specificFirearmTokens) or descendantMatchesTokens(obj,CONST.specificFirearmTokens)
+    local explicitFirearm=U.containsAny(low,CONST.specificFirearmTokens) or descendantMatchesTokens(obj,CONST.specificFirearmTokens)
     local isCrossbow=not explicitFirearm and (low:find("crossbow",1,true)~=nil or descendantMatchesTokens(obj,{"crossbow"}))
     local isLongbow=not explicitFirearm and (low:find("longbow",1,true)~=nil or descendantMatchesTokens(obj,{"longbow"}))
     local isBow=(not explicitFirearm) and (not isCrossbow) and (not isLongbow)
-        and (containsAny(low,CONST.bowWeaponTokens) or descendantMatchesTokens(obj,CONST.bowWeaponTokens)
-            or containsAny(low,CONST.bowViewmodelTokens) or descendantMatchesTokens(obj,CONST.bowViewmodelTokens))
-    local firearm=explicitFirearm or ((not isBow) and (containsAny(low,CONST.gunWeaponTokens) or descendantMatchesTokens(obj,CONST.gunWeaponTokens)))
+        and (U.containsAny(low,CONST.bowWeaponTokens) or descendantMatchesTokens(obj,CONST.bowWeaponTokens)
+            or U.containsAny(low,CONST.bowViewmodelTokens) or descendantMatchesTokens(obj,CONST.bowViewmodelTokens))
+    local firearm=explicitFirearm or ((not isBow) and (U.containsAny(low,CONST.gunWeaponTokens) or descendantMatchesTokens(obj,CONST.gunWeaponTokens)))
     local kind="unknown"
     if firearm then kind="firearm"
     elseif isCrossbow then kind="crossbow"
@@ -1979,7 +1981,7 @@ local function weaponDisplayName(obj,profile)
     if typeof(obj)~="Instance" then return "UNKNOWN" end
     local identity=itemIdentity(obj)
     local function has(tokens)
-        return containsAny(identity,tokens) or descendantMatchesTokens(obj,tokens)
+        return U.containsAny(identity,tokens) or descendantMatchesTokens(obj,tokens)
     end
     if has({"flintlock","flint lock"}) then return "FLINTLOCK PISTOL" end
     if has({"crossbow"}) then return "CROSSBOW" end
@@ -2202,10 +2204,10 @@ local function selectTarget(fresh,preferredWeapon)
 
     local function buildCandidate(model,category,player,retention)
         if not model or not model.Parent then return nil,"gone" end
-        if not alive(model) then return nil,"dead" end
-        if not modeAllows(category) then return nil,"invalid" end
+        if not U.alive(model) then return nil,"dead" end
+        if not U.modeAllows(category) then return nil,"invalid" end
         if player and isFriendly(player) then return nil,"invalid" end
-        local root=getRoot(model)
+        local root=U.getRoot(model)
         if not root then return nil,"invalid" end
         local distance=(root.Position-origin).Magnitude
         local maxDistance=cfg.combat.maxDistance*(retention and 1.12 or 1)
@@ -2213,7 +2215,7 @@ local function selectTarget(fresh,preferredWeapon)
         local pointBlank=distance<=18
         local closeRange=distance<=40
         local headPoint,headPart,headLabel
-        if cfg.combat.headPriority then headPoint,headPart,headLabel=resolveHeadAim(model) end
+        if cfg.combat.headPriority then headPoint,headPart,headLabel=U.resolveHeadAim(model) end
         local fallback=root.Position + root.CFrame.UpVector*math.clamp(root.Size.Y*0.35,0.25,1.4)
         local aimPoint=headPoint or fallback
         local aimPart=headPart or root
@@ -2245,8 +2247,8 @@ local function selectTarget(fresh,preferredWeapon)
         if closeRange then radius=math.max(radius,Camera.ViewportSize.Magnitude*0.92) end
         if not pointBlank and (not onScreen and not closeRange) then return nil,"screen" end
         if not pointBlank and screenDist>radius then return nil,"fov" end
-        local visible=pointVisible(origin,aimPoint,model)
-        if not visible and closeRange and pointVisible(origin,fallback,model) then
+        local visible=U.pointVisible(origin,aimPoint,model)
+        if not visible and closeRange and U.pointVisible(origin,fallback,model) then
             -- At close range do not drop a whole creature merely because the exact
             -- head point is hidden by its own animation/rig for a frame. Pull using
             -- the visible upper body, then return to the head as soon as it clears.
@@ -2255,7 +2257,7 @@ local function selectTarget(fresh,preferredWeapon)
             headLabel="Close body pull"
             visible=true
         elseif not visible and not cfg.combat.headPriority then
-            if pointVisible(origin,fallback,model) then
+            if U.pointVisible(origin,fallback,model) then
                 aimPoint=fallback
                 aimPart=root
                 headLabel="Upper body"
@@ -2294,7 +2296,7 @@ local function selectTarget(fresh,preferredWeapon)
             local candidate,state=buildCandidate(aimRuntime.lockedModel,category,player,true)
             if candidate and state=="visible" then
                 aimRuntime.lastVisibleAt=tNow
-                if not profile.projectile and not pointVisible(origin,candidate.point,candidate.model) then
+                if not profile.projectile and not U.pointVisible(origin,candidate.point,candidate.model) then
                     candidate.point=candidate.basePoint
                 end
                 hub.lastTarget=candidate.model
@@ -2346,7 +2348,7 @@ local function selectTarget(fresh,preferredWeapon)
             -- Crosshair proximity dominates, but point-blank/close targets should
             -- never lose merely because their head is near an edge of the screen.
             local screenWeight=candidate.pointBlank and 0.24 or (candidate.closeRange and 0.58 or 1)
-            local score=candidate.screenDistance*screenWeight + candidate.distance*0.006 + categoryPriority(entry.category)*0.08
+            local score=candidate.screenDistance*screenWeight + candidate.distance*0.006 + U.categoryPriority(entry.category)*0.08
             if not bestScore or score<bestScore then
                 bestScore=score
                 best=candidate
@@ -2377,7 +2379,7 @@ local function selectTarget(fresh,preferredWeapon)
         aimRuntime.lastVisibleAt=tNow
         aimRuntime.lockStartedAt=tNow
         aimRuntime.lastPoint=nil
-        if not profile.projectile and not pointVisible(origin,best.point,best.model) then best.point=best.basePoint end
+        if not profile.projectile and not U.pointVisible(origin,best.point,best.model) then best.point=best.basePoint end
         hub.lastTarget=best.model
         hub.lastTargetAt=tNow
     else
@@ -2398,21 +2400,21 @@ hub.selectTarget=selectTarget
 
 function hub:debugAimSnapshot()
     local list=collectTargets()
-    local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+    local ownRoot=LocalPlayer.Character and U.getRoot(LocalPlayer.Character)
     local nearby={}
     for _,entry in ipairs(list) do
-        local root=getRoot(entry.model)
-        local head,_,headLabel=resolveHeadAim(entry.model)
+        local root=U.getRoot(entry.model)
+        local head,_,headLabel=U.resolveHeadAim(entry.model)
         local dist=(root and ownRoot) and (root.Position-ownRoot.Position).Magnitude or math.huge
         nearby[#nearby+1]={
-            name=creatureDisplayName(entry.model),
+            name=U.creatureDisplayName(entry.model),
             model=entry.model:GetFullName(),
             category=entry.category,
             distance=math.floor(dist+0.5),
             root=root and root.Name or "none",
             head=headLabel or "none",
             hasHead=head~=nil,
-            alive=alive(entry.model),
+            U.alive=U.alive(entry.model),
         }
     end
     table.sort(nearby,function(a,b) return a.distance<b.distance end)
@@ -2458,7 +2460,7 @@ local function removeHighlight(model)
     hub.highlights[model]=nil
 end
 local function tagAnchor(model)
-    if model:IsA("Model") then return model:FindFirstChild("Head",true) or getRoot(model) end
+    if model:IsA("Model") then return model:FindFirstChild("Head",true) or U.getRoot(model) end
     if model:IsA("BasePart") then return model end
 end
 local tagRenderState=setmetatable({}, {__mode="k"})
@@ -2614,7 +2616,7 @@ hub.airdropState=airdropState
 
 local function worldCategory(obj)
     if obj:IsA("Model") then
-        local class=classifyModel(obj)
+        local class=U.classifyModel(obj)
         if class == "Boss" or class == "Elite" or class == "Mob" then return class end
     end
     if isSleepingBag(obj) then return "SleepingBag" end
@@ -2628,10 +2630,10 @@ end
 local function initialWorldScan()
     local count=0
     for _,d in ipairs(Workspace:GetDescendants()) do
-        if d:IsA("BillboardGui") then registerPinnedBillboard(d) end
+        if d:IsA("BillboardGui") then U.registerPinnedBillboard(d) end
         if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then
             registerWorld(d)
-            if d:IsA("Model") and potentialNPC(d) then refreshCombatModel(d) end
+            if d:IsA("Model") and U.potentialNPC(d) then U.refreshCombatModel(d) end
             count+=1
             if count%800==0 then task.wait() end
         end
@@ -2640,7 +2642,7 @@ end
 
 task.spawn(initialWorldScan)
 connect(Workspace.DescendantAdded,function(d)
-    if d:IsA("BillboardGui") then registerPinnedBillboard(d) end
+    if d:IsA("BillboardGui") then U.registerPinnedBillboard(d) end
     if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then task.defer(registerWorld,d) end
     -- Avoid spawning an NPC ancestry scan for every particle/UI/constraint/etc.
     -- Models, physical parts, health/controllers and scalar metadata cover the
@@ -2653,7 +2655,7 @@ connect(Workspace.DescendantAdded,function(d)
             local node=d:IsA("Model") and d or d.Parent
             for _=1,4 do
                 if not node or node==Workspace then break end
-                if node:IsA("Model") and potentialNPC(node) then refreshCombatModel(node) end
+                if node:IsA("Model") and U.potentialNPC(node) then U.refreshCombatModel(node) end
                 node=node.Parent
             end
         end)
@@ -2685,10 +2687,10 @@ hub.setWorldESP=setWorldESP
 local function updatePlayerVisual(player)
     local model=player.Character
     if not model then return end
-    if not alive(model) then clearVisual(model) return end
+    if not U.alive(model) then clearVisual(model) return end
     if not cfg.visuals.players then clearVisual(model) return end
-    local root=getRoot(model)
-    local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+    local root=U.getRoot(model)
+    local ownRoot=LocalPlayer.Character and U.getRoot(LocalPlayer.Character)
     if not root or not ownRoot or (root.Position-ownRoot.Position).Magnitude>cfg.visuals.maxDistance then clearVisual(model) return end
     local category=isFriendly(player) and "FriendlyPlayer" or "EnemyPlayer"
     local h=addHighlight(model,category)
@@ -2705,14 +2707,14 @@ local function updatePlayerVisual(player)
 end
 local function updateWorldVisual(obj,category)
     if not obj.Parent then clearVisual(obj) hub.trackedWorld[obj]=nil return end
-    if (category=="Boss" or category=="Elite" or category=="Mob") and not alive(obj) then
+    if (category=="Boss" or category=="Elite" or category=="Mob") and not U.alive(obj) then
         clearVisual(obj)
         hub.combatTargets[obj]=nil
         hub.trackedWorld[obj]=nil
         return
     end
     if cfg.visuals.worldESP==false then clearVisual(obj) return end
-    local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+    local ownRoot=LocalPlayer.Character and U.getRoot(LocalPlayer.Character)
     local root=tagAnchor(obj)
     if not ownRoot or not root or (root.Position-ownRoot.Position).Magnitude>cfg.visuals.maxDistance then clearVisual(obj) return end
     local enabled = (category=="SleepingBag" and cfg.visuals.sleepingBags) or (category=="Airdrop" and cfg.visuals.airdrops)
@@ -2742,7 +2744,7 @@ local function updateWorldVisual(obj,category)
             if dist<=350 then text=text.."  •  "..dist end
             textSize=10
         else
-            local name=string.upper(creatureDisplayName(obj))
+            local name=string.upper(U.creatureDisplayName(obj))
             if isAimTarget then
                 tagRange=math.min(cfg.visuals.maxDistance,800)
                 text="▶  "..name.."  •  "..dist
@@ -2782,7 +2784,7 @@ task.spawn(function()
             local due=visualNextUpdate[obj] or 0
             if t>=due then
                 local root=tagAnchor(obj)
-                local ownRoot=LocalPlayer.Character and getRoot(LocalPlayer.Character)
+                local ownRoot=LocalPlayer.Character and U.getRoot(LocalPlayer.Character)
                 local dist=(root and ownRoot) and (root.Position-ownRoot.Position).Magnitude or math.huge
                 updateWorldVisual(obj,cat)
                 visualNextUpdate[obj]=t+(dist>1800 and 0.72 or dist>900 and 0.44 or 0.26)
@@ -2790,11 +2792,11 @@ task.spawn(function()
         end
         if t>=nextCombatRefresh then
             nextCombatRefresh=t+0.75
-            for model,_ in pairs(hub.combatCandidates) do refreshCombatModel(model) end
+            for model,_ in pairs(hub.combatCandidates) do U.refreshCombatModel(model) end
         end
         if t>=nextNameRefresh then
             nextNameRefresh=t+2.5
-            pcall(refreshPinnedDisplayNames)
+            pcall(U.refreshPinnedDisplayNames)
         end
         task.wait(0.12)
     end
@@ -3412,7 +3414,7 @@ local function applyAimHelper(target,dt)
     hub.aimDiagnostics.angularError=nil
     hub.aimDiagnostics.screenError=screenError
     hub.aimPart=tostring(target.aimLabel or (target.aimPart and target.aimPart.Name) or "head")
-    hub.aimTargetName=creatureDisplayName(target.model)
+    hub.aimTargetName=U.creatureDisplayName(target.model)
     hub.aimTargetDistance=target.distance
     hub.lastAimPoint=point
     aimRuntime.lastAppliedLook=nil
@@ -3718,7 +3720,7 @@ RunService:BindToRenderStep(CAMERA_RENDER_ACTION,Enum.RenderPriority.Last.Value+
                 aimMissSince=0
                 hub.aimState="HOLD"
                 hub.aimPart="occluded"
-                hub.aimTargetName=creatureDisplayName(aimRuntime.lockedModel)
+                hub.aimTargetName=U.creatureDisplayName(aimRuntime.lockedModel)
                 aimInputServo.lastSent=Vector2.zero
                 aimInputServo.prevError=nil
             else
@@ -4461,6 +4463,7 @@ function hub:healthCheck()
     self.health.boundedProjectileLead=true
     self.health.projectileShotObserver=true
     self.health.potassiumRegisterSafe=true
+    self.health.namespaceRegisterReduction=true
     self.health.uniqueProjectileCalibration=true
     self.health.projectilePoolSafe=true
     self.health.weaponSpecificBallistics=true
