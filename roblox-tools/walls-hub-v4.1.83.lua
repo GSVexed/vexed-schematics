@@ -1862,6 +1862,15 @@ function U.pointVisible(origin,point,targetModel)
     return false
 end
 
+-- Pure scheduling rules: nearby threats remain on the independent 0.70s
+-- rescue loop; only lower-priority wide discovery backs off under load.
+function U.viewScanInterval(candidateCount,frameMs)
+    if candidateCount>=4 then return 0.68 end
+    return frameMs>32 and 0.34 or 0.24
+end
+function U.outerScanEvery(frameMs)
+    return frameMs>32 and 3 or 2
+end
 local function collectTargets(forceFresh)
     local t=now()
     local perf=hub.performance
@@ -1951,8 +1960,7 @@ local function collectTargets(forceFresh)
     end
     -- Once the shared registry has multiple confirmed targets, scan full view
     -- containers less often. Nearby rescue still runs independently.
-    local viewScanInterval=#list>=4 and 0.68
-        or (perf.avgFrameMs>32 and 0.34 or 0.24)
+    local viewScanInterval=U.viewScanInterval(#list,perf.avgFrameMs)
     if t-(hub._lastViewContainerScanAt or 0)>=viewScanInterval then
         hub._lastViewContainerScanAt=t
         local containers=0
@@ -3811,7 +3819,7 @@ task.spawn(function()
                 end
                 -- The wider pass runs every second cycle to keep long matches
                 -- responsive even in large settlements.
-                local outerEvery=hub.performance.avgFrameMs>32 and 3 or 2
+                local outerEvery=U.outerScanEvery(hub.performance.avgFrameMs)
                 if outerEvery==3 then hub.performance.outerScanBackoffs+=1 end
                 if threatRescueStats.passes%outerEvery==0 then
                     local outerRadius=math.min(cfg.visuals.maxDistance,480)
