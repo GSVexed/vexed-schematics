@@ -62,12 +62,14 @@ function U.oreClassifySignals(name,tags,attributes,parentName)
     local containerOre=oreContainsAny(parent,{"orenodes","oredeposits","mineralnodes",
         "mineraldeposits","resourcedeposits","resources","miningnodes","oreveins","oreseams"})
     local explicitDrill=oreContainsAny(attr,{"isdrillabletrue","drillabletrue"})
+    local explicitSite=oreContainsAny(n,{"drillspot","drillsite","drilldeposit",
+        "oredeposit","mineraldeposit","oreseam","orevein"})
     local deposit=oreContainsAny(n,{"deposit","seam","vein","drillsite","drillspot"})
         or oreContainsAny(tag,{"drilldeposit","oredeposit","mineraldeposit",
             "drillabledeposit","oreseam","orevein"})
         or explicitDrill or (containerOre and subtype~=nil
             and oreContainsAny(parent,{"deposits","seams","veins"}))
-    if deposit and (namedOre or taggedOre or typedOre or subtype or explicitDrill) then
+    if deposit and (namedOre or taggedOre or typedOre or subtype or explicitDrill or explicitSite) then
         return "DrillDeposit",subtype or "Ore"
     end
     local node=oreContainsAny(n,{"orenode","orerock","orechunk","mineralnode",
