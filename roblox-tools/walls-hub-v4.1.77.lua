@@ -780,13 +780,15 @@ function U.ownedCreature(model)
         local v=model:GetAttribute(name)
         if tonumber(v)==uid then return true end
         local child=model:FindFirstChild(name)
-        if child and tonumber(child.Value)==uid then return true end
+        if child and (child:IsA("StringValue") or child:IsA("NumberValue")
+            or child:IsA("IntValue")) and tonumber(child.Value)==uid then return true end
     end
     for _,name in ipairs({"Owner","OwnerName","PlayerName"}) do
         local v=model:GetAttribute(name)
         if type(v)=="string" and v:lower()==uname then return true end
         local child=model:FindFirstChild(name)
-        if child and tostring(child.Value):lower()==uname then return true end
+        if child and (child:IsA("StringValue") or child:IsA("NumberValue")
+            or child:IsA("IntValue")) and tostring(child.Value):lower()==uname then return true end
     end
     local localHum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
     if not localHum then return false end
@@ -3267,6 +3269,36 @@ local function initialWorldScan()
 end
 
 task.spawn(initialWorldScan)
+-- Streaming dense settlements can introduce thousands of descendants in one
+-- burst. Queue and deduplicate world/NPC registrations instead of spawning a
+-- separate deferred task for every part/model.
+local pendingWorldModels=setmetatable({}, {__mode="k"})
+local pendingCombatModels=setmetatable({}, {__mode="k"})
+local function queueWorldModel(obj)
+    if obj and obj.Parent then pendingWorldModels[obj]=true end
+end
+local function queueCombatModel(obj)
+    if obj and obj.Parent then pendingCombatModels[obj]=true end
+end
+task.spawn(function()
+    while hub.active do
+        local budget=70
+        for obj,_ in pairs(pendingWorldModels) do
+            pendingWorldModels[obj]=nil
+            if obj.Parent then registerWorld(obj) end
+            budget-=1
+            if budget<=0 then break end
+        end
+        budget=70
+        for obj,_ in pairs(pendingCombatModels) do
+            pendingCombatModels[obj]=nil
+            if obj.Parent then U.refreshCombatModel(obj) end
+            budget-=1
+            if budget<=0 then break end
+        end
+        task.wait(0.05)
+    end
+end)
 -- Do not invalidate the entire aim target list for every bullet tracer,
 -- particle, decoration part, or short-lived effect added to Workspace.
 function U.targetCacheRelevantDescendant(d)
@@ -3290,20 +3322,18 @@ connect(Workspace.DescendantAdded,function(d)
         hub.runtime.targetDiscoveryCache.expires=0
     end
     if d:IsA("BillboardGui") then U.registerPinnedBillboard(d) end
-    if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then task.defer(registerWorld,d) end
-    -- Avoid spawning an NPC ancestry scan for every particle/UI/constraint/etc.
-    -- Models, physical parts, health/controllers and scalar metadata cover the
-    -- actual identity/streaming changes used by Walls classification.
-    local relevant=U.targetCacheRelevantDescendant(d)
-    if relevant then
-        task.defer(function()
-            local node=d:IsA("Model") and d or d.Parent
-            for _=1,4 do
-                if not node or node==Workspace then break end
-                if node:IsA("Model") and U.potentialNPC(node) then U.refreshCombatModel(node) end
-                node=node.Parent
-            end
-        end)
+    if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then
+        queueWorldModel(d)
+    end
+    -- Queue model reclassification once per streaming batch. Late health,
+    -- humanoid and species metadata still refresh ancestors up to four levels.
+    if U.targetCacheRelevantDescendant(d) then
+        local node=d:IsA("Model") and d or d.Parent
+        for _=1,4 do
+            if not node or node==Workspace then break end
+            if node:IsA("Model") then queueCombatModel(node) end
+            node=node.Parent
+        end
     end
 end)
 connect(Workspace.DescendantRemoving,function(d)
@@ -3314,6 +3344,8 @@ connect(Workspace.DescendantRemoving,function(d)
     if d:IsA("Model") then
         if Players:GetPlayerFromCharacter(d) then clearVisual(d) end
         U.releaseDeathWatch(d)
+        pendingWorldModels[d]=nil
+        pendingCombatModels[d]=nil
         healthObjectCache[d]=nil
         creatureIdCache[d]=nil
         occupiedSeatCache[d]=nil
@@ -5719,6 +5751,10 @@ function hub:debugRuntimeHealth()
         for _ in pairs(t or {}) do n+=1 end
         return n
     end
+    local pendingWorld=0
+    for _ in pairs(pendingWorldModels) do pendingWorld+=1 end
+    local pendingCombat=0
+    for _ in pairs(pendingCombatModels) do pendingCombat+=1 end
     return {
         version=VERSION,
         active=self.active,
@@ -5726,6 +5762,7 @@ function hub:debugRuntimeHealth()
             players=count(self.runtime.playerLifecycleConnections)},
         visuals={highlights=count(self.highlights),tags=count(self.tags),
             world=count(self.trackedWorld),combat=count(self.combatTargets)},
+        streaming={pendingWorld=pendingWorld,pendingCombat=pendingCombat},
         aim={state=self.aimState,weapon=self.aimDiagnostics and self.aimDiagnostics.weapon,
             reason=self.aimDiagnostics and self.aimDiagnostics.reason,
             candidateCount=self.aimDiagnostics and self.aimDiagnostics.discoveryCandidates},
@@ -5760,6 +5797,8 @@ function hub:healthCheck()
     self.health.scopedAimCalibration=true
     self.health.scopedCalibrationPersistence=true
     self.health.scopedLowSensitivityProbe=true
+    self.health.coalescedWorldStreaming=true
+    self.health.ownerValueTypeSafe=true
     self.health.boundedDeathListeners=true
     self.health.playerLifecycleDisconnect=true
     self.health.negativeEntityIdCache=true
