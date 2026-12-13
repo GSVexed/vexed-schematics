@@ -31,9 +31,9 @@ env.VEXED_WALLS_BOOT=state
 local RELEASES={
     {
         version="4.1.55",
-        commit="e662c0c0703df53325768f75716a1fae22b02f8f",
+        commit="dd36dfb2b68d6790f4d0a0c090a986722c4f9b29",
         path="roblox-tools/walls-hub-v4.1.55.lua",
-        bytes=196982,
+        bytes=197204,
         markers={
             'local VERSION = "4.1.55"',
             "Vexed Walls Hub 4.1.55",
@@ -49,6 +49,7 @@ local RELEASES={
             "self.health.boundedProjectileLead=true",
             "self.health.projectileShotObserver=true",
             "self.health.potassiumRegisterSafe=true",
+            "self.health.namespaceRegisterReduction=true",
             "self.health.uniqueProjectileCalibration=true",
             "self.health.projectilePoolSafe=true",
             "self.health.weaponSpecificBallistics=true",
