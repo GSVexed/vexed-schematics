@@ -1,8 +1,8 @@
--- Vexed Walls Hub v4.1.21 compatibility autoexec (v4.1.22 primary + verified recovery chain).
+-- Vexed Walls Hub v4.1.21 compatibility autoexec (v4.1.23 primary + verified recovery chain).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local env=type(getgenv)=="function" and getgenv() or _G
-local PRIMARY_VERSION="4.1.22"
+local PRIMARY_VERSION="4.1.23"
 local oldState=env.VEXED_WALLS_BOOT
 
 local function hubHealthy(hub)
@@ -30,6 +30,7 @@ local state={job=game.JobId,loading=true,startedAt=os.clock(),hub=nil,release=ni
 env.VEXED_WALLS_BOOT=state
 
 local RELEASES={
+ {version="4.1.23",commit="dc2e9ecd1d44f9da9749a53bd7f6c0852df2d374",path="roblox-tools/walls-hub-v4.1.23.lua",bytes=113612,health=true,markers={'local VERSION = "4.1.23"',"Vexed Walls Hub 4.1.23","function hub:healthCheck()","PredictedAimPoint","Enum.RenderPriority.Last.Value+100","CFRAME+INPUT"}},
  {version="4.1.22",commit="20ea554004c3c654b61611b1c3e9cbc20408c3d3",path="roblox-tools/walls-hub-v4.1.22.lua",bytes=111806,health=true,markers={'local VERSION = "4.1.22"',"Vexed Walls Hub 4.1.22","function hub:healthCheck()","PredictedAimPoint","local function compensatedDelta(t)","Enum.RenderPriority.Last.Value-1"}},
  {version="4.1.21",commit="857ffcc049166428219c4823d126b090daaa45dc",path="roblox-tools/walls-hub-v4.1.21.lua",bytes=103888,health=true,markers={'local VERSION = "4.1.21"',"Vexed Walls Hub 4.1.21","function hub:healthCheck()","PredictedAimPoint"}},
  {version="4.1.20",commit="43b22274eb0ee6f332041788c5921d55d0bb55d5",path="roblox-tools/walls-hub-v4.1.20.lua",bytes=100002,health=true,markers={'local VERSION = "4.1.20"',"Vexed Walls Hub 4.1.20","function hub:healthCheck()"}},
