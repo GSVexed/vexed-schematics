@@ -3454,6 +3454,94 @@ task.spawn(function()
         task.wait(0.05)
     end
 end)
+-- Dedicated ESP recovery. Metadata-only zombies can appear in a view
+-- container long before their species name/attributes arrive; an unrelated
+-- collision part may also be the first nearby part streamed. Independently
+-- revisit verified wildlife containers and nearby physical actor assemblies.
+local threatRescueStats={passes=0,nearby=0,views=0,queued=0,lastAt=0}
+hub.threatRescueStats=threatRescueStats
+local viewSweepCursor=setmetatable({}, {__mode="k"})
+task.spawn(function()
+    local overlap=OverlapParams.new()
+    overlap.FilterType=Enum.RaycastFilterType.Exclude
+    overlap.MaxParts=200
+    while hub.active do
+        if cfg.visuals.worldESP~=false and cfg.visuals.hostiles~=false then
+            local own=LocalPlayer.Character and U.getRoot(LocalPlayer.Character)
+            local camera=Workspace.CurrentCamera
+            local origin=own and own.Position or (camera and camera.CFrame.Position)
+            local queued=0
+            if origin then
+                local ignore={}
+                if LocalPlayer.Character then ignore[#ignore+1]=LocalPlayer.Character end
+                if camera then ignore[#ignore+1]=camera end
+                overlap.FilterDescendantsInstances=ignore
+                local radius=math.min(cfg.visuals.maxDistance,440)
+                local ok,parts=pcall(function()
+                    return Workspace:GetPartBoundsInRadius(origin,radius,overlap)
+                end)
+                if ok and type(parts)=="table" then
+                    local seen={}
+                    local inspected=0
+                    for _,part in ipairs(parts) do
+                        local model=part:FindFirstAncestorOfClass("Model")
+                        for _=1,4 do
+                            if not model or model==Workspace then break end
+                            if not seen[model] then
+                                seen[model]=true
+                                inspected+=1
+                                if U.potentialNPC(model) and U.alive(model) then
+                                    queueCombatModel(model)
+                                    queueWorldModel(model)
+                                    queued+=1
+                                end
+                            end
+                            model=model.Parent and model.Parent:FindFirstAncestorOfClass("Model")
+                        end
+                        if inspected>=140 then break end
+                    end
+                    threatRescueStats.nearby=inspected
+                end
+            end
+            -- Round-robin, not first-N forever: cover all streamed numeric
+            -- wildlife views even on densely populated maps.
+            local seenViews=0
+            for _,container in ipairs(Workspace:GetChildren()) do
+                local n=container.Name:lower()
+                if (container:IsA("Folder") or container:IsA("Model"))
+                    and n:find("view",1,true)
+                    and (n:find("wild",1,true) or n:find("animal",1,true)
+                        or n:find("zombie",1,true) or n:find("creature",1,true)
+                        or n:find("npc",1,true) or n:find("mob",1,true)
+                        or n:find("enemy",1,true)) then
+                    seenViews+=1
+                    local children=container:GetChildren()
+                    local count=#children
+                    if count>0 then
+                        local startIndex=viewSweepCursor[container] or 1
+                        local budget=math.min(90,count)
+                        for step=0,budget-1 do
+                            local index=((startIndex+step-1)%count)+1
+                            local model=children[index]
+                            if model:IsA("Model") and U.alive(model) then
+                                queueWorldModel(model)
+                                queueCombatModel(model)
+                                queued+=1
+                            end
+                        end
+                        viewSweepCursor[container]=((startIndex+budget-1)%count)+1
+                    end
+                    if seenViews>=12 then break end
+                end
+            end
+            threatRescueStats.views=seenViews
+            threatRescueStats.passes+=1
+            threatRescueStats.queued+=queued
+            threatRescueStats.lastAt=now()
+        end
+        task.wait(0.70)
+    end
+end)
 -- Do not invalidate the entire aim target list for every bullet tracer,
 -- particle, decoration part, or short-lived effect added to Workspace.
 function U.targetCacheRelevantDescendant(d)
@@ -3747,7 +3835,7 @@ local aimHudText=nil
 local aimHudDot=nil
 local aimUiBlocked=false
 
-local uiNameTokens={"inventory","backpack","storage","container","chest","loot","craft","crafting","trade","shop","vendor"}
+local uiNameTokens={"inventory","backpack","storage","container","chest","loot","craft","crafting","trade","shop","vendor","build","construction","repair","upgrade"}
 local function namedGameplayUi(node,pg)
     for _=1,7 do
         if not node or node==pg then break end
@@ -5932,7 +6020,9 @@ function hub:debugRuntimeHealth()
             world=count(self.trackedWorld),combat=count(self.combatTargets),
             created=self.highlightStats.created,evicted=self.highlightStats.evicted,
             denied=self.highlightStats.denied,repairs=self.highlightStats.repairs},
-        streaming={pendingWorld=pendingWorld,pendingCombat=pendingCombat},
+        streaming={pendingWorld=pendingWorld,pendingCombat=pendingCombat,
+            rescuePasses=threatRescueStats.passes,rescueNearby=threatRescueStats.nearby,
+            rescueViews=threatRescueStats.views},
         aim={state=self.aimState,weapon=self.aimDiagnostics and self.aimDiagnostics.weapon,
             reason=self.aimDiagnostics and self.aimDiagnostics.reason,
             candidateCount=self.aimDiagnostics and self.aimDiagnostics.discoveryCandidates},
@@ -5967,6 +6057,8 @@ function hub:healthCheck()
     self.health.scopedAimCalibration=true
     self.health.scopedCalibrationPersistence=true
     self.health.scopedLowSensitivityProbe=true
+    self.health.nearbyThreatESPRecovery=true
+    self.health.roundRobinZombieDiscovery=true
     self.health.hammerRepairInputIsolation=true
     self.health.noHammerBallisticLearning=true
     self.health.playerPriorityHighlightBudget=true
