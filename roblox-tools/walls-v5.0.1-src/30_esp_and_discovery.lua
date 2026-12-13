@@ -169,7 +169,12 @@ local function ensureEmergencyMarker(model,category,distance)
 end
 local tagRenderState=setmetatable({}, {__mode="k"})
 local function addTag(model, category, text, maxDistance, textSize)
-    maxDistance=math.min(tonumber(maxDistance) or cfg.visuals.maxDistance,cfg.visuals.maxDistance)
+    -- Player tags have their own long-range limit. A former shared clamp
+    -- silently shortened names to the world-ESP range even when requested
+    -- MaxDistance was larger.
+    local categoryLimit=(category=="FriendlyPlayer" or category=="EnemyPlayer")
+        and cfg.visuals.playerRange or cfg.visuals.maxDistance
+    maxDistance=math.min(tonumber(maxDistance) or categoryLimit,categoryLimit)
     textSize=math.clamp(tonumber(textSize) or 10,9,12)
     local existing=hub.tags[model]
     local anchor=tagAnchor(model)
@@ -723,6 +728,13 @@ function hub:debugPlayerAppearance(maxDistance)
     return {version=VERSION,range=maxDistance,count=#players,players=players}
 end
 
+-- Range predicate reused by player visuals and their registry repairs.
+-- Tested separately so future ESP refactors cannot reintroduce 900/2500 caps.
+function U.playerEspWithinRange(distance,range)
+    return type(distance)=="number" and distance>=0
+        and distance<math.huge and type(range)=="number"
+        and range>0 and distance<=range
+end
 local function updatePlayerVisual(player,ownRoot)
     local model=player.Character
     if not model then return end
@@ -732,7 +744,11 @@ local function updatePlayerVisual(player,ownRoot)
     ownRoot=ownRoot or (LocalPlayer.Character and U.getRoot(LocalPlayer.Character))
     local observer=ownRoot and ownRoot.Position
         or (Workspace.CurrentCamera and Workspace.CurrentCamera.CFrame.Position)
-    if not root or not observer or (root.Position-observer).Magnitude>cfg.visuals.maxDistance then
+    -- Apply long-range player policy separately from world/mob range. This
+    -- affects already-replicated characters only: it cannot force Roblox
+    -- to replicate a distant player model that the server has streamed out.
+    if not root or not observer
+        or not U.playerEspWithinRange((root.Position-observer).Magnitude,cfg.visuals.playerRange) then
         clearVisual(model)
         return
     end
@@ -748,9 +764,11 @@ local function updatePlayerVisual(player,ownRoot)
     end
     if cfg.visuals.playerTags then
         local dist=math.floor(distance+0.5)
-        local tagRange=math.min(cfg.visuals.maxDistance,900)
+        local tagRange=cfg.visuals.playerRange
         if dist<=tagRange then
-            addTag(model,category,string.format("%s  •  %d",player.Name,dist),tagRange,10)
+            local nameText=dist>1800 and player.Name
+                or string.format("%s  •  %d",player.Name,dist)
+            addTag(model,category,nameText,tagRange,10)
         else
             removeTag(model)
         end
@@ -873,7 +891,9 @@ task.spawn(function()
                     local root=U.getRoot(model)
                     if root then
                         local distance=(root.Position-observer).Magnitude
-                        if distance<=cfg.visuals.maxDistance then
+                        local coverage=record.userId and cfg.visuals.playerRange
+                            or cfg.visuals.maxDistance
+                        if U.playerEspWithinRange(distance,coverage) then
                             missing+=1
                             candidates[#candidates+1]={
                                 model=model,record=record,distance=distance,
