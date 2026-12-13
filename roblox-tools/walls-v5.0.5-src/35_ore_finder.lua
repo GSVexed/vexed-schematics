@@ -304,16 +304,25 @@ end
 
 local function registerOre(obj)
     if not cfg.visuals.ores or not obj or not obj.Parent then return end
-    local target,category,kind=oreSnapshot(obj)
-    if not target then return end
+    local target,category,kind,displayName,visual=oreSnapshot(obj)
+    if not target or not visual then return end
     local entry=oreFinder.records[target]
     if not entry and oreFinder.recordCount>=1400 then return end
     if not entry then
         oreFinder.recordCount+=1
         oreFinder.stats.confirmed+=1
+    elseif entry.visual and entry.visual~=visual then
+        clearVisual(entry.visual)
     end
-    oreFinder.records[target]={category=category,kind=kind,
-        nextAt=0, lastObserved=now()}
+    -- A drillable seam may expose "mineable" child parts. The deposit class
+    -- takes priority so one logical seam never appears in both filters.
+    if entry and entry.category=="DrillDeposit" then category="DrillDeposit" end
+    if entry and entry.kind and entry.kind~="Ore" and kind=="Ore" then
+        kind=entry.kind
+    end
+    local name=U.oreDisplayName(target.Name,kind,category,displayName)
+    oreFinder.records[target]={category=category,kind=kind,name=name,
+        visual=visual,nextAt=0,lastObserved=now()}
 end
 
 local function oreVisible(entry)
@@ -323,41 +332,43 @@ local function oreVisible(entry)
 end
 
 local function updateOreVisual(obj,entry)
-    if not obj or not obj.Parent or not oreVisible(entry) then
-        clearVisual(obj)
+    local visual=entry and entry.visual or obj
+    if not obj or not obj.Parent or not visual or not visual.Parent
+        or not oreVisible(entry) then
+        clearVisual(visual)
         return false
     end
-    local root=tagAnchor(obj)
+    local root=tagAnchor(visual)
     local observer=U.espObserverPosition()
     if not root or not root.Parent or not observer then
-        clearVisual(obj)
+        clearVisual(visual)
         return false
     end
     local distance=(root.Position-observer).Magnitude
     if distance>cfg.visuals.oreRange then
-        clearVisual(obj)
+        clearVisual(visual)
         return false
     end
-    local color=entry.category
-    local h=addHighlight(obj,color,distance)
-    if h then h.OutlineColor=colours[color] end
+    local category=entry.category
+    local h=addHighlight(visual,category,distance)
+    if h then h.OutlineColor=colours[category] end
     if cfg.visuals.oreLabels then
-        local isDeposit=entry.category=="DrillDeposit"
+        local isDeposit=category=="DrillDeposit"
         local labelDistance=isDeposit and cfg.visuals.oreRange
             or math.min(cfg.visuals.oreRange,6000)
         if distance<=labelDistance then
             local dist=math.floor(distance+0.5)
-            local label=(isDeposit and "DRILL DEPOSIT" or "ORE NODE")
-                .." / "..string.upper(entry.kind or "ORE")
+            local label=string.upper(tostring(entry.name or
+                U.oreDisplayName(obj.Name,entry.kind,category,nil)))
                 ..(dist<=3000 and ("  •  "..tostring(dist)) or "")
-            addTag(obj,color,label,labelDistance,10)
+            addTag(visual,category,label,labelDistance,10)
         else
-            removeTag(obj)
+            removeTag(visual)
         end
     else
-        removeTag(obj)
+        removeTag(visual)
     end
-    return h~=nil or hub.tags[obj]~=nil
+    return h~=nil or hub.tags[visual]~=nil
 end
 
 local function waitForInitialStreaming(generation)
@@ -419,7 +430,7 @@ function hub:setOreFinder(enabled)
             local visited=0
             for obj,_ in pairs(oreFinder.records) do
                 if not hub.active or cfg.visuals.ores or generation~=oreFinder.generation then return end
-                clearVisual(obj)
+                clearVisual(entry.visual or obj)
                 visited+=1
                 if visited%65==0 then task.wait() end
             end
@@ -437,8 +448,9 @@ function hub:debugOreFinder()
         if obj and obj.Parent then
             tracked+=1
             if entry.category=="DrillDeposit" then deposits+=1 else nodes+=1 end
-            if hub.highlights[obj] and hub.highlights[obj].Parent then outlined+=1 end
-            if hub.tags[obj] and hub.tags[obj].Parent then tagged+=1 end
+            local visual=entry.visual or obj
+            if hub.highlights[visual] and hub.highlights[visual].Parent then outlined+=1 end
+            if hub.tags[visual] and hub.tags[visual].Parent then tagged+=1 end
         end
     end
     return {enabled=cfg.visuals.ores,range=cfg.visuals.oreRange,
@@ -457,9 +469,10 @@ end
 connect(Workspace.DescendantAdded,enqueueOre)
 connect(Workspace.DescendantRemoving,function(obj)
     if oreFinder.records[obj] then
+        local entry=oreFinder.records[obj]
         oreFinder.records[obj]=nil
         oreFinder.recordCount=math.max(oreFinder.recordCount-1,0)
-        clearVisual(obj)
+        clearVisual(entry.visual or obj)
     end
     oreFinder.pending[obj]=nil
 end)
@@ -479,6 +492,7 @@ task.spawn(function()
                 if not obj or not obj.Parent then
                     oreFinder.records[obj]=nil
                     oreFinder.recordCount=math.max(oreFinder.recordCount-1,0)
+                    clearVisual(entry.visual or obj)
                 elseif t>=(entry.nextAt or 0) then
                     entry.nextAt=t+0.65
                     updateOreVisual(obj,entry)
