@@ -1,0 +1,33 @@
+{
+  "version": "5.0.8-rc9",
+  "source_format": "concatenate-exact-utf8-bytes-in-order",
+  "bundle": "roblox-tools/walls-hub-v5.0.8-rc9.lua",
+  "bundle_bytes": 362696,
+  "bundle_git_blob_sha1": "0e677cf61d4c10e913e2570a1e90b9f478f807bf",
+  "modules": [
+    "roblox-tools/walls-v5.0.8-src/00_bootstrap.lua",
+    "roblox-tools/walls-v5.0.8-src/10_relationships.lua",
+    "roblox-tools/walls-v5.0.8-src/20_entities.lua",
+    "roblox-tools/walls-v5.0.8-src/22_weapons_and_ballistics.lua",
+    "roblox-tools/walls-v5.0.8-src/24_target_selection.lua",
+    "roblox-tools/walls-v5.0.8-src/30_esp_and_discovery.lua",
+    "roblox-tools/walls-v5.0.8-src/35_ore_finder.lua",
+    "roblox-tools/walls-v5.0.8-src/40_compatibility.lua",
+    "roblox-tools/walls-v5.0.8-src/50_visible_aim.lua",
+    "roblox-tools/walls-v5.0.8-src/60_camera.lua",
+    "roblox-tools/walls-v5.0.8-src/70_user_interface.lua",
+    "roblox-tools/walls-v5.0.8-src/80_health_and_cleanup.lua"
+  ],
+  "rollback_version": "5.0.7-rc8",
+  "keybinds": {
+    "ore": "E (short, unused tap; suppressed during interaction)",
+    "menu": [
+      "Backquote",
+      "Tilde",
+      "RightShift"
+    ],
+    "worldESP": "Z",
+    "rightControl": "unbound"
+  },
+  "safety": "ProximityPrompt events, visible E UI, chat/menu and hold interactions suppress ore toggles. UK physical key above Tab accepted as Backquote or Tilde, with priority ContextActionService binding and unload cleanup. No changes to bow, targeting, ESP, terrain or streaming."
+}
