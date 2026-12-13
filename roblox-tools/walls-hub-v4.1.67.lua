@@ -4186,7 +4186,49 @@ RunService:BindToRenderStep(CAMERA_RENDER_ACTION,Enum.RenderPriority.Last.Value+
         hub.aimTargetName="none"
         hub.aimTargetDistance=nil
     end
+
+    -- Small bounded history for inspecting why a scoped hold stops. It is
+    -- passive, never changes inputs, and can be read later by the PC runner.
+    local stamp=now()
+    local sniperSeen=hub.runtime.scopedSniperHold~=nil
+        or tostring(hub.aimDiagnostics.weapon or ""):find("SNIPER",1,true)~=nil
+    if sniperSeen then hub.runtime.sniperTraceActiveUntil=stamp+2 end
+    if (hub.runtime.sniperTraceActiveUntil or 0)>stamp then
+        local reason=tostring(hub.aimDiagnostics.reason or "UNKNOWN")
+        if stamp-(hub.runtime.sniperTraceLastAt or 0)>0.18
+            or hub.runtime.sniperTraceLastReason~=reason then
+            local trace=hub.runtime.sniperTrace or {}
+            trace[#trace+1]={
+                t=math.floor(stamp*100)/100,
+                state=hub.aimState,reason=reason,weapon=hub.aimDiagnostics.weapon,
+                rmb=aimRmbHeld,physicalRmb=UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2),
+                weaponRetained=hub.aimDiagnostics.scopedEquipmentRetained==true,
+                target=hub.aimTargetName,lockedModel=aimRuntime.lockedModel and aimRuntime.lockedModel.Name or "none",
+                fov=Camera and math.floor(Camera.FieldOfView*10)/10 or -1,
+                error=hub.aimDiagnostics.screenError,
+                recovery=hub.aimDiagnostics.scopedRecovery==true,
+                route=hub.aimInputRoute,
+                cursor=UserInputService.MouseIconEnabled,
+                mouseBehavior=tostring(UserInputService.MouseBehavior)
+            }
+            if #trace>72 then table.remove(trace,1) end
+            hub.runtime.sniperTrace=trace
+            hub.runtime.sniperTraceLastAt=stamp
+            hub.runtime.sniperTraceLastReason=reason
+        end
+    end
 end)
+
+function hub:debugSniperSession()
+    return {
+        version=VERSION,
+        samples=deepCopy(self.runtime.sniperTrace or {}),
+        latestReason=self.aimDiagnostics and self.aimDiagnostics.reason,
+        latestTarget=self.aimTargetName,
+        lastScopedWeapon=self.runtime.scopedSniperHold and
+            self.runtime.scopedSniperHold.object and self.runtime.scopedSniperHold.object.Name
+    }
+end
 
 -- Combat aim never writes Camera.CFrame. Guns aim directly at the resolved head
 -- through the same native look input that Walls uses to calculate actual shot direction.
@@ -4936,6 +4978,7 @@ function hub:healthCheck()
     self.health.sniperSingleLoop=true
     self.health.sniperOffscreenRetention=true
     self.health.sniperAdsWeaponRetention=true
+    self.health.sniperHoldTrace=true
     self.health.sniperFovTransitionSafe=true
     self.health.menuStateSnapshot=true
     self.health.uiScaleConnectionSafe=true
