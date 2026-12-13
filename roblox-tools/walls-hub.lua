@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (v4.1.20 hardening primary + recovery chain).
+-- Vexed Walls Hub stable loader (v4.1.21 Walls-native aim guidance primary + recovery chain).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="4.1.21",commit="857ffcc049166428219c4823d126b090daaa45dc",path="roblox-tools/walls-hub-v4.1.21.lua",bytes=103888,health=true,markers={'local VERSION = "4.1.21"',"Vexed Walls Hub 4.1.21","function hub:healthCheck()","PredictedAimPoint"}},
  {version="4.1.20",commit="43b22274eb0ee6f332041788c5921d55d0bb55d5",path="roblox-tools/walls-hub-v4.1.20.lua",bytes=100002,health=true,markers={'local VERSION = "4.1.20"',"Vexed Walls Hub 4.1.20","function hub:healthCheck()"}},
  {version="4.1.19",commit="af89f105666680e4d5793c9daab9af502267b0c1",path="roblox-tools/walls-hub-v4.1.19.lua",bytes=95273,health=true,markers={'local VERSION = "4.1.19"',"Vexed Walls Hub 4.1.19","function hub:healthCheck()"}},
  {version="4.1.18",commit="1a0cfc9d92d7db2c94df8e6f9fe18e6bf3092350",path="roblox-tools/walls-hub-v4.1.18.lua",bytes=93927,health=true,markers={'local VERSION = "4.1.18"',"Vexed Walls Hub 4.1.18","function hub:healthCheck()"}},
