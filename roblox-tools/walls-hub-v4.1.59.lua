@@ -3312,7 +3312,13 @@ local function learnAxis(previous,current,sent,oldPpc,samples)
     -- invalid), so accept genuinely small measured responses.
     local response=(previous-current)/sent
     if response<=0.02 or response>45 then return oldPpc,samples end
-    local blend=samples<2 and 0.68 or (samples<6 and 0.42 or 0.18)
+    if samples>=4 then
+        local ratio=response/math.max(oldPpc,0.04)
+        if ratio<0.40 or ratio>2.50 then return oldPpc,samples end
+    end
+    -- Mature calibration should be stable. Earlier builds kept blending every
+    -- accepted frame at 18%, so one noisy frame could visibly change aim strength.
+    local blend=samples<2 and 0.58 or (samples<6 and 0.32 or (samples<20 and 0.14 or 0.06))
     return math.clamp(oldPpc+(response-oldPpc)*blend,0.04,40),math.min(samples+1,160)
 end
 local function servoAxis(error,previous,responseCurrent,sent,ppc,samples,responseBoost)
@@ -3327,18 +3333,19 @@ local function servoAxis(error,previous,responseCurrent,sent,ppc,samples,respons
     -- Control in predicted SCREEN PIXELS, not raw mouse counts. This is the key
     -- difference from the old strength system: low ADS sensitivity simply needs
     -- more counts to achieve the same safe on-screen movement.
-    local gain=calibrated and (absError>260 and 0.34 or (absError>110 and 0.28 or (absError>40 and 0.22 or 0.15))) or 0.16
-    local maxPixels=calibrated and (absError>300 and 34 or (absError>120 and 24 or (absError>45 and 14 or 7))) or 4
+    local gain=calibrated and (absError>260 and 0.34 or (absError>110 and 0.28 or (absError>40 and 0.22 or 0.15))) or 0.12
+    local maxPixels=calibrated and (absError>300 and 34 or (absError>120 and 24 or (absError>45 and 14 or 7))) or 2.5
     local desiredPixels=math.clamp(error*gain*responseBoost,-maxPixels,maxPixels)
 
     -- Before calibration, keep the physical nudge tiny so an unexpectedly high
     -- sensitivity can never fling the camera. Once measured, translate the safe
     -- pixel budget into however many relative-input counts this context needs.
     local command=desiredPixels/math.max(ppc,0.04)
-    local maxCounts=calibrated and (absError>300 and 120 or (absError>120 and 90 or (absError>45 and 60 or 36))) or 8
+    local maxCounts=calibrated and (absError>300 and 120 or (absError>120 and 90 or (absError>45 and 60 or 36))) or 3
     command=math.clamp(command,-maxCounts,maxCounts)
 
-    local flipped=previous~=nil and previous*error<0 and math.abs(previous)>deadzone
+    local flipProbe=responseCurrent or error
+    local flipped=previous~=nil and flipProbe~=nil and previous*flipProbe<0 and math.abs(previous)>deadzone
     if flipped then
         command=0
         ppc=math.min(ppc*1.08,40)
@@ -4713,6 +4720,8 @@ function hub:healthCheck()
     self.health.weaponSpecificAimCalibration=true
     self.health.predictionOffsetSmoothing=true
     self.health.projectilePoolActiveScan=true
+    self.health.matureAimCalibration=true
+    self.health.motionSafeOvershoot=true
     self.health.uniqueProjectileCalibration=true
     self.health.projectilePoolSafe=true
     self.health.weaponSpecificBallistics=true
