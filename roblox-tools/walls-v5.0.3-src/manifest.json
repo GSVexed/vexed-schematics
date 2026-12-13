@@ -2,8 +2,8 @@
   "version": "5.0.3-rc4",
   "source_format": "concatenate-exact-utf8-bytes-in-order",
   "bundle": "roblox-tools/walls-hub-v5.0.3-rc4.lua",
-  "bundle_bytes": 338905,
-  "bundle_git_blob_sha1": "48296467e1625dbd6aafc3c447bbd15a88a95b3a",
+  "bundle_bytes": 339704,
+  "bundle_git_blob_sha1": "69d38254479ee3e8307508e638b1c12630c1d75a",
   "modules": [
     "roblox-tools/walls-v5.0.3-src/00_bootstrap.lua",
     "roblox-tools/walls-v5.0.3-src/10_relationships.lua",
