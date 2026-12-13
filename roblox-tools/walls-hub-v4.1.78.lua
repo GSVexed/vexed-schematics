@@ -3496,7 +3496,14 @@ task.spawn(function()
                                     queued+=1
                                 end
                             end
-                            model=model.Parent and model.Parent:FindFirstAncestorOfClass("Model")
+                            local parent=model.Parent
+                            if parent and parent:IsA("Model") then
+                                model=parent
+                            elseif parent then
+                                model=parent:FindFirstAncestorOfClass("Model")
+                            else
+                                model=nil
+                            end
                         end
                         if inspected>=140 then break end
                     end
