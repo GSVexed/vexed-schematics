@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (v4.1.19 health-aware recovery chain).
+-- Vexed Walls Hub stable loader (v4.1.20 hardening primary + recovery chain).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="4.1.20",commit="43b22274eb0ee6f332041788c5921d55d0bb55d5",path="roblox-tools/walls-hub-v4.1.20.lua",bytes=100002,health=true,markers={'local VERSION = "4.1.20"',"Vexed Walls Hub 4.1.20","function hub:healthCheck()"}},
  {version="4.1.19",commit="af89f105666680e4d5793c9daab9af502267b0c1",path="roblox-tools/walls-hub-v4.1.19.lua",bytes=95273,health=true,markers={'local VERSION = "4.1.19"',"Vexed Walls Hub 4.1.19","function hub:healthCheck()"}},
  {version="4.1.18",commit="1a0cfc9d92d7db2c94df8e6f9fe18e6bf3092350",path="roblox-tools/walls-hub-v4.1.18.lua",bytes=93927,health=true,markers={'local VERSION = "4.1.18"',"Vexed Walls Hub 4.1.18","function hub:healthCheck()"}},
  {version="4.1.17",commit="cc2f7658bb9f3f5db154f5e038387a86afaa53bc",path="roblox-tools/walls-hub-v4.1.17.lua",bytes=90602,health=true,markers={'local VERSION = "4.1.17"',"Vexed Walls Hub 4.1.17","function hub:healthCheck()"}},
