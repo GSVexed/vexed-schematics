@@ -84,16 +84,40 @@ local function run(spec)
  if spec.health and not healthy(result) then rejectCandidate(result,"health rejected"); return nil,"health" end
  return result
 end
+-- Keep the locally visible boot report consistent with the selected
+-- stable build. An older pinned RC9 bootstrap could otherwise leave a stale
+-- bootVersion while the running hub is actually RC12 or newer.
+local env=type(getgenv)=="function" and getgenv() or _G
+local boot={stableLoader=true,job=game.JobId,startedAt=os.clock(),
+  loading=true,hub=nil,release=nil,version=nil,source=nil,
+  attempted={},rejections={},lastError=nil,fallBackCount=0}
+env.VEXED_WALLS_BOOT=boot
 local lastErr
 for index,spec in ipairs(releases) do
  local result,err=run(spec)
+ boot.attempted[#boot.attempted+1]=spec.version
  if result then
+  boot.loading=false
+  boot.release=spec.version
+  boot.version=spec.version
+  boot.hub=result
+  boot.source=spec.commit
+  boot.loadedAt=os.clock()
+  boot.fallBackCount=index-1
+  env.VEXED_WALLS_HUB=result
   print("[Walls Hub] Stable loaded "..spec.version)
-  if index>1 then warn("[Walls Hub] Fallback selected "..spec.version.." after "..tostring(index-1).." rejected release(s)") end
+  if index>1 then
+   warn("[Walls Hub] Fallback selected "..spec.version.." after "..tostring(index-1).." rejected release(s)")
+  end
   return result
  end
- if index<=5 then warn("[Walls Hub] "..spec.version.." rejected: "..tostring(err)) end
+ if index<=8 then
+  boot.rejections[#boot.rejections+1]={version=spec.version,reason=tostring(err)}
+  warn("[Walls Hub] "..spec.version.." rejected: "..tostring(err))
+ end
  lastErr=err
 end
+boot.loading=false
+boot.lastError=tostring(lastErr)
 warn("[Walls Hub] Stable recovery chain failed: "..tostring(lastErr))
 
