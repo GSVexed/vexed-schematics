@@ -1,3 +1,6 @@
+-- Limit the top-level Luau register footprint. Ore functions exported via
+-- hub and U remain available after this block; 20+ private locals do not.
+do
 -- ---------- Opt-in ore and drill-deposit finder ----------
 -- Purely local visuals; no mining, placement, remotes or terrain mutation.
 -- Initial discovery runs only when enabled so join-time terrain streaming
@@ -516,3 +519,4 @@ task.spawn(function()
         end
     end
 end)
+end -- isolated ore-finder module locals
