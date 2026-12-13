@@ -889,7 +889,14 @@ end
 -- Health objects, but must never be reacquired until a new model spawns.
 function U.markDead(model,reason)
     if not model or hub.runtime.deadModels[model] then return end
-    hub.runtime.deadModels[model]=true
+    -- Some streamed actors initially report Health=0 / Alive=false before
+    -- their authoritative values arrive. Only those provisional reports may
+    -- be cleared by later positive evidence; explicit death events stay final.
+    local provisional=reason=="alive false" or reason=="alive BoolValue false"
+        or reason=="humanoid health 0" or reason=="health value 0"
+        or reason=="health attribute 0" or reason=="health already zero"
+        or reason=="Humanoid.HealthChanged" or reason=="health Value changed"
+    hub.runtime.deadModels[model]={reason=reason,provisional=provisional,at=now()}
     U.releaseDeathWatch(model)
     hub.deathDiagnostics=hub.deathDiagnostics or {evicted=0,lastReason="none"}
     hub.deathDiagnostics.evicted+=1
@@ -898,7 +905,26 @@ function U.markDead(model,reason)
 end
 function U.explicitDead(model)
     if not model or not model.Parent then return true end
-    if hub.runtime.deadModels[model] or hub.runtime.retiredPlayerCharacters[model] then return true end
+    if hub.runtime.retiredPlayerCharacters[model] then return true end
+    local tombstone=hub.runtime.deadModels[model]
+    if tombstone then
+        if type(tombstone)=="table" and tombstone.provisional
+            and now()-(tombstone.at or 0)>0.22 then
+            local health=U.getHealthObject(model)
+            local positive=health and ((health:IsA("Humanoid") and health.Health>0
+                and health:GetState()~=Enum.HumanoidStateType.Dead)
+                or ((health:IsA("NumberValue") or health:IsA("IntValue")) and health.Value>0))
+            local liveFlag=model:GetAttribute("Alive")==true
+                or model:GetAttribute("IsAlive")==true
+            local explicitKill=model:GetAttribute("Dead")==true or model:GetAttribute("IsDead")==true
+                or model:GetAttribute("Eliminated")==true or model:GetAttribute("Killed")==true
+            if (positive or liveFlag) and not explicitKill then
+                hub.runtime.deadModels[model]=nil
+                hub.deathDiagnostics.recovered=(hub.deathDiagnostics.recovered or 0)+1
+            end
+        end
+        if hub.runtime.deadModels[model] then return true end
+    end
     local currentPlayer=Players:GetPlayerFromCharacter(model)~=nil
     -- Do not interpret a player's armour/item IDs as wildlife death IDs.
     if not currentPlayer then
@@ -3283,6 +3309,7 @@ end
 function hub:debugDeathState()
     return {version=VERSION,evicted=self.deathDiagnostics and self.deathDiagnostics.evicted or 0,
         lastReason=self.deathDiagnostics and self.deathDiagnostics.lastReason or "none",
+        recovered=self.deathDiagnostics and self.deathDiagnostics.recovered or 0,
         locked=aimRuntime.lockedModel and aimRuntime.lockedModel.Name or "none",
         lastTarget=self.lastTarget and self.lastTarget.Name or "none"}
 end
@@ -6089,6 +6116,7 @@ function hub:healthCheck()
     self.health.scopedAimCalibration=true
     self.health.scopedCalibrationPersistence=true
     self.health.scopedLowSensitivityProbe=true
+    self.health.transientZombieStreamRecovery=true
     self.health.nearbyThreatESPRecovery=true
     self.health.taggedZombieRescan=true
     self.health.roundRobinZombieDiscovery=true
