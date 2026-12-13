@@ -2496,6 +2496,36 @@ local function sanitizeProjectilePrediction(basePoint,predicted,launchOrigin,pro
     return safe,bounded
 end
 
+-- A third-person mounted camera may free the native mouse pointer.
+-- When it does, Walls can aim at that pointer rather than at screen centre.
+-- Use the actual reticle coordinate only in that case; preserve the proven
+-- locked-centre first-person/sniper path byte-for-byte.
+function U.aimReticleCentre(mounted)
+    local camera=Workspace.CurrentCamera
+    local centre=camera and camera.ViewportSize*0.5 or Vector2.zero
+    local pointerMode=mounted and mounted.active
+        and UserInputService.MouseBehavior==Enum.MouseBehavior.Default
+        and UserInputService.MouseIconEnabled
+        and not UserInputService:GetFocusedTextBox()
+    if pointerMode and camera then
+        local mouse=UserInputService:GetMouseLocation()
+        local inset=Vector2.zero
+        pcall(function()
+            local topLeft=GuiService:GetGuiInset()
+            if typeof(topLeft)=="Vector2" then inset=topLeft end
+        end)
+        local pointer=mouse-inset
+        if pointer.X>=0 and pointer.Y>=0
+            and pointer.X<=camera.ViewportSize.X
+            and pointer.Y<=camera.ViewportSize.Y then
+            hub.aimDiagnostics.mountedAimPointer=true
+            return pointer
+        end
+    end
+    hub.aimDiagnostics.mountedAimPointer=false
+    return centre
+end
+
 local aimRuntime={lockedModel=nil,lockedCategory=nil,lockedPlayer=nil,lastVisibleAt=0,lockStartedAt=0,lastPoint=nil,lastPredictionOffset=nil,lastAppliedLook=nil}
 hub.aimDiagnostics={
     reason="IDLE",weapon="UNKNOWN",candidates=0,visible=0,blocked=0,range=0,fov=0,arc=0,
@@ -2507,7 +2537,7 @@ local function selectTarget(fresh,preferredWeapon)
     local mounted=U.mountedAimContext()
     local origin=(mounted.active and mounted.origin) or currentOrigin()
     if not origin then return nil end
-    local centre=Camera.ViewportSize*0.5
+    local centre=U.aimReticleCentre(mounted)
     local weaponObject=preferredWeapon or equippedAimObject()
     if not weaponObject and lastAimWeapon and lastAimWeapon.Parent then weaponObject=lastAimWeapon end
     local profile=weaponProfile(weaponObject)
@@ -3898,7 +3928,7 @@ local function applyAimHelper(target,dt)
         return false
     end
 
-    local centre=Camera.ViewportSize*0.5
+    local centre=U.aimReticleCentre(U.mountedAimContext())
     local error=Vector2.new(screen.X,screen.Y)-centre
     if spearNativeGuide and nativeGuidePoint then
         local guideScreen=Camera:WorldToViewportPoint(nativeGuidePoint)
@@ -3942,9 +3972,10 @@ local function applyAimHelper(target,dt)
     local fovBucket=math.floor((effectiveFov/5)+0.5)*5
     local weaponContext=profile.object and ballisticKey(profile.object,profile.kind or "unknown")
         or tostring(profile.kind or (profile.firearm and "firearm" or "unknown"))
+    local mountedBucket=mounted.active and
+        (hub.aimDiagnostics.mountedAimPointer and ":MOUNT:POINTER" or ":MOUNT:CAMERA")
     local contextKey=weaponContext..(spearNativeGuide and ":SPEAR_NATIVE_GUIDE"
-        or (mounted.active and ":MOUNT:3P"
-            or (scopedOptic and ":SCOPE" or (":ADS:"..tostring(fovBucket)))))
+        or (mountedBucket or (scopedOptic and ":SCOPE" or (":ADS:"..tostring(fovBucket)))))
     hub.aimDiagnostics.scopedOptic=scopedOptic
     hub.aimDiagnostics.effectiveFov=effectiveFov
     if aimInputServo.contextKey~=contextKey then
@@ -5377,6 +5408,7 @@ function hub:healthCheck()
     self.health.mountedInputCalibrationIsolation=true
     self.health.mountedWeaponIdentityFix=true
     self.health.mountedCtrlTransitionSafe=true
+    self.health.mountedPointerReticle=true
     self.health.mountedRiderOrigin=true
     self.health.nativeSpearGuideAim=true
     self.health.sniperFovTransitionSafe=true
