@@ -71,6 +71,8 @@ local hub = {
     connections = {},
     drawings = {},
     highlights = {},
+    highlightInfo = setmetatable({}, {__mode="k"}),
+    highlightStats = {created=0,evicted=0,denied=0,repairs=0},
     tags = {},
     trackedWorld = setmetatable({}, {__mode = "k"}),
     combatCandidates = setmetatable({}, {__mode = "k"}),
@@ -3054,22 +3056,103 @@ local visualContainer=Instance.new("Folder")
 visualContainer.Name="VexedWallsVisuals"
 visualContainer.Parent=Workspace
 hub.visualContainer=visualContainer
-local function addHighlight(model, category)
-    if hub.highlights[model] and hub.highlights[model].Parent then return hub.highlights[model] end
+-- Roblox has finite Highlight rendering slots. Preserve space for native
+-- game highlights by prioritising players and nearby hostile mobs.
+local MAX_HUB_OUTLINES=200
+local MAX_WORLD_OUTLINES=155
+local MAX_DECOR_OUTLINES=18
+local highlightRetryAt=setmetatable({}, {__mode="k"})
+local function isPlayerVisual(cat)
+    return cat=="EnemyPlayer" or cat=="FriendlyPlayer"
+end
+local function isThreatVisual(cat)
+    return cat=="Boss" or cat=="Elite" or cat=="Mob"
+end
+local function distanceToVisual(obj)
+    local root=U.getRoot(obj)
+    local own=LocalPlayer.Character and U.getRoot(LocalPlayer.Character)
+    local cam=Workspace.CurrentCamera
+    local origin=own and own.Position or (cam and cam.CFrame.Position)
+    return root and origin and (root.Position-origin).Magnitude or math.huge
+end
+local function addHighlight(model,category,distance)
+    if not model or not model.Parent then return nil end
+    local existing=hub.highlights[model]
+    if existing and existing.Parent then
+        if existing.Adornee~=model then existing.Adornee=model end
+        if existing.Enabled~=true then existing.Enabled=true hub.highlightStats.repairs+=1 end
+        if existing.OutlineTransparency~=0 then existing.OutlineTransparency=0 end
+        if existing.FillTransparency~=1 then existing.FillTransparency=1 end
+        hub.highlightInfo[model]={category=category,distance=distance or distanceToVisual(model)}
+        return existing
+    end
+    local t=now()
+    if t<(highlightRetryAt[model] or 0) then return nil end
+    local total,world,decor=0,0,0
+    local victims={}
+    for other,h in pairs(hub.highlights) do
+        if h and h.Parent and h.Adornee and h.Adornee.Parent then
+            total+=1
+            local info=hub.highlightInfo[other]
+            local cat=info and info.category or "Other"
+            if not isPlayerVisual(cat) then
+                world+=1
+                if not isThreatVisual(cat) then decor+=1 end
+                victims[#victims+1]={model=other,category=cat,
+                    distance=info and info.distance or distanceToVisual(other)}
+            end
+        else
+            hub.highlights[other]=nil
+            hub.highlightInfo[other]=nil
+        end
+    end
+    local incomingPlayer=isPlayerVisual(category)
+    local incomingThreat=isThreatVisual(category)
+    local incomingDistance=distance or distanceToVisual(model)
+    if total>=MAX_HUB_OUTLINES
+        or (not incomingPlayer and world>=MAX_WORLD_OUTLINES)
+        or (not incomingPlayer and not incomingThreat and decor>=MAX_DECOR_OUTLINES) then
+        local victim,highest=nil,-math.huge
+        for _,v in ipairs(victims) do
+            local decorative=not isThreatVisual(v.category)
+            local canEvict=incomingPlayer
+                or (incomingThreat and (decorative or incomingDistance+65<v.distance))
+                or (not incomingThreat and decorative and incomingDistance+100<v.distance)
+            if canEvict then
+                local score=v.distance+(decorative and 100000 or 0)
+                if score>highest then highest=score victim=v.model end
+            end
+        end
+        if not victim then
+            highlightRetryAt[model]=t+0.85
+            hub.highlightStats.denied+=1
+            return nil
+        end
+        destroyObject(hub.highlights[victim])
+        hub.highlights[victim]=nil
+        hub.highlightInfo[victim]=nil
+        highlightRetryAt[victim]=t+0.85
+        hub.highlightStats.evicted+=1
+    end
     local h=Instance.new("Highlight")
     h.Name="VexedWallsOutline"
     h.Adornee=model
+    h.Enabled=true
     h.FillTransparency=1
     h.OutlineTransparency=0
     h.OutlineColor=colours[category] or Color3.new(1,1,1)
     h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
     h.Parent=visualContainer
     hub.highlights[model]=h
+    hub.highlightInfo[model]={category=category,distance=incomingDistance}
+    hub.highlightStats.created+=1
     return h
 end
 local function removeHighlight(model)
     destroyObject(hub.highlights[model])
     hub.highlights[model]=nil
+    hub.highlightInfo[model]=nil
+    highlightRetryAt[model]=nil
 end
 local function tagAnchor(model)
     if model:IsA("Model") then
@@ -5815,7 +5898,9 @@ function hub:debugRuntimeHealth()
         listeners={global=#self.connections,death=self.runtime.deathWatchCount,
             players=count(self.runtime.playerLifecycleConnections)},
         visuals={highlights=count(self.highlights),tags=count(self.tags),
-            world=count(self.trackedWorld),combat=count(self.combatTargets)},
+            world=count(self.trackedWorld),combat=count(self.combatTargets),
+            created=self.highlightStats.created,evicted=self.highlightStats.evicted,
+            denied=self.highlightStats.denied,repairs=self.highlightStats.repairs},
         streaming={pendingWorld=pendingWorld,pendingCombat=pendingCombat},
         aim={state=self.aimState,weapon=self.aimDiagnostics and self.aimDiagnostics.weapon,
             reason=self.aimDiagnostics and self.aimDiagnostics.reason,
@@ -5851,6 +5936,8 @@ function hub:healthCheck()
     self.health.scopedAimCalibration=true
     self.health.scopedCalibrationPersistence=true
     self.health.scopedLowSensitivityProbe=true
+    self.health.playerPriorityHighlightBudget=true
+    self.health.highlightVisualRecovery=true
     self.health.coalescedWorldStreaming=true
     self.health.ownerValueTypeSafe=true
     self.health.boundedDeathListeners=true
