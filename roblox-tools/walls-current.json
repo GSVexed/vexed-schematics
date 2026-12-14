@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.19-rc20",
-  "commit": "96cc99fe158cb33b855d3182c2045f099ace6057",
-  "path": "roblox-tools/walls-hub-v5.0.19-rc20.lua",
-  "bytes": 386047,
+  "version": "5.0.20-rc21",
+  "commit": "662e63088f0a7fb082f2d6328fd09acebf810f55",
+  "path": "roblox-tools/walls-hub-v5.0.20-rc21.lua",
+  "bytes": 388632,
   "publishedOn": "2026-12-14",
-  "purpose": "Verified RC20: physical UK menu key binding and material-aware deposit names; RC19 fallback"
+  "purpose": "RC21: persistent ore-filter snapshots with verified write/readback, UK menu-key rebind and quick toggle recovery; RC20 rollback"
 }
