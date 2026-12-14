@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.33-rc34",
+  "source": "roblox-tools/walls-hub-v5.0.33-rc34.lua",
+  "output_bytes": 444646,
+  "output_git_blob_sha1": "5500e1d0eb9b08d559a393e353b2ecabb1d98860",
+  "gameId": 10771328092,
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 39261
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 11695
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 139562
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 59485
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36600
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 57080
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19290
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 58645
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 23028
+    }
+  ],
+  "policy": "Player ESP fallback rendered independently of finite Highlight slots, stream-safe root handling, deep fair mob rescans, immediate actor attribute reclassification and cached highlight repair. Native collisions untouched."
+}
