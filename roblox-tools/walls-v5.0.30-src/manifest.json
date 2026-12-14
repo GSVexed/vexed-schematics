@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.30-rc31",
+  "source": "roblox-tools/walls-hub-v5.0.30-rc31.lua",
+  "output_bytes": 419658,
+  "output_git_blob_sha1": "731346ff9a80db20d02badee39c61de223947668",
+  "gameId": 10771328092,
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 39261
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 11695
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 131281
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 49904
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36600
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 51283
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19290
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 58649
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 21695
+    }
+  ],
+  "policy": "Player physics/collisions unchanged. Legacy collision modifier removed; combat, ESP, ores, freecam, sector and settings retained."
+}
