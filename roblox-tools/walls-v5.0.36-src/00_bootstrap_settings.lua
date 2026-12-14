@@ -753,6 +753,8 @@ hub.performance.subsystems={
     aim={calls=0,avgMs=0,maxMs=0,slow=0},
     worldVisual={calls=0,avgMs=0,maxMs=0,slow=0},
     threatRescue={calls=0,avgMs=0,maxMs=0,slow=0},
+    closeThreatLane={calls=0,avgMs=0,maxMs=0,slow=0},
+    urgentCombat={calls=0,avgMs=0,maxMs=0,slow=0},
     oreVisual={calls=0,avgMs=0,maxMs=0,slow=0},
 }
 function U.profileWork(name,startedAt)
