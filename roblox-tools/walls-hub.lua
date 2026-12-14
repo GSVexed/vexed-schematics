@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (RC35 Potassium compiler compatible; only RC31 safe rollback; noclip editions blocked).
+-- Vexed Walls Hub stable loader (RC36 urgent zombie ESP; RC35 and RC31 safe rollback; noclip editions blocked).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="5.0.35-rc36",commit="4bdea8f59eebfe4069cda250c29369fa5d7649a7",path="roblox-tools/walls-hub-v5.0.35-rc36.lua",bytes=455456,markers={"local VERSION = \"5.0.35-rc36\"","Vexed Walls Hub 5.0.35-rc36","do -- isolated ESP scope","end -- ESP scope","local watchActorAttributes","local queueUrgentCombat","overlap.MaxParts=0","GetPartBoundsInRadius(origin,48,overlap)","self.health.urgentCombatQueue=true","self.health.forwardDeclaredActorWatch=true","self.health.playerSafetyHollowRing=true","self.health.corpseAimGuard=true","self.health.nativeCharacterCollisions=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.34-rc35",commit="3e41ef8fd4a6211484da5015d453142b2604111b",path="roblox-tools/walls-hub-v5.0.34-rc35.lua",bytes=445482,markers={"local VERSION = \"5.0.34-rc35\"","Vexed Walls Hub 5.0.34-rc35","do -- isolated ESP scope","end -- ESP scope","U.addHighlight=addHighlight","U.clearVisual=clearVisual","self.health.playerSafetyHollowRing=true","self.health.headBoundedStrafeFollow=true","self.health.corpseAimGuard=true","self.health.nativeCharacterCollisions=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.33-rc34",commit="45441d706be8a9d93d6a0c1e65382d6d84424b52",path="roblox-tools/walls-hub-v5.0.33-rc34.lua",bytes=444674,markers={"local VERSION = \"5.0.33-rc34\"","Vexed Walls Hub 5.0.33-rc34","self.health.playerSafetyHollowRing=true","self.health.mobFallbackHollowRing=true","self.health.continuousReplicatedActorSurvey=true","self.health.playerLifeInitialFalseGuard=true","function hub:debugEspReliability()","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.32-rc33",commit="18267dd34afa2796197b61348be47af505256272",path="roblox-tools/walls-hub-v5.0.32-rc33.lua",bytes=434807,markers={"local VERSION = \"5.0.32-rc33\"","Vexed Walls Hub 5.0.32-rc33","self.health.reversalResponsiveBallistics=true","self.health.headBoundedStrafeFollow=true","self.health.lastShotAimTelemetry=true","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
@@ -88,7 +89,7 @@ do
     and type(c)=="string" and #c==40 and not c:find("[^0-9a-f]")
     and type(p)=="string" and p=="roblox-tools/walls-hub-v"..v..".lua"
     and type(b)=="number" and b>=250000 and b<=850000 and b%1==0
-    and v=="5.0.34-rc35" -- no stale manifest may re-enable collision editions
+    and v=="5.0.35-rc36" -- no stale manifest may re-enable collision editions
    if valid then
     if releases[1].version~=v then
      table.insert(releases,1,{version=v,commit=c,path=p,bytes=b,
@@ -160,7 +161,7 @@ local lastErr
 for index,spec in ipairs(releases) do
  -- Previously published builds remain in this file for audit/rollback history.
  -- Do not automatically execute them: some had now-retired collision changes.
- if spec.version~="5.0.34-rc35" and spec.version~="5.0.30-rc31" then continue end
+ if spec.version~="5.0.35-rc36" and spec.version~="5.0.34-rc35" and spec.version~="5.0.30-rc31" then continue end
  local result,err=run(spec)
  boot.attempted[#boot.attempted+1]=spec.version
  if result then
