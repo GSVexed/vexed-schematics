@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (RC33 responsive tracking; safe RC32/RC31 fallback; noclip editions never auto-run).
+-- Vexed Walls Hub stable loader (RC34 streaming-resilient ESP; safe RC33/RC32/RC31 fallback; noclip editions blocked).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="5.0.33-rc34",commit="45441d706be8a9d93d6a0c1e65382d6d84424b52",path="roblox-tools/walls-hub-v5.0.33-rc34.lua",bytes=444674,markers={"local VERSION = \"5.0.33-rc34\"","Vexed Walls Hub 5.0.33-rc34","self.health.playerSafetyHollowRing=true","self.health.mobFallbackHollowRing=true","self.health.continuousReplicatedActorSurvey=true","self.health.playerLifeInitialFalseGuard=true","function hub:debugEspReliability()","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.32-rc33",commit="18267dd34afa2796197b61348be47af505256272",path="roblox-tools/walls-hub-v5.0.32-rc33.lua",bytes=434807,markers={"local VERSION = \"5.0.32-rc33\"","Vexed Walls Hub 5.0.32-rc33","self.health.reversalResponsiveBallistics=true","self.health.headBoundedStrafeFollow=true","self.health.lastShotAimTelemetry=true","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.31-rc32",commit="e116341ba30e52a9ee540a328a87eeea3aacc2fb",path="roblox-tools/walls-hub-v5.0.31-rc32.lua",bytes=426719,markers={"local VERSION = \"5.0.31-rc32\"","Vexed Walls Hub 5.0.31-rc32","self.health.corpseAimGuard=true","self.health.worldLootBodyIsolated=true","function hub:debugCorpseTargetAudit()","cfg.settingsRevision=28"},health=true},
  {version="5.0.30-rc31",commit="58efc0426798199b070f74f43b073f6640a55d12",path="roblox-tools/walls-hub-v5.0.30-rc31.lua",bytes=419658,markers={"local VERSION = \"5.0.30-rc31\"","Vexed Walls Hub 5.0.30-rc31","self.health.nativeCharacterCollisions=true","cfg.settingsRevision=28","function hub:debugSectorCompass()","function hub:refreshOreFinder("},health=true},
@@ -86,7 +87,7 @@ do
     and type(c)=="string" and #c==40 and not c:find("[^0-9a-f]")
     and type(p)=="string" and p=="roblox-tools/walls-hub-v"..v..".lua"
     and type(b)=="number" and b>=250000 and b<=850000 and b%1==0
-    and v=="5.0.32-rc33" -- no stale manifest may re-enable collision editions
+    and v=="5.0.33-rc34" -- no stale manifest may re-enable collision editions
    if valid then
     if releases[1].version~=v then
      table.insert(releases,1,{version=v,commit=c,path=p,bytes=b,
@@ -158,7 +159,7 @@ local lastErr
 for index,spec in ipairs(releases) do
  -- Previously published builds remain in this file for audit/rollback history.
  -- Do not automatically execute them: some had now-retired collision changes.
- if spec.version~="5.0.32-rc33" and spec.version~="5.0.31-rc32" and spec.version~="5.0.30-rc31" then continue end
+ if spec.version~="5.0.33-rc34" and spec.version~="5.0.32-rc33" and spec.version~="5.0.31-rc32" and spec.version~="5.0.30-rc31" then continue end
  local result,err=run(spec)
  boot.attempted[#boot.attempted+1]=spec.version
  if result then

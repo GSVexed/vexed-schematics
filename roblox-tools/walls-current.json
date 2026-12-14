@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.32-rc33",
-  "commit": "18267dd34afa2796197b61348be47af505256272",
-  "path": "roblox-tools/walls-hub-v5.0.32-rc33.lua",
-  "bytes": 434807,
+  "version": "5.0.33-rc34",
+  "commit": "45441d706be8a9d93d6a0c1e65382d6d84424b52",
+  "path": "roblox-tools/walls-hub-v5.0.33-rc34.lua",
+  "bytes": 444674,
   "publishedOn": "2026-12-14",
-  "purpose": "Bounded screen-space player-strafe feedforward for native firearm aim; responsive reversal handling in projectile lead and native guide; read-only shot alignment telemetry. Corpse exclusions and native character collisions preserved. Safe RC32/RC31 fallback only."
+  "purpose": "Player ESP sentinel independent of Roblox Highlight slots; stream-safe player roots and initial alive flags; perpetual replicated world actor rediscovery, deep nested mob rescue, streamed model Highlight rebind. Preserves safe aim, corpse isolation and native collisions."
 }
