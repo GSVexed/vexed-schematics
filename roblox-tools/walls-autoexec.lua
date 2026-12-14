@@ -13,7 +13,10 @@ local function healthy(h)
     return true
 end
 
-local previous=env.VEXED_WALLS_BOOT
+-- Keep autoexec deduplication separate from the stable loader's boot report.
+-- The stable loader replaces VEXED_WALLS_BOOT while it starts.
+local previous=env.VEXED_WALLS_AUTOEXEC_BOOT
+if healthy(env.VEXED_WALLS_HUB) then return env.VEXED_WALLS_HUB end
 if type(previous)=="table" and previous.job==game.JobId then
     if previous.dynamicBoot==true and healthy(previous.hub) then
         return previous.hub
@@ -26,7 +29,7 @@ local url="https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblo
     .."?wallsloader="..tostring(os.time()).."-"..tostring(math.floor(os.clock()*1000))
 local state={job=game.JobId,dynamicBoot=true,startedAt=os.clock(),
     loading=true,release=nil,hub=nil,lastError=nil}
-env.VEXED_WALLS_BOOT=state
+env.VEXED_WALLS_AUTOEXEC_BOOT=state
 
 local body,err
 for attempt=1,3 do
