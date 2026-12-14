@@ -7817,7 +7817,10 @@ end
 -- Backquote; both map to the same ` label in this client's Roblox layout.
 function U.wallsIsMenuKey(keyCode)
     if keyCode and cfg.input and type(cfg.input.menuKeyCode)=="string"
-        and keyCode.Name==cfg.input.menuKeyCode then return true end
+        and ((typeof(keyCode)=="EnumItem" and keyCode.Name==cfg.input.menuKeyCode)
+            or (type(keyCode)=="string" and keyCode==cfg.input.menuKeyCode)) then
+        return true
+    end
     if keyCode==Enum.KeyCode.Backquote or keyCode==Enum.KeyCode.Tilde
         or keyCode==Enum.KeyCode.RightShift
         or keyCode==Enum.KeyCode.World0 or keyCode==Enum.KeyCode.World1 then
