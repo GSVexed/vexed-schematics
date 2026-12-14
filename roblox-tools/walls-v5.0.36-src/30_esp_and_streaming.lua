@@ -757,6 +757,81 @@ local function plausibleImmediateThreat(model)
     return U.creatureViewAncestor(model)~=nil and (
         U.directEntityId(model)~=nil or model:FindFirstChildWhichIsA("BasePart",true)~=nil)
 end
+-- On-demand coverage proof scans raw replicated physical assemblies, not
+-- merely mobs already present in the ESP registry. Bounding-box hits are
+-- rechecked against the actor's anchor distance to avoid very large props.
+function hub:debugNearbyThreatGaps(radius)
+    radius=math.clamp(tonumber(radius) or 75,20,150)
+    local own=LocalPlayer.Character
+    local root=own and U.getRoot(own)
+    local camera=Workspace.CurrentCamera
+    local origin=root and root.Position or (camera and camera.CFrame.Position)
+    local result={version=VERSION,radius=radius,available=origin~=nil,
+        scannedParts=0,plausibleModels=0,identified=0,classified=0,visible=0,
+        withoutRoot=0,unclassified=0,missingVisual=0,deadOrDormant=0,
+        samples={},limitedToReplicatedInstances=true}
+    if not origin then return result end
+    local overlap=OverlapParams.new()
+    overlap.FilterType=Enum.RaycastFilterType.Exclude
+    overlap.FilterDescendantsInstances=own and {own} or {}
+    overlap.MaxParts=0
+    local ok,parts=pcall(function()
+        return Workspace:GetPartBoundsInRadius(origin,radius,overlap)
+    end)
+    if not ok or type(parts)~="table" then result.queryFailed=true return result end
+    result.scannedParts=#parts
+    local seen={}
+    for _,part in ipairs(parts) do
+        local model=part:FindFirstAncestorOfClass("Model")
+        for _=1,5 do
+            if not model or model==Workspace then break end
+            if not seen[model] then
+                seen[model]=true
+                if plausibleImmediateThreat(model) then
+                    local actorRoot=U.getRoot(model)
+                    local distance=actorRoot and (actorRoot.Position-origin).Magnitude
+                        or (part.Position-origin).Magnitude
+                    if distance<=radius+12 then
+                        result.plausibleModels+=1
+                        local cat=hub.combatTargets[model] or hub.trackedWorld[model]
+                        local alive=U.alive(model)
+                        local tracked=cat=="Mob" or cat=="Elite" or cat=="Boss"
+                        local marked=hub.highlights[model]
+                        local backup=hub.emergencyMarkers[model]
+                        local outline=marked and marked.Parent and marked.Adornee==model
+                            and marked.Enabled and marked.OutlineTransparency<1
+                        local ring=backup and backup.Parent and backup.Adornee and backup.Enabled
+                        local state=not alive and "DEAD_OR_DORMANT"
+                            or not actorRoot and "NO_ROOT"
+                            or not tracked and "UNCLASSIFIED"
+                            or not (outline or ring) and "NO_VISUAL"
+                            or "COVERED"
+                        if state=="DEAD_OR_DORMANT" then result.deadOrDormant+=1
+                        elseif state=="NO_ROOT" then result.withoutRoot+=1
+                        elseif state=="UNCLASSIFIED" then result.unclassified+=1
+                        elseif state=="NO_VISUAL" then result.missingVisual+=1
+                        else result.visible+=1 end
+                        if tracked then result.classified+=1 end
+                        if #result.samples<18 and state~="COVERED" then
+                            result.samples[#result.samples+1]={
+                                name=tostring(model.Name):sub(1,65),
+                                stage=state,distance=math.floor(distance+0.5),
+                                category=cat or "UNCLASSIFIED",
+                                replicated=actorRoot~=nil,outlined=not not outline,
+                                backup=not not ring,
+                            }
+                        end
+                    end
+                end
+            end
+            local parent=model.Parent
+            model=parent and (parent:IsA("Model") and parent
+                or parent:FindFirstAncestorOfClass("Model")) or nil
+        end
+    end
+    return result
+end
+
 task.spawn(function()
     local overlap=OverlapParams.new()
     overlap.FilterType=Enum.RaycastFilterType.Exclude
