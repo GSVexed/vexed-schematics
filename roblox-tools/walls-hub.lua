@@ -90,7 +90,7 @@ do
     and type(c)=="string" and #c==40 and not c:find("[^0-9a-f]")
     and type(p)=="string" and p=="roblox-tools/walls-hub-v"..v..".lua"
     and type(b)=="number" and b>=250000 and b<=850000 and b%1==0
-    and v=="5.0.35-rc36" -- no stale manifest may re-enable collision editions
+    and v=="5.0.36-rc37" -- pinned manifest cannot re-enable retired/collision editions
    if valid then
     if releases[1].version~=v then
      table.insert(releases,1,{version=v,commit=c,path=p,bytes=b,
