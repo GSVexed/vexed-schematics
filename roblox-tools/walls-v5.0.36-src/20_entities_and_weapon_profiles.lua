@@ -240,6 +240,17 @@ local function playerLife(model)
     end
     return evidence
 end
+-- NPC activation evidence is instance-specific. Initial Alive=false or
+-- Health=0 while an NPC streams in must not permanently mark it as a corpse.
+U.npcLifeEvidence=setmetatable({}, {__mode="k"})
+function U.npcLife(model)
+    local life=U.npcLifeEvidence[model]
+    if not life then
+        life={aliveFlags={},sawPositiveHealth=false}
+        U.npcLifeEvidence[model]=life
+    end
+    return life
+end
 -- Per-instance death state: corpses can retain rigged parts and stale
 -- Health objects, but must never be reacquired until a new model spawns.
 function U.markDead(model,reason)
@@ -252,8 +263,10 @@ function U.markDead(model,reason)
         or reason=="health attribute 0" or reason=="health already zero"
         or reason=="Humanoid.HealthChanged" or reason=="health Value changed"
     local playerEvidence=playerLifeEvidence[model]
-    if provisional and playerEvidence and playerEvidence.sawPositiveHealth then
-        provisional=false -- confirmed player death cannot resurrect the same body
+    local npcEvidence=U.npcLifeEvidence[model]
+    if provisional and ((playerEvidence and playerEvidence.sawPositiveHealth)
+        or (npcEvidence and npcEvidence.sawPositiveHealth)) then
+        provisional=false -- actual post-life death is terminal on this model
     end
     hub.runtime.deadModels[model]={reason=reason,provisional=provisional,at=now()}
     if U.registryDeath then U.registryDeath(model,reason) end
@@ -273,6 +286,22 @@ function U.explicitDead(model)
         return true
     end
     local currentPlayer=Players:GetPlayerFromCharacter(model)
+    local npcEvidence
+    if not currentPlayer then
+        npcEvidence=U.npcLife(model)
+        local earlyHealth=U.getHealthObject(model)
+        local positive=earlyHealth and ((earlyHealth:IsA("Humanoid") and earlyHealth.Health>0)
+            or ((earlyHealth:IsA("NumberValue") or earlyHealth:IsA("IntValue"))
+                and earlyHealth.Value>0))
+        if positive then npcEvidence.sawPositiveHealth=true end
+        for _,name in ipairs({"Alive","IsAlive"}) do
+            if model:GetAttribute(name)==true then npcEvidence.aliveFlags[name]=true end
+            local flag=model:FindFirstChild(name)
+            if flag and flag:IsA("BoolValue") and flag.Value==true then
+                npcEvidence.aliveFlags[name]=true
+            end
+        end
+    end
     local tombstone=hub.runtime.deadModels[model]
     if tombstone then
         if type(tombstone)=="table" and tombstone.provisional
@@ -283,14 +312,14 @@ function U.explicitDead(model)
                 or ((health:IsA("NumberValue") or health:IsA("IntValue")) and health.Value>0))
             local liveFlag=model:GetAttribute("Alive")==true
                 or model:GetAttribute("IsAlive")==true
-            local notAlive=model:GetAttribute("Alive")==false
-                or model:GetAttribute("IsAlive")==false
-            -- Initial false Alive flags are common on newly streamed players.
-            -- They must not prevent recovery once positive health is observed.
-            if currentPlayer then
-                local evidence=playerLife(model)
-                notAlive=(model:GetAttribute("Alive")==false and evidence.modelAliveFlags.Alive==true)
-                    or (model:GetAttribute("IsAlive")==false and evidence.modelAliveFlags.IsAlive==true)
+            local flags=currentPlayer and playerLife(model).modelAliveFlags
+                or (npcEvidence and npcEvidence.aliveFlags or {})
+            -- False during initial replication is not proof of death. Only
+            -- a transition AFTER a known true Alive/IsAlive value is terminal.
+            local notAlive=(model:GetAttribute("Alive")==false and flags.Alive==true)
+                or (model:GetAttribute("IsAlive")==false and flags.IsAlive==true)
+            if not currentPlayer and npcEvidence and npcEvidence.sawPositiveHealth then
+                positive=positive or npcEvidence.sawPositiveHealth
             end
             local explicitKill=model:GetAttribute("Dead")==true or model:GetAttribute("IsDead")==true
                 or model:GetAttribute("Eliminated")==true or model:GetAttribute("Killed")==true
@@ -301,9 +330,7 @@ function U.explicitDead(model)
             for _,name in ipairs({"Alive","IsAlive"}) do
                 local flag=model:FindFirstChild(name)
                 if flag and flag:IsA("BoolValue") and flag.Value==false
-                    and (not currentPlayer or playerLife(model).modelAliveFlags[name]==true) then
-                    notAlive=true
-                end
+                    and flags[name]==true then notAlive=true end
                 if flag and flag:IsA("BoolValue") and flag.Value==true then liveFlag=true end
             end
             if (liveFlag or (positive and not notAlive)) and not explicitKill then
@@ -418,9 +445,14 @@ function U.explicitDead(model)
     end
     if not currentPlayer then
         for _,name in ipairs({"Alive","IsAlive"}) do
-            if model:GetAttribute(name)==false then U.markDead(model,"alive false") return true end
+            -- NPCs can be created with default false before the first update.
+            -- Treat only TRUE -> FALSE as a definitive death transition.
+            local wasAlive=npcEvidence and npcEvidence.aliveFlags[name]==true
+            if wasAlive and model:GetAttribute(name)==false then
+                U.markDead(model,"alive false") return true
+            end
             local child=model:FindFirstChild(name)
-            if child and child:IsA("BoolValue") and child.Value==false then
+            if wasAlive and child and child:IsA("BoolValue") and child.Value==false then
                 U.markDead(model,"alive BoolValue false")
                 return true
             end
@@ -639,6 +671,7 @@ function U.watchDeathModel(model)
     end
     if h:IsA("Humanoid") then
         local owner=Players:GetPlayerFromCharacter(model)
+        if not owner and h.Health>0 then U.npcLife(model).sawPositiveHealth=true end
         if owner then
             local evidence=playerLife(model)
             evidence.hadHumanoid=true
@@ -654,10 +687,17 @@ function U.watchDeathModel(model)
         end)
         watch(h.HealthChanged,function(health)
             if owner and health>0 then playerLife(model).sawPositiveHealth=true end
+            if not owner and health>0 then U.npcLife(model).sawPositiveHealth=true end
             if hub.active and health<=0 then U.markDead(model,"Humanoid.HealthChanged") end
         end)
     elseif h:IsA("NumberValue") or h:IsA("IntValue") then
+        if not Players:GetPlayerFromCharacter(model) and h.Value>0 then
+            U.npcLife(model).sawPositiveHealth=true
+        end
         watch(h:GetPropertyChangedSignal("Value"),function()
+            if h.Value>0 and not Players:GetPlayerFromCharacter(model) then
+                U.npcLife(model).sawPositiveHealth=true
+            end
             if hub.active and h.Value<=0 then U.markDead(model,"health Value changed") end
         end)
     end
