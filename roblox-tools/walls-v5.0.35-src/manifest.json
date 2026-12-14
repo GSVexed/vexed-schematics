@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.35-rc36",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.35-rc36.lua",
+  "output_bytes": 454687,
+  "output_git_blob_sha1": "3a002000622406f1b67fa4398bd0fbacc1e584ff",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 39261
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 11695
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 139590
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 69092
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36628
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 57080
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19290
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 58651
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 23400
+    }
+  ],
+  "policy": "Priority uncapped close-range hostile scan, dedicated urgent model queue, metadata watcher forward-declaration, direct nearby outline repair, bounded performance cadence. Preserve RC35 compiler compatibility/no noclip."
+}
