@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.31-rc32",
-  "commit": "e116341ba30e52a9ee540a328a87eeea3aacc2fb",
-  "path": "roblox-tools/walls-hub-v5.0.31-rc32.lua",
-  "bytes": 426719,
+  "version": "5.0.32-rc33",
+  "commit": "18267dd34afa2796197b61348be47af505256272",
+  "path": "roblox-tools/walls-hub-v5.0.32-rc33.lua",
+  "bytes": 434807,
   "publishedOn": "2026-12-14",
-  "purpose": "Hard-stop aiming at recognised corpse/loot-body models regardless of retained Humanoid/cached targets. Retain and label loot bodies via World ESP only. No noclip; RC31 safe fallback."
+  "purpose": "Bounded screen-space player-strafe feedforward for native firearm aim; responsive reversal handling in projectile lead and native guide; read-only shot alignment telemetry. Corpse exclusions and native character collisions preserved. Safe RC32/RC31 fallback only."
 }
