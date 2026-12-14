@@ -3,8 +3,8 @@
   "version": "5.0.36-rc37",
   "gameId": 10771328092,
   "source": "roblox-tools/walls-hub-v5.0.36-rc37.lua",
-  "output_bytes": 479242,
-  "output_git_blob_sha1": "9661c32c620050626db8244434f2f542db5fb291",
+  "output_bytes": 479933,
+  "output_git_blob_sha1": "0248e1e82d490be9dd7e97545c63eb7f84d8e4f1",
   "parts": [
     {
       "name": "00_bootstrap_settings.lua",
@@ -16,7 +16,7 @@
     },
     {
       "name": "20_entities_and_weapon_profiles.lua",
-      "bytes": 142348
+      "bytes": 143039
     },
     {
       "name": "30_esp_and_streaming.lua",
@@ -43,5 +43,5 @@
       "bytes": 25921
     }
   ],
-  "policy": "RC37 correct spawn urgent queue scope, late NPC BoolValue/ValueBase and false-death recovery, independent near threat audit, nearest-first ESP, lower-cost broad recovery, gun visual suppression, faction refresh, settings backup and verified runtime health. RC36 remains stable pending live validation."
+  "policy": "RC37 full reliability stabilization: scoped and profiled near zombie detection; nearest-first repair; NPC attribute and ValueBase stream-in, provisional-death recovery without scenery memory growth; cheaper broad scan; firearm aim overlay suppression; player/faction updates; last-good settings backup; coverage diagnostics and enforced smoke health checks."
 }

@@ -1465,17 +1465,28 @@ function U.explicitDead(model)
     local currentPlayer=Players:GetPlayerFromCharacter(model)
     local npcEvidence
     if not currentPlayer then
-        npcEvidence=U.npcLife(model)
-        local earlyHealth=U.getHealthObject(model)
-        local positive=earlyHealth and ((earlyHealth:IsA("Humanoid") and earlyHealth.Health>0)
-            or ((earlyHealth:IsA("NumberValue") or earlyHealth:IsA("IntValue"))
-                and earlyHealth.Value>0))
-        if positive then npcEvidence.sawPositiveHealth=true end
-        for _,name in ipairs({"Alive","IsAlive"}) do
-            if model:GetAttribute(name)==true then npcEvidence.aliveFlags[name]=true end
-            local flag=model:FindFirstChild(name)
-            if flag and flag:IsA("BoolValue") and flag.Value==true then
-                npcEvidence.aliveFlags[name]=true
+        npcEvidence=U.npcLifeEvidence[model]
+        -- Most Workspace Models are buildings/props. Do not allocate permanent
+        -- lifecycle tables for them during the global survey.
+        local possibleActor=npcEvidence~=nil
+            or model:FindFirstChildOfClass("Humanoid")~=nil
+            or model:FindFirstChildOfClass("AnimationController")~=nil
+            or model:GetAttribute("Health")~=nil or model:GetAttribute("HP")~=nil
+            or model:GetAttribute("Alive")~=nil or model:GetAttribute("IsAlive")~=nil
+            or U.containsAny(model.Name,CONST.knownZombieTokens)
+        if possibleActor then
+            npcEvidence=U.npcLife(model)
+            local earlyHealth=U.getHealthObject(model)
+            local positive=earlyHealth and ((earlyHealth:IsA("Humanoid") and earlyHealth.Health>0)
+                or ((earlyHealth:IsA("NumberValue") or earlyHealth:IsA("IntValue"))
+                    and earlyHealth.Value>0))
+            if positive then npcEvidence.sawPositiveHealth=true end
+            for _,name in ipairs({"Alive","IsAlive"}) do
+                if model:GetAttribute(name)==true then npcEvidence.aliveFlags[name]=true end
+                local flag=model:FindFirstChild(name)
+                if flag and flag:IsA("BoolValue") and flag.Value==true then
+                    npcEvidence.aliveFlags[name]=true
+                end
             end
         end
     end
