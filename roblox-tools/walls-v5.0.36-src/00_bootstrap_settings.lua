@@ -30,7 +30,7 @@ local U = {} -- register-pressure reduction namespace
 local CONST = {
     relationAttrs={"FactionId","FactionID","Faction","SquadId","SquadID","PartyId","PartyID","ClanId","ClanID","Clan","TribeId","TribeID","Tribe"},
     knownZombieTokens={
-        "zombie","cavezombie","zombiearcher","zombiebloom","zombiebrute","zombiechief","zombiecustodian",
+        "zombie","undead","cavezombie","zombiearcher","zombiebloom","zombiebrute","zombiechief","zombiecustodian",
         "zombieforeman","zombieharbourmaster","zombielode","zombielunger","zombiematron","zombiemire",
         "zombiepatient","zombierunner","zombiespear","zombiespecimen","zombiespitter","zombiesunken",
         "zombiethawed","zombiethunderhead","zombiewalker"
