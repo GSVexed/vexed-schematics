@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.23-rc24",
-  "commit": "50bfde77016e16bdee34e3dd00c68e460445ba27",
-  "path": "roblox-tools/walls-hub-v5.0.23-rc24.lua",
-  "bytes": 399679,
+  "version": "5.0.24-rc25",
+  "commit": "c7148881fea9f33e41bd4f6de3cc973040aed56f",
+  "path": "roblox-tools/walls-hub-v5.0.24-rc25.lua",
+  "bytes": 401232,
   "publishedOn": "2026-12-14",
-  "purpose": "RC24: Backquote and Right Ctrl are both permanent menu toggle hotkeys with independent physical polling and event de-duplication. Right Shift retained; ore settings revision 26 preserved; RC23 fallback."
+  "purpose": "RC25 targeted full-hub polish: preserve all-replicated ESP outline coverage while capping non-player text labels; avoid broad ore scans on filter changes; reduce hidden-node refresh; reuse world observer/distance. Dual menu keys, noclip and saved ore settings unchanged; RC24 fallback."
 }
