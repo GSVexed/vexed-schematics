@@ -669,7 +669,8 @@ local actorAttrKeys={
     MobSpecies=true,NPCSpecies=true,AnimalType=true,MobType=true,NPCType=true,
     Hostile=true,Enemy=true,Aggressive=true,NPC=true,Mob=true,IsNPC=true,
     Boss=true,IsBoss=true,Health=true,HP=true,Dead=true,IsDead=true,
-    Alive=true,IsAlive=true
+    Alive=true,IsAlive=true,EntityId=true,AnimalId=true,NetworkId=true,
+    State=true,Status=true,LifeState=true
 }
 watchActorAttributes=function(model)
     if not model or not model:IsA("Model") or actorAttributeConnections[model]
@@ -1190,8 +1191,12 @@ function U.targetCacheRelevantDescendant(d)
     end
     if d:IsA("ValueBase") then
         local n=d.Name:lower()
-        return n=="species" or n=="health" or n=="hp" or n=="entityid"
-            or n=="animalid" or n=="mobtype" or n=="npcsptype"
+        return n=="species" or n=="animalspecies" or n=="entityspecies"
+            or n=="mobspecies" or n=="npcspecies" or n=="animaltype"
+            or n=="health" or n=="hp" or n=="hitpoints" or n=="entityid"
+            or n=="animalid" or n=="mobtype" or n=="npctype"
+            or n=="alive" or n=="isalive" or n=="hostile"
+            or n=="dead" or n=="isdead" or n=="state" or n=="status"
     end
     return false
 end
