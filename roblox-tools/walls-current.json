@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.18-rc19",
-  "commit": "f9688177e5c2ae6fa77a7092c8ad8bb081d5aa97",
-  "path": "roblox-tools/walls-hub-v5.0.18-rc19.lua",
-  "bytes": 378086,
-  "publishedOn": "2026-12-13",
-  "purpose": "Walls stable RC19, regression tested, RC18/RC17/RC12 fallback"
+  "version": "5.0.19-rc20",
+  "commit": "96cc99fe158cb33b855d3182c2045f099ace6057",
+  "path": "roblox-tools/walls-hub-v5.0.19-rc20.lua",
+  "bytes": 386047,
+  "publishedOn": "2026-12-14",
+  "purpose": "Verified RC20: physical UK menu key binding and material-aware deposit names; RC19 fallback"
 }
