@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.29-rc30",
+  "source": "roblox-tools/walls-hub-v5.0.29-rc30.lua",
+  "output_bytes": 423752,
+  "output_git_blob_sha1": "7d8adec31747272149977b982031e0354f8f422d",
+  "gameId": 10771328092,
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 39293
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 11695
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 131281
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 49904
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36600
+    },
+    {
+      "name": "50_aim_noclip_and_ballistics.lua",
+      "bytes": 54547
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19400
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 59207
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 21825
+    }
+  ],
+  "policy": "Corpse death eviction, player-only prefire, retired floating HUD, read-only sector data, bounded zombie ESP rescue."
+}
