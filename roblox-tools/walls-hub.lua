@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (RC31 native collisions; old collision-modifying releases remain archived, never auto-run).
+-- Vexed Walls Hub stable loader (RC32 loot body isolation; safe RC31 fallback; noclip editions never auto-run).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="5.0.31-rc32",commit="e116341ba30e52a9ee540a328a87eeea3aacc2fb",path="roblox-tools/walls-hub-v5.0.31-rc32.lua",bytes=426719,markers={"local VERSION = \"5.0.31-rc32\"","Vexed Walls Hub 5.0.31-rc32","self.health.corpseAimGuard=true","self.health.worldLootBodyIsolated=true","function hub:debugCorpseTargetAudit()","cfg.settingsRevision=28"},health=true},
  {version="5.0.30-rc31",commit="58efc0426798199b070f74f43b073f6640a55d12",path="roblox-tools/walls-hub-v5.0.30-rc31.lua",bytes=419658,markers={"local VERSION = \"5.0.30-rc31\"","Vexed Walls Hub 5.0.30-rc31","self.health.nativeCharacterCollisions=true","cfg.settingsRevision=28","function hub:debugSectorCompass()","function hub:refreshOreFinder("},health=true},
  {version="5.0.29-rc30",commit="b5a55cd1ff230e53c0c41d138afbb19b97d0d370",path="roblox-tools/walls-hub-v5.0.29-rc30.lua",bytes=423752,markers={"local VERSION = \"5.0.29-rc30\"","Vexed Walls Hub 5.0.29-rc30","self.health.nestedZombieViewRecovery=true","self.health.playerDeathPostPositiveTerminal=true","self.health.enemyPlayerCoverPrefire=true","self.health.sectorHudRetired=true","cfg.settingsRevision=27"},health=true},
  {version="5.0.27-rc28",commit="e88d23738ebe3df1dae1a69f055242e2b92f75bf",path="roblox-tools/walls-hub-v5.0.27-rc28.lua",bytes=416509,markers={"local VERSION = \"5.0.27-rc28\"","Vexed Walls Hub 5.0.27-rc28","function hub:debugSectorCompass()","sectorHud.Name=\"SectorCompassHUD\"","self.health.liveSectorNeighbourCompass=","cfg.visuals.sectorCompass=boolOr","self.health.dualMenuBackquoteRightCtrl=true","cfg.settingsRevision=26"},health=true},
@@ -84,7 +85,7 @@ do
     and type(c)=="string" and #c==40 and not c:find("[^0-9a-f]")
     and type(p)=="string" and p=="roblox-tools/walls-hub-v"..v..".lua"
     and type(b)=="number" and b>=250000 and b<=850000 and b%1==0
-    and v=="5.0.30-rc31" -- no stale manifest may re-enable the retired movement feature
+    and v=="5.0.31-rc32" -- no stale manifest may re-enable collision editions
    if valid then
     if releases[1].version~=v then
      table.insert(releases,1,{version=v,commit=c,path=p,bytes=b,
@@ -156,7 +157,7 @@ local lastErr
 for index,spec in ipairs(releases) do
  -- Previously published builds remain in this file for audit/rollback history.
  -- Do not automatically execute them: some had now-retired collision changes.
- if spec.version~="5.0.30-rc31" then continue end
+ if spec.version~="5.0.31-rc32" and spec.version~="5.0.30-rc31" then continue end
  local result,err=run(spec)
  boot.attempted[#boot.attempted+1]=spec.version
  if result then

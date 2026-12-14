@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.30-rc31",
-  "commit": "58efc0426798199b070f74f43b073f6640a55d12",
-  "path": "roblox-tools/walls-hub-v5.0.30-rc31.lua",
-  "bytes": 419658,
+  "version": "5.0.31-rc32",
+  "commit": "e116341ba30e52a9ee540a328a87eeea3aacc2fb",
+  "path": "roblox-tools/walls-hub-v5.0.31-rc32.lua",
+  "bytes": 426719,
   "publishedOn": "2026-12-14",
-  "purpose": "Completely remove local character collision override and AltGr handler, menu control, stored preference, status and cleanup hooks. Keep sector intelligence, zombie/player ESP, ore discovery, aim helper and all prior non-collision features. Automatic downgrade to old collision-modifying releases disabled."
+  "purpose": "Hard-stop aiming at recognised corpse/loot-body models regardless of retained Humanoid/cached targets. Retain and label loot bodies via World ESP only. No noclip; RC31 safe fallback."
 }
