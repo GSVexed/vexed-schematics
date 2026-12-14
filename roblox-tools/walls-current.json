@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.20-rc21",
-  "commit": "662e63088f0a7fb082f2d6328fd09acebf810f55",
-  "path": "roblox-tools/walls-hub-v5.0.20-rc21.lua",
-  "bytes": 388632,
+  "version": "5.0.21-rc22",
+  "commit": "c2b48cf704407c65a5c26253abeaf731103a5b0c",
+  "path": "roblox-tools/walls-hub-v5.0.21-rc22.lua",
+  "bytes": 393014,
   "publishedOn": "2026-12-14",
-  "purpose": "RC21: persistent ore-filter snapshots with verified write/readback, UK menu-key rebind and quick toggle recovery; RC20 rollback"
+  "purpose": "RC22: hold AltGr/RightAlt for client-side character noclip; restore collisions on release, focus loss, respawn and unload; RC21 fallback"
 }
