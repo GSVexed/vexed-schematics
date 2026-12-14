@@ -6752,6 +6752,8 @@ local function setFreecam(value)
     Camera=Workspace.CurrentCamera or Camera
     if value then
         if not Camera then return end
+        -- Noclip releases character collision before freecam takes camera control.
+        U.releaseNoclip()
         freecamHandoffGeneration+=1
         freecamActive=true
         cfg.camera.freeView=true
@@ -7755,10 +7757,14 @@ y=addNumber(cf,y,"Selection radius",function()return cfg.combat.radius end,funct
 
 local uf=pageFrames.Utility
 local uy=pageHint(uf,"Summon through Walls' own WolfPaw. Hub makes no extra server requests.")
+uy=addToggle(uf,uy,"AltGr noclip (hold)",function()return cfg.camera.noclipEnabled end,
+    function(value) U.setNoclipEnabled(value) end)
 local mountStateLabel=label(uf,"",2,74,448,18,9,C.dim)
 mountStateLabel.TextXAlignment=Enum.TextXAlignment.Left
 local mountNote=label(uf,"Native cooldown and eligibility are controlled by Walls.",2,96,448,18,9,C.dim)
 mountNote.TextXAlignment=Enum.TextXAlignment.Left
+local noclipStateLabel=label(uf,"NOCLIP  •  HOLD ALTGR - RELEASE TO RESTORE",2,116,448,14,9,C.dim)
+noclipStateLabel.TextXAlignment=Enum.TextXAlignment.Left
 hub._menuBindButton=button(uf,"BIND MENU KEY",2,232,164,27)
 hub._menuBindLabel=label(uf,"KEY: "..tostring(cfg.input.menuKeyCode).." / Right Shift",
     181,232,265,27,10,C.dim)
@@ -8035,7 +8041,8 @@ connect(UserInputService.InputBegan,function(input,gp)
             hub._menuBindButton.Text="BIND MENU KEY"
             announce("BIND CANCELLED")
         elseif keyName=="E" or keyName=="Z"
-            or keyName=="LeftAlt" or keyName=="RightControl" then
+            or keyName=="LeftAlt" or keyName=="RightControl"
+            or keyName=="RightAlt" then
             hub.runtime.menuRebindActive=false
             hub._menuBindButton.Text="BIND MENU KEY"
             announce("KEY RESERVED - BIND CANCELLED")
@@ -8160,6 +8167,10 @@ connect(RunService.RenderStepped,function()
     end
     if mountStateLabel and cfg.menuVisible and cfg.page=="Utility" then
         mountStateLabel.Text="WOLF  •  "..passiveWolfMountStatus()
+        local clipState=U.noclipStatus()
+        noclipStateLabel.Text=not clipState.enabled and "NOCLIP  •  DISABLED"
+            or (clipState.active and "NOCLIP  •  ACTIVE - RELEASE ALTGR TO RESTORE"
+                or "NOCLIP  •  READY - HOLD ALTGR")
         local perf=hub.performance
         local fps=math.floor(1000/math.max(perf.avgFrameMs,1)+0.5)
         utilityStatus.Text=string.format("PERFORMANCE  •  %d FPS avg  •  %d frame spikes",
@@ -8288,6 +8299,7 @@ function hub:debugRuntimeHealth()
         espPolicy={mode="ALL_REPLICATED",playersRange=cfg.visuals.playerRange,
             worldRange=cfg.visuals.maxDistance,oreRange=cfg.visuals.oreRange},
         oreFinder=self:debugOreFinder(),
+        noclip=U.noclipStatus(),
         worldStreaming=self:debugWorldStreaming(),
         aim={state=self.aimState,weapon=self.aimDiagnostics and self.aimDiagnostics.weapon,
             reason=self.aimDiagnostics and self.aimDiagnostics.reason,
@@ -8605,6 +8617,9 @@ function hub:healthCheck()
     self.health.menuReleaseSafe=true
     self.health.nativeCursorRestore=true
     self.health.boundedWildlifeRefresh=true
+    self.health.altGrHoldNoclip=true
+    self.health.noclipCharacterOnly=true
+    self.health.noclipRestoreOnRelease=true
     self.health.version=VERSION
     return self.active==true
         and type(self.health)=="table"
@@ -8626,6 +8641,7 @@ function hub:unload(reason)
         pcall(function() c:Disconnect() end)
         self.runtime.characterChildConnections[model]=nil
     end
+    U.releaseNoclip()
     self.active=false
     self.resetAimSession("UNLOADED",true)
     if self.health then self.health.gui=false self.health.input=false self.health.camera=false end
