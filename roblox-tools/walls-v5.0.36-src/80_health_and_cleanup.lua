@@ -32,7 +32,8 @@ function hub:debugRuntimeHealth()
             rescueViews=U.threatRescueStats.views,nearParts=U.threatRescueStats.nearParts,
             outerParts=U.threatRescueStats.outerParts,
             nearSaturated=U.threatRescueStats.nearSaturated,
-            outerSaturated=U.threatRescueStats.outerSaturated},
+            outerSaturated=U.threatRescueStats.outerSaturated,
+            actorValueChanges=self.streamingGuard.actorValueEvents or 0},
         performance=deepCopy(self.performance),
         playerRange=self:debugPlayerRangeCoverage(),
         espReliability=self:debugEspReliability(),
@@ -270,6 +271,7 @@ function hub:healthCheck()
     self.health.rc37FactionRefresh=type(self.debugFactionRelations)=="function"
     self.health.rc37CloseLaneProfile=type(self.performance.subsystems.closeThreatLane)=="table"
     self.health.rc37UrgentQueueProfile=type(self.performance.subsystems.urgentCombat)=="table"
+    self.health.rc37LateNpcValueWatcher=type(U.actorValueConnections)=="table"
     self.health.rc37SettingsBackup=self.settingsBackupState~="NONE"
     self.health.immediateMobVisualRepair=true
     self.health.spawnMetadataImmediateRefresh=true
@@ -464,6 +466,7 @@ function hub:healthCheck()
         and self.health.rc37NearCoverageAudit==true
         and self.health.rc37AimReliabilityAudit==true
         and self.health.rc37FactionRefresh==true
+        and self.health.rc37LateNpcValueWatcher==true
 end
 
 function hub:unload(reason)
@@ -476,6 +479,10 @@ function hub:unload(reason)
     for model,c in pairs(U.actorAttributeConnections) do
         pcall(function() c:Disconnect() end)
         U.actorAttributeConnections[model]=nil
+    end
+    for obj,c in pairs(U.actorValueConnections) do
+        pcall(function() c:Disconnect() end)
+        U.actorValueConnections[obj]=nil
     end
     for player,_ in pairs(self.runtime.playerLifecycleConnections) do releasePlayerLifecycle(player) end
     for player,watchers in pairs(self.runtime.factionAttrConnections or {}) do
