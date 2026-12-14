@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.36-rc37",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.36-rc37.lua",
+  "output_bytes": 479242,
+  "output_git_blob_sha1": "9661c32c620050626db8244434f2f542db5fb291",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 40431
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 14458
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 142348
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 81180
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36628
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 59823
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19290
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 59163
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 25921
+    }
+  ],
+  "policy": "RC37 correct spawn urgent queue scope, late NPC BoolValue/ValueBase and false-death recovery, independent near threat audit, nearest-first ESP, lower-cost broad recovery, gun visual suppression, faction refresh, settings backup and verified runtime health. RC36 remains stable pending live validation."
+}
