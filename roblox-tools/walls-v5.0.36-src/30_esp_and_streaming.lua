@@ -708,7 +708,7 @@ task.spawn(function()
             globalActorSurvey.stack=Workspace:GetChildren()
             globalActorSurvey.cycle+=1
         end
-        local budget=U.deferBroadWorldScan() and 160 or 460
+        local budget=U.deferBroadWorldScan() and 160 or 330
         for _=1,budget do
             local stack=globalActorSurvey.stack
             if #stack==0 then break end
@@ -731,7 +731,7 @@ task.spawn(function()
                 for i=#children,1,-1 do stack[#stack+1]=children[i] end
             end
         end
-        task.wait(U.deferBroadWorldScan() and 0.58 or 0.38)
+        task.wait(U.deferBroadWorldScan() and 0.68 or 0.56)
     end
 end)
 
@@ -796,6 +796,24 @@ task.spawn(function()
                                         and highlight.Enabled and highlight.Adornee==model
                                         and ring and ring.Parent and ring.Adornee
                                     if not covered then
+                                        urgentStats.missingMarkers+=1
+                                        local cat=hub.combatTargets[model] or hub.trackedWorld[model]
+                                        local root=U.getRoot(model)
+                                        local failure=not cat and "UNCLASSIFIED"
+                                            or not root and "ROOT NOT REPLICATED"
+                                            or "VISUAL NOT READY"
+                                        if failure=="UNCLASSIFIED" then urgentStats.unclassified+=1 end
+                                        if failure=="ROOT NOT REPLICATED" then urgentStats.withoutRoot+=1 end
+                                        local last=urgentLastGap[model]
+                                        if not last or last.reason~=failure or now()-last.at>=1.3 then
+                                            urgentLastGap[model]={reason=failure,at=now()}
+                                            local history=hub.urgentGapHistory
+                                            history[#history+1]={age=math.floor(now()*10)/10,
+                                                name=tostring(model.Name):sub(1,70),
+                                                state=failure,category=cat or "UNKNOWN",
+                                                distance=root and math.floor((root.Position-origin).Magnitude) or nil}
+                                            if #history>24 then table.remove(history,1) end
+                                        end
                                         queueUrgentCombat(model,"close")
                                         added+=1
                                     end
@@ -816,6 +834,7 @@ task.spawn(function()
                     urgentStats.nearQueryErrors+=1
                 end
                 urgentStats.lastAt=now()
+                urgentStats.coveragePasses+=1
             end
         end
         -- Small-sphere query has no MaxParts starvation. Adapt cadence during
@@ -1381,12 +1400,16 @@ function hub:debugEspReliability()
         end
     end
     return {version=VERSION,player=people,
+        recentGaps=deepCopy(hub.urgentGapHistory),
         closeThreat={
             passes=urgentStats.nearPasses,parts=urgentStats.nearParts,maxParts=urgentStats.nearMax,
             queued=urgentStats.queued,attempted=urgentStats.attempted,
             classified=urgentStats.classified,visuals=urgentStats.visuals,
             skipped=urgentStats.skipped,queryErrors=urgentStats.nearQueryErrors,
-            candidates=urgentStats.nearCandidateModels,backoffs=urgentStats.backoffs},
+            candidates=urgentStats.nearCandidateModels,backoffs=urgentStats.backoffs,
+            noMarker=urgentStats.missingMarkers,unclassified=urgentStats.unclassified,
+            withoutRoot=urgentStats.withoutRoot,repairFailed=urgentStats.repairFailed,
+            maxQueue=urgentStats.maxQueue,avgVisibleMs=urgentStats.avgVisibleMs},
         highlightBudget=MAX_HUB_OUTLINES,
         geometryRefreshes=hub.highlightStats.geometryRefreshes or 0,
         surveyCycles=globalActorSurvey.cycle,
