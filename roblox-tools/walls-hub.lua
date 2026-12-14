@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (RC23 UK physical backquote and mineable-off persistence; RC22 rollback).
+-- Vexed Walls Hub stable loader (RC24 Backquote + Right Ctrl dual menu shortcuts; RC23 rollback).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="5.0.23-rc24",commit="50bfde77016e16bdee34e3dd00c68e460445ba27",path="roblox-tools/walls-hub-v5.0.23-rc24.lua",bytes=399679,markers={"local VERSION = \"5.0.23-rc24\"","Vexed Walls Hub 5.0.23-rc24","self.health.dualMenuBackquoteRightCtrl=true","self.health.menuPerKeyDeduplication=true","self.health.mineableOffDefaultAndMigration=true","cfg.settingsRevision=26"},health=true},
  {version="5.0.22-rc23",commit="e71a4bb3d72882ab2d0854ae39f3fd7e2b27f40c",path="roblox-tools/walls-hub-v5.0.22-rc23.lua",bytes=397132,markers={"local VERSION = \"5.0.22-rc23\"","Vexed Walls Hub 5.0.22-rc23","self.health.ukUnknownMenuKeyRecovery=true","self.health.physicalMenuPolling=true","self.health.menuReleaseFallback=true","self.health.mineableOffDefaultAndMigration=true","cfg.settingsRevision=26"},health=true},
  {version="5.0.21-rc22",commit="c2b48cf704407c65a5c26253abeaf731103a5b0c",path="roblox-tools/walls-hub-v5.0.21-rc22.lua",bytes=393014,markers={"local VERSION = \"5.0.21-rc22\"","Vexed Walls Hub 5.0.21-rc22","self.health.altGrHoldNoclip=true","self.health.noclipRestoreOnRelease=true","AltGr noclip (hold)","cfg.settingsRevision=25"},health=true},
  {version="5.0.20-rc21",commit="662e63088f0a7fb082f2d6328fd09acebf810f55",path="roblox-tools/walls-hub-v5.0.20-rc21.lua",bytes=388632,markers={"local VERSION = \"5.0.20-rc21\"","Vexed Walls Hub 5.0.20-rc21","local preference={FILE=4,TELEPORT=3,SESSION=2,LEGACY=1}","saved settings readback mismatch","KEY RESERVED - BIND CANCELLED","cfg.settingsRevision=25"},health=true},
