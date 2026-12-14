@@ -279,6 +279,8 @@ end
 local settingsFolder = "Vexed"
 -- Stable across hub versions: future Walls builds should keep using this file.
 local settingsPath = settingsFolder.."/Walls.json"
+U.settingsBackupPath=settingsFolder.."/Walls-lastgood.json"
+hub.settingsBackupState="NONE"
 local legacySettingsPaths = {
     settingsFolder.."/Walls-v4.1.1.json",
     settingsFolder.."/Walls-v4.1.0.json",
@@ -330,6 +332,7 @@ do
             end
         end
         consider("FILE",U.readSettingsSnapshot(settingsPath))
+        consider("BACKUP",U.readSettingsSnapshot(U.settingsBackupPath))
         local okTeleport,teleportContents=pcall(function()
             return game:GetService("TeleportService"):GetTeleportSetting(U.teleportSettingsKey)
         end)
@@ -341,7 +344,7 @@ do
                 if legacy then consider("LEGACY",legacy) break end
             end
         end
-        local preference={FILE=4,TELEPORT=3,SESSION=2,LEGACY=1}
+        local preference={FILE=5,BACKUP=4,TELEPORT=3,SESSION=2,LEGACY=1}
         table.sort(snapshots,function(a,b)
             if a.stamp~=b.stamp then return a.stamp>b.stamp end
             return preference[a.source]>preference[b.source]
@@ -637,7 +640,16 @@ do
                 end
             end
             U.settingsDiskPending=not okWrite
-            if not okWrite then hub.lastSaveError=tostring(errWrite) end
+            if okWrite then
+                local backupOk=pcall(writefile,U.settingsBackupPath,lastSettingsJson)
+                if backupOk then
+                    local readOk,backup=pcall(readfile,U.settingsBackupPath)
+                    backupOk=readOk and backup==lastSettingsJson
+                end
+                hub.settingsBackupState=backupOk and "READY" or "ERROR"
+            else
+                hub.lastSaveError=tostring(errWrite)
+            end
         end
     end)
     if not restored then
@@ -684,6 +696,14 @@ local function saveSettings(force)
                 wrote=true
                 U.settingsDiskPending=false
                 hub.lastSaveError=nil
+                -- Independent readback-verified recovery snapshot; a corrupt
+                -- future settings edit cannot silently destroy preferences.
+                local backupOk=pcall(writefile,U.settingsBackupPath,encoded)
+                if backupOk then
+                    local readOk,backup=pcall(readfile,U.settingsBackupPath)
+                    backupOk=readOk and backup==encoded
+                end
+                hub.settingsBackupState=backupOk and "READY" or "ERROR"
             else
                 U.settingsDiskPending=true
                 hub.lastSaveError=tostring(diskErr)
