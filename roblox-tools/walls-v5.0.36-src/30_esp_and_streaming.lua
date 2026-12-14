@@ -876,7 +876,8 @@ local function rescueNestedThreat(node,maxCount)
         cursor+=1
         local current=entry.node
         if current and current.Parent then
-            if current:IsA("Model") and U.potentialNPC(current) and U.alive(current) then
+            if current:IsA("Model") and plausibleImmediateThreat(current)
+                and U.potentialNPC(current) then
                 watchActorAttributes(current)
                 queueWorldModel(current)
                 queueCombatModel(current)
@@ -933,7 +934,8 @@ task.spawn(function()
                             if not seen[model] then
                                 seen[model]=true
                                 inspected+=1
-                                if U.potentialNPC(model) and U.alive(model) then
+                                if plausibleImmediateThreat(model)
+                                    and U.potentialNPC(model) then
                                     queueCombatModel(model)
                                     queueWorldModel(model)
                                     queued+=1
@@ -955,20 +957,22 @@ task.spawn(function()
                 -- Always scan the imminent-threat radius first. A single broad
                 -- physics query can be filled with buildings/props, starving a
                 -- nearby zombie that is about to enter melee range.
-                local closeRadius=130 -- physics rescue stays local even with unlimited ESP
-                threatRescueStats.nearParts=scanNearby(closeRadius,260,130)
-                if threatRescueStats.nearParts>=260 then
+                -- The 48-stud urgent lane is uncapped and independently maintained.
+                -- This wider pass is fallback coverage, not a critical attack timer.
+                local closeRadius=125
+                threatRescueStats.nearParts=scanNearby(closeRadius,185,85)
+                if threatRescueStats.nearParts>=185 then
                     threatRescueStats.nearSaturated+=1
                 end
                 -- The wider pass runs every second cycle to keep long matches
                 -- responsive even in large settlements.
-                local outerEvery=U.deferBroadWorldScan() and 5
-                    or U.outerScanEvery(hub.performance.avgFrameMs)
+                local outerEvery=U.deferBroadWorldScan() and 6
+                    or math.max(3,U.outerScanEvery(hub.performance.avgFrameMs))
                 if outerEvery>2 then hub.performance.outerScanBackoffs+=1 end
                 if threatRescueStats.passes%outerEvery==0 then
                     local outerRadius=480 -- local rescue only; full-map instances arrive via streams/scans
-                    threatRescueStats.outerParts=scanNearby(outerRadius,280,220)
-                    if threatRescueStats.outerParts>=280 then
+                    threatRescueStats.outerParts=scanNearby(outerRadius,190,125)
+                    if threatRescueStats.outerParts>=190 then
                         threatRescueStats.outerSaturated+=1
                     end
                 end
@@ -995,7 +999,7 @@ task.spawn(function()
                     views[#views+1]=container
                 end
             end
-            local seenViews=math.min(12,#views)
+            local seenViews=math.min(U.deferBroadWorldScan() and 4 or 7,#views)
             for offset=0,seenViews-1 do
                 local idx=((viewFolderSweepCursor+offset-1)%#views)+1
                 local container=views[idx]
@@ -1003,12 +1007,12 @@ task.spawn(function()
                 local count=#children
                 if count>0 then
                     local startIndex=viewSweepCursor[container] or 1
-                    local budget=math.min(U.deferBroadWorldScan() and 40 or 90,count)
+                    local budget=math.min(U.deferBroadWorldScan() and 25 or 55,count)
                     for step=0,budget-1 do
                         local index=((startIndex+step-1)%count)+1
                         local model=children[index]
                         if model and (model:IsA("Model") or model:IsA("Folder")) then
-                            queued+=rescueNestedThreat(model,5)
+                            queued+=rescueNestedThreat(model,3)
                         end
                     end
                     viewSweepCursor[container]=((startIndex+budget-1)%count)+1
@@ -1020,20 +1024,21 @@ task.spawn(function()
             threatRescueStats.views=seenViews
             -- Roblox server scripts can tag zombies without naming the model.
             -- Sweep the explicit hostile tags at a lower cadence (not per frame).
-            if threatRescueStats.passes%4==0 then
+            if threatRescueStats.passes%5==0 then
                 for _,tag in ipairs({"Zombie","Zombies","Mob","NPC","Enemy","Hostile","Creature"}) do
                     local ok,tagged=pcall(function() return CollectionService:GetTagged(tag) end)
                     if ok and type(tagged)=="table" and #tagged>0 then
                         local count=#tagged
                         local start=taggedThreatSweepCursor[tag] or 1
-                        local budget=math.min(count,U.deferBroadWorldScan() and 24 or 50)
+                        local budget=math.min(count,U.deferBroadWorldScan() and 18 or 36)
                         for step=0,budget-1 do
                             local index=((start+step-1)%count)+1
                             local node=tagged[index]
                             if node and node.Parent then
                                 local model=node:IsA("Model") and node
                                     or node:FindFirstAncestorOfClass("Model")
-                                if model and U.potentialNPC(model) and U.alive(model) then
+                                if model and plausibleImmediateThreat(model)
+                                    and U.potentialNPC(model) then
                                     queueCombatModel(model)
                                     queueWorldModel(model)
                                     queued+=1
@@ -1049,7 +1054,11 @@ task.spawn(function()
             threatRescueStats.lastAt=now()
         end
         U.profileWork("threatRescue",rescueStartedAt)
-        task.wait(0.70)
+        local profile=hub.performance.subsystems.threatRescue
+        local busy=U.deferBroadWorldScan()
+            or (profile and profile.avgMs and profile.avgMs>8)
+        threatRescueStats.adaptiveDelay=busy and 1.50 or 1.05
+        task.wait(threatRescueStats.adaptiveDelay)
     end
 end)
 -- Do not invalidate the entire aim target list for every bullet tracer,
