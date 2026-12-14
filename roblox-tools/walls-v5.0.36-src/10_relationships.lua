@@ -263,5 +263,66 @@ task.spawn(function()
     end
 end)
 
+-- Faction and team membership can change mid-session. Invalidate target
+-- discovery immediately rather than leaving an obsolete ally in a cached
+-- candidate list. Every per-player connection is released on PlayerRemoving
+-- and on the hub's own unload.
+hub.runtime.factionAttrConnections=setmetatable({}, {__mode="k"})
+local function invalidateFactionTargets(key)
+    if not hub.active then return end
+    local changed=tostring(key or ""):lower()
+    if changed=="factionallies" or changed=="factionid" or changed=="faction"
+        or changed=="squadid" or changed=="partyid" or changed=="clanid"
+        or changed=="tribeid" or changed=="team" or changed=="neutral" then
+        hub.runtime.factionGuiDirty=true
+        if hub.runtime.targetDiscoveryCache then
+            hub.runtime.targetDiscoveryCache.expires=0
+        end
+        hub.runtime.factionIdentityChanges=(hub.runtime.factionIdentityChanges or 0)+1
+    end
+end
+local function watchFactionPlayer(player)
+    if hub.runtime.factionAttrConnections[player] then return end
+    local watchers={}
+    watchers[#watchers+1]=player.AttributeChanged:Connect(invalidateFactionTargets)
+    watchers[#watchers+1]=player:GetPropertyChangedSignal("Team"):Connect(function()
+        invalidateFactionTargets("Team")
+    end)
+    watchers[#watchers+1]=player:GetPropertyChangedSignal("Neutral"):Connect(function()
+        invalidateFactionTargets("Neutral")
+    end)
+    hub.runtime.factionAttrConnections[player]=watchers
+end
+for _,player in ipairs(Players:GetPlayers()) do watchFactionPlayer(player) end
+connect(Players.PlayerAdded,watchFactionPlayer)
+connect(Players.PlayerRemoving,function(player)
+    local watchers=hub.runtime.factionAttrConnections[player]
+    if watchers then
+        for _,watcher in ipairs(watchers) do
+            pcall(function() watcher:Disconnect() end)
+        end
+        hub.runtime.factionAttrConnections[player]=nil
+    end
+end)
+function hub:debugFactionRelations()
+    local report={version=VERSION,identityChanges=hub.runtime.factionIdentityChanges or 0,
+        players={}}
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player~=LocalPlayer then
+            local theirs=player:GetAttribute("FactionId")
+            local ally=U.explicitFactionAlly(player)
+            report.players[#report.players+1]={
+                name=player.Name,friendly=isFriendly(player),
+                faction=tostring(theirs or "?"),
+                explicitAlly=ally,remoteMate=hub.factionMates[player.UserId]==true,
+                guiMate=hub.factionGuiMates[player.UserId]==true,
+                sameTeam=LocalPlayer.Team~=nil and player.Team==LocalPlayer.Team,
+            }
+        end
+        if #report.players>=25 then break end
+    end
+    return report
+end
+
 -- F6 is intentionally left unbound; only the native WolfPaw button summons.
 
