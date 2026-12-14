@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.27-rc28",
+  "source": "roblox-tools/walls-hub-v5.0.27-rc28.lua",
+  "output_bytes": 416509,
+  "output_git_blob_sha1": "fe1710aa97d78cbec3002defa7924f553f0805d5",
+  "gameId": 10771328092,
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 38876
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 11695
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 125782
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 47216
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36600
+    },
+    {
+      "name": "50_aim_noclip_and_ballistics.lua",
+      "bytes": 54547
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19400
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 60899
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 21494
+    }
+  ],
+  "policy": "Byte-exact concatenation; read-only biome/sector data; no game remotes or terrain mutation."
+}
