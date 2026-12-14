@@ -342,6 +342,15 @@ function U.explicitDead(model)
         if hub.runtime.deadModels[model] then return true end
     end
     local h=U.getHealthObject(model)
+    if npcEvidence and not npcEvidence.sawPositiveHealth then
+        for _,name in ipairs({"Health","HP","HitPoints","health","hp"}) do
+            local amount=model:GetAttribute(name)
+            if type(amount)=="number" and amount>0 then
+                npcEvidence.sawPositiveHealth=true
+                break
+            end
+        end
+    end
     if currentPlayer then
         local evidence=playerLife(model)
         if currentPlayer.Character~=model or not model:IsDescendantOf(Workspace) then
@@ -831,9 +840,17 @@ function U.classifyModel(model)
     if U.ownedCreature(model) then return nil end
     local n = model.Name:lower()
     local species = U.modelSpecies(model) or ""
-    local hostileAttr = model:GetAttribute("Hostile") or model:GetAttribute("Enemy") or model:GetAttribute("Aggressive")
-    local bossAttr = model:GetAttribute("Boss") or model:GetAttribute("IsBoss")
-    local npcAttr = model:GetAttribute("NPC") or model:GetAttribute("Mob") or model:GetAttribute("IsNPC")
+    -- The game may encode the same signals as BoolValue children rather than
+    -- attributes. These can arrive or change after the model has spawned.
+    local function signal(name)
+        local value=model:GetAttribute(name)
+        if value==true then return true end
+        local child=model:FindFirstChild(name)
+        return child and child:IsA("BoolValue") and child.Value==true or false
+    end
+    local hostileAttr=signal("Hostile") or signal("Enemy") or signal("Aggressive")
+    local bossAttr=signal("Boss") or signal("IsBoss")
+    local npcAttr=signal("NPC") or signal("Mob") or signal("IsNPC")
     local tags = ""
     pcall(function() tags = table.concat(CollectionService:GetTags(model), " "):lower() end)
     local identity=n.." "..species.." "..tags
@@ -884,6 +901,8 @@ function U.potentialNPC(model)
     if U.modelSpecies(model) then return true end
     for _,name in ipairs({"Hostile","Enemy","Aggressive","NPC","Mob","IsNPC","Boss","IsBoss"}) do
         if model:GetAttribute(name)~=nil then return true end
+        local value=model:FindFirstChild(name)
+        if value and value:IsA("BoolValue") then return true end
     end
     local tagged=false
     pcall(function()
