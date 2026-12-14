@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.27-rc28",
-  "commit": "e88d23738ebe3df1dae1a69f055242e2b92f75bf",
-  "path": "roblox-tools/walls-hub-v5.0.27-rc28.lua",
-  "bytes": 416509,
+  "version": "5.0.29-rc30",
+  "commit": "b5a55cd1ff230e53c0c41d138afbb19b97d0d370",
+  "path": "roblox-tools/walls-hub-v5.0.29-rc30.lua",
+  "bytes": 423752,
   "publishedOn": "2026-12-14",
-  "purpose": "Live Ashlands sector compass: reads ReplicatedStorage.Chunk.Neighbours N/E/S/W profiles, shows neighbouring biome and sector code, highlights recognized Ashlands, refreshes after shuffle/sector transitions, persisted Utility toggle; RC27/RC25 rollback."
+  "purpose": "Remove floating compass overlay while retaining Utility sector info, terminal dead player aim and ESP eviction, player-only cover prefire aiming, nested zombie ESP recovery and bounded missing-outline repair. RC28/RC27 rollback retained."
 }
