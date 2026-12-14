@@ -476,6 +476,9 @@ local function worldCategory(obj)
     if isSleepingBag(obj) then return "SleepingBag" end
     if isAirdrop(obj) then return "Airdrop" end
 end
+-- Local must be visible to world-discovery, not first declared below it.
+-- RC36 referenced a nil global here, silently losing the fast spawn path.
+local queueUrgentCombat
 local function registerWorld(obj)
     if not hub.active or not obj or not obj.Parent then return end
     if U.playerCharacterAncestor(obj) then
@@ -505,7 +508,6 @@ end
 -- nil (its local was declared below task.spawn), skipping late metadata watches.
 local watchActorAttributes
 local updateWorldVisual
-local queueUrgentCombat
 -- Incremental DFS avoids materialising every Workspace descendant in a
 -- single giant table at join. Yield on TOTAL nodes, not just models (the old
 -- scanner could traverse thousands of decorative parts without yielding).
@@ -557,46 +559,82 @@ end
 -- thousands of terrain/decorative additions can delay a nearby attacker.
 local pendingUrgentCombat=setmetatable({}, {__mode="k"})
 local urgentNextAttempt=setmetatable({}, {__mode="k"})
+local urgentFirstSeen=setmetatable({}, {__mode="k"})
+local urgentLastGap=setmetatable({}, {__mode="k"})
+hub.urgentGapHistory={}
 local urgentStats={queued=0,attempted=0,classified=0,visuals=0,skipped=0,
     nearPasses=0,nearParts=0,nearMax=0,nearQueryErrors=0,nearCandidateModels=0,
-    nearProcessed=0,backoffs=0,lastAt=0}
+    nearProcessed=0,backoffs=0,lastAt=0,missingMarkers=0,unclassified=0,
+    withoutRoot=0,repairFailed=0,maxQueue=0,avgVisibleMs=0,lastVisibleMs=0,
+    lateMetadata=0,foundBySpawn=0,coveragePasses=0}
 hub.urgentThreatStats=urgentStats
 queueUrgentCombat=function(model,reason)
-    if not model or not model:IsA("Model") or not model:IsDescendantOf(Workspace) then return end
-    if U.playerCharacterAncestor(model) then return end
-    -- Keep first appearance and repeated metadata updates fair without
-    -- introducing any unbounded per-model task.spawn storm.
+    if not hub.active or not model or not model:IsA("Model")
+        or not model:IsDescendantOf(Workspace) or U.playerCharacterAncestor(model) then return end
+    if not urgentFirstSeen[model] then
+        urgentFirstSeen[model]=now()
+        if reason=="stream" or reason=="discovered" then urgentStats.foundBySpawn+=1 end
+    end
+    if reason=="metadata" then urgentStats.lateMetadata+=1 end
     if not pendingUrgentCombat[model] then urgentStats.queued+=1 end
-    pendingUrgentCombat[model]=reason or true
+    pendingUrgentCombat[model]=reason or "unknown"
 end
+-- Sort urgent work by actual proximity, never by unpredictable pairs order.
 task.spawn(function()
     while hub.active do
         local t=now()
-        local budget=U.deferBroadWorldScan() and 12 or 24
-        for model,_ in pairs(pendingUrgentCombat) do
-            if budget<=0 then break end
-            if t>=(urgentNextAttempt[model] or 0) then
+        local observer=U.espObserverPosition()
+        local jobs={}
+        for model,reason in pairs(pendingUrgentCombat) do
+            if not model.Parent then
                 pendingUrgentCombat[model]=nil
-                urgentNextAttempt[model]=t+0.12
-                budget-=1
-                urgentStats.attempted+=1
-                if model.Parent and not U.playerCharacterAncestor(model) then
-                    U.refreshCombatModel(model)
-                    local cat=hub.combatTargets[model] or hub.trackedWorld[model]
-                    if cat=="Mob" or cat=="Elite" or cat=="Boss" then
-                        urgentStats.classified+=1
-                        if cfg.visuals.worldESP~=false and cfg.visuals.hostiles~=false
-                            and updateWorldVisual and U.alive(model) then
-                            updateWorldVisual(model,cat)
+            elseif t>=(urgentNextAttempt[model] or 0) then
+                local root=U.getRoot(model)
+                local dist=root and observer and (root.Position-observer).Magnitude or math.huge
+                jobs[#jobs+1]={model=model,distance=dist,reason=reason,
+                    first=urgentFirstSeen[model] or t}
+            end
+        end
+        urgentStats.maxQueue=math.max(urgentStats.maxQueue,#jobs)
+        table.sort(jobs,function(a,b)
+            if a.distance~=b.distance then return a.distance<b.distance end
+            return a.first<b.first
+        end)
+        local budget=U.deferBroadWorldScan() and 12 or 24
+        for i=1,math.min(budget,#jobs) do
+            local item=jobs[i]
+            local model=item.model
+            pendingUrgentCombat[model]=nil
+            urgentNextAttempt[model]=t+0.16
+            urgentStats.attempted+=1
+            if model.Parent and not U.playerCharacterAncestor(model) then
+                U.refreshCombatModel(model)
+                local cat=hub.combatTargets[model] or hub.trackedWorld[model]
+                if cat=="Mob" or cat=="Elite" or cat=="Boss" then
+                    urgentStats.classified+=1
+                    if cfg.visuals.worldESP~=false and cfg.visuals.hostiles~=false
+                        and updateWorldVisual and U.alive(model) then
+                        updateWorldVisual(model,cat)
+                        local h=hub.highlights[model]
+                        local ring=hub.emergencyMarkers[model]
+                        if (h and h.Parent and h.Enabled) or (ring and ring.Parent) then
                             urgentStats.visuals+=1
+                            local first=urgentFirstSeen[model] or t
+                            local latency=math.max(0,(now()-first)*1000)
+                            urgentStats.lastVisibleMs=latency
+                            urgentStats.avgVisibleMs=urgentStats.visuals==1 and latency
+                                or urgentStats.avgVisibleMs*0.92+latency*0.08
+                            urgentFirstSeen[model]=nil
+                        else
+                            urgentStats.repairFailed+=1
                         end
-                    else
-                        urgentStats.skipped+=1
                     end
+                else
+                    urgentStats.skipped+=1
                 end
             end
         end
-        task.wait(0.045)
+        task.wait(0.055)
     end
 end)
 task.spawn(function()
@@ -1062,6 +1100,8 @@ connect(Workspace.DescendantRemoving,function(d)
     if d:IsA("Model") then
         pendingUrgentCombat[d]=nil
         urgentNextAttempt[d]=nil
+        urgentFirstSeen[d]=nil
+        urgentLastGap[d]=nil
     end
     if U.targetCacheRelevantDescendant(d) and hub.runtime.targetDiscoveryCache then
         hub.runtime.targetDiscoveryCache.expires=0
