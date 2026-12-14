@@ -36,7 +36,12 @@ function hub:debugRuntimeHealth()
         performance=deepCopy(self.performance),
         playerRange=self:debugPlayerRangeCoverage(),
         espReliability=self:debugEspReliability(),
+        -- Independent physical model audit, not merely existing tracked entries.
+        nearbyThreatCoverage=self:debugNearbyThreatGaps(60),
         closeThreat=deepCopy(self.urgentThreatStats),
+        recentThreatGaps=deepCopy(self.urgentGapHistory),
+        aimReliability=self:debugAimReliability(),
+        factionRelations=self:debugFactionRelations(),
         espPolicy={mode="ALL_REPLICATED",playersRange=cfg.visuals.playerRange,
             worldRange=cfg.visuals.maxDistance,oreRange=cfg.visuals.oreRange},
         oreFinder=self:debugOreFinder(),
@@ -54,6 +59,7 @@ function hub:debugRuntimeHealth()
         death=self:debugDeathState(),
         corpseTargetAudit=self:debugCorpseTargetAudit(),
         saveState=self.saveState,
+        settingsBackup=self.settingsBackupState,
         settingsRecoveryError=self.settingsLoadFailure,
         startupRollbackAvailable=type(self.earlyUnload)=="function",
     }
@@ -243,7 +249,14 @@ function hub:healthCheck()
     self.health.streamingActorAttributeRecovery=true
     self.health.forwardDeclaredActorWatch=true
     self.health.closeUncappedThreatQuery=true
-    self.health.urgentCombatQueue=true
+    self.health.urgentCombatQueue=type(self.urgentThreatStats)=="table"
+    self.health.rc37UrgentQueueScopeFixed=true
+    self.health.rc37NearCoverageAudit=type(self.debugNearbyThreatGaps)=="function"
+    self.health.rc37AimReliabilityAudit=type(self.debugAimReliability)=="function"
+    self.health.rc37FactionRefresh=type(self.debugFactionRelations)=="function"
+    self.health.rc37CloseLaneProfile=type(self.performance.subsystems.closeThreatLane)=="table"
+    self.health.rc37UrgentQueueProfile=type(self.performance.subsystems.urgentCombat)=="table"
+    self.health.rc37SettingsBackup=self.settingsBackupState~="NONE"
     self.health.immediateMobVisualRepair=true
     self.health.spawnMetadataImmediateRefresh=true
     self.health.closeThreatPerformanceBackoff=true
@@ -432,6 +445,11 @@ function hub:healthCheck()
         and self.health.provisionalUnloadInstalled==true
         and type(self.unload)=="function"
         and type(self.performance.subsystems)=="table"
+        and self.health.rc37UrgentQueueProfile==true
+        and self.health.rc37CloseLaneProfile==true
+        and self.health.rc37NearCoverageAudit==true
+        and self.health.rc37AimReliabilityAudit==true
+        and self.health.rc37FactionRefresh==true
 end
 
 function hub:unload(reason)
@@ -446,6 +464,12 @@ function hub:unload(reason)
         U.actorAttributeConnections[model]=nil
     end
     for player,_ in pairs(self.runtime.playerLifecycleConnections) do releasePlayerLifecycle(player) end
+    for player,watchers in pairs(self.runtime.factionAttrConnections or {}) do
+        for _,connection in ipairs(watchers) do
+            pcall(function() connection:Disconnect() end)
+        end
+        self.runtime.factionAttrConnections[player]=nil
+    end
     for model,c in pairs(self.runtime.characterChildConnections) do
         pcall(function() c:Disconnect() end)
         self.runtime.characterChildConnections[model]=nil
