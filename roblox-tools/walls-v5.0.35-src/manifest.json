@@ -3,8 +3,8 @@
   "version": "5.0.35-rc36",
   "gameId": 10771328092,
   "source": "roblox-tools/walls-hub-v5.0.35-rc36.lua",
-  "output_bytes": 454687,
-  "output_git_blob_sha1": "3a002000622406f1b67fa4398bd0fbacc1e584ff",
+  "output_bytes": 455456,
+  "output_git_blob_sha1": "61f624b01aab73f51b130f4d98e25d6a4943955f",
   "parts": [
     {
       "name": "00_bootstrap_settings.lua",
@@ -20,7 +20,7 @@
     },
     {
       "name": "30_esp_and_streaming.lua",
-      "bytes": 69092
+      "bytes": 69861
     },
     {
       "name": "40_ore_finder.lua",

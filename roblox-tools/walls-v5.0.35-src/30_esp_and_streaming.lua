@@ -752,12 +752,25 @@ task.spawn(function()
                                 seen[model]=true
                                 if plausibleImmediateThreat(model) then
                                     urgentStats.nearCandidateModels+=1
-                                    queueUrgentCombat(model,"close")
-                                    added+=1
+                                    local highlight=hub.highlights[model]
+                                    local ring=hub.emergencyMarkers[model]
+                                    local covered=highlight and highlight.Parent
+                                        and highlight.Enabled and highlight.Adornee==model
+                                        and ring and ring.Parent and ring.Adornee
+                                    if not covered then
+                                        queueUrgentCombat(model,"close")
+                                        added+=1
+                                    end
                                 end
                             end
-                            model=model.Parent and model.Parent:FindFirstAncestorOfClass("Model")
-                                or nil
+                            local parent=model.Parent
+                            if parent and parent:IsA("Model") then
+                                model=parent
+                            elseif parent then
+                                model=parent:FindFirstAncestorOfClass("Model")
+                            else
+                                model=nil
+                            end
                         end
                     end
                     urgentStats.nearProcessed+=added
