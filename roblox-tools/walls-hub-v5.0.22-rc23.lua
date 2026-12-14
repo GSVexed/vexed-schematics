@@ -7964,7 +7964,7 @@ function U.wallsIsMenuKey(keyCode)
     -- Non-US keyboard layouts can emit a different KeyCode for the physical
     -- key above Tab; inspect Roblox's keyboard-layout translation too.
     -- The physical key left of 1 can be Unknown on non-US layouts.
-    -- Accept Unknown only if the user explicitly bound it in the menu.
+    -- Unknown can be the UK key above Tab; event routes filter to keyboard.
     if keyCode==Enum.KeyCode.Unknown then
         -- Windows UK physical keys occasionally arrive as Unknown. Only
         -- keyboard events reach this function from the event handlers.
@@ -7995,8 +7995,7 @@ function U.wallsMenuKeyUp(keyCode)
     local t=now()
     -- ContextActionService and UserInputService both report releases.
     -- Treat their nearly simultaneous reports as one physical release.
-    if hub.runtime.lastMenuKeyUpCode==tostring(keyCode)
-        and t-(hub.runtime.lastMenuKeyUpAt or -math.huge)<0.12 then return end
+    if t-(hub.runtime.lastMenuKeyUpAt or -math.huge)<0.12 then return end
     hub.runtime.lastMenuKeyUpAt=t
     hub.runtime.lastMenuKeyUpCode=tostring(keyCode)
     local hadBegin=hub.runtime.menuKeyHeld==true
