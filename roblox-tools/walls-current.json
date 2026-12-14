@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.24-rc25",
-  "commit": "c7148881fea9f33e41bd4f6de3cc973040aed56f",
-  "path": "roblox-tools/walls-hub-v5.0.24-rc25.lua",
-  "bytes": 401232,
+  "version": "5.0.26-rc27",
+  "commit": "b937e428d39dd1dd795badd558d5b7db621fdec8",
+  "path": "roblox-tools/walls-hub-v5.0.26-rc27.lua",
+  "bytes": 409227,
   "publishedOn": "2026-12-14",
-  "purpose": "RC25 targeted full-hub polish: preserve all-replicated ESP outline coverage while capping non-player text labels; avoid broad ore scans on filter changes; reduce hidden-node refresh; reuse world observer/distance. Dual menu keys, noclip and saved ore settings unchanged; RC24 fallback."
+  "purpose": "Integrated full-hub reliability polish: provisional rollback on partial startup, strict settings schema/recovery, accurate dual-menu/ESP diagnostics, bounded creature names, subsystem work profiling, real health checks and read-only weapon matrix. Nine reproducible source modules; RC25 rollback."
 }
