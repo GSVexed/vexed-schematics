@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.33-rc34",
-  "commit": "45441d706be8a9d93d6a0c1e65382d6d84424b52",
-  "path": "roblox-tools/walls-hub-v5.0.33-rc34.lua",
-  "bytes": 444674,
+  "version": "5.0.34-rc35",
+  "commit": "3e41ef8fd4a6211484da5015d453142b2604111b",
+  "path": "roblox-tools/walls-hub-v5.0.34-rc35.lua",
+  "bytes": 445482,
   "publishedOn": "2026-12-14",
-  "purpose": "Player ESP sentinel independent of Roblox Highlight slots; stream-safe player roots and initial alive flags; perpetual replicated world actor rediscovery, deep nested mob rescue, streamed model Highlight rebind. Preserves safe aim, corpse isolation and native collisions."
+  "purpose": "Fix actual Potassium Out of local registers (200 limit) using isolated ESP locals with explicit public bridges; retain RC34 streaming/player/mob ESP reliability, RC33 aiming, RC32 corpse aim guard, no noclip. Compilation verified in live Potassium. RC31 only safe rollback."
 }
