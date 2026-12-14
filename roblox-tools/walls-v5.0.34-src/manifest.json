@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.34-rc35",
+  "source": "roblox-tools/walls-hub-v5.0.34-rc35.lua",
+  "output_bytes": 445492,
+  "output_git_blob_sha1": "d3ec171907ff7e91dfc19c8318500df11caf2a57",
+  "gameId": 10771328092,
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 39261
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 11695
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 139590
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 60221
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36628
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 57080
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19290
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 58651
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 23076
+    }
+  ],
+  "policy": "Isolate ESP private top-level Luau registers; public adapters remain exported via U. Avoid runtime compiler 200-local register ceiling. Preserve RC34 ESP reliability, RC33 aim, RC32 corpse-safe targeting and RC31 no noclip."
+}
