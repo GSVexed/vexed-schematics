@@ -2,8 +2,8 @@
   "schema": 1,
   "version": "5.0.34-rc35",
   "source": "roblox-tools/walls-hub-v5.0.34-rc35.lua",
-  "output_bytes": 445492,
-  "output_git_blob_sha1": "d3ec171907ff7e91dfc19c8318500df11caf2a57",
+  "output_bytes": 445482,
+  "output_git_blob_sha1": "4f0c922934db3b52f0c0d337f358d7fda44d07ad",
   "gameId": 10771328092,
   "parts": [
     {
@@ -40,7 +40,7 @@
     },
     {
       "name": "80_health_and_cleanup.lua",
-      "bytes": 23076
+      "bytes": 23066
     }
   ],
   "policy": "Isolate ESP private top-level Luau registers; public adapters remain exported via U. Avoid runtime compiler 200-local register ceiling. Preserve RC34 ESP reliability, RC33 aim, RC32 corpse-safe targeting and RC31 no noclip."

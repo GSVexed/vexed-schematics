@@ -418,8 +418,8 @@ function hub:healthCheck()
         and self.health.camera==true
         and typeof(self.gui)=="Instance"
         and self.gui.Parent~=nil
-        and typeof(self.U.visualContainer)=="Instance"
-        and self.U.visualContainer.Parent~=nil
+        and typeof(self.visualContainer)=="Instance"
+        and self.visualContainer.Parent~=nil
         and self.runtime.menuBindOk==true
         and type(self._menuHotkeyAction)=="string"
         and self.health.provisionalUnloadInstalled==true
@@ -468,7 +468,7 @@ function hub:unload(reason)
     for model,_ in pairs(self.emergencyMarkers) do U.removeEmergencyMarker(model) end
     if self.gui then destroyObject(self.gui) end
     if self.aimGui then destroyObject(self.aimGui) end
-    if self.U.visualContainer then destroyObject(self.U.visualContainer) self.U.visualContainer=nil end
+    if self.visualContainer then destroyObject(self.visualContainer) self.visualContainer=nil end
     pcall(function() LocalPlayer.CameraMinZoomDistance=originalZoomMin end)
     pcall(function() LocalPlayer.CameraMaxZoomDistance=originalZoomMax end)
     pcall(function()
