@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (RC25 bounded labels + lighter ore refresh; RC24 dual-menu rollback).
+-- Vexed Walls Hub stable loader (RC27 full polish + transactional load; RC25 safe rollback).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="5.0.26-rc27",commit="b937e428d39dd1dd795badd558d5b7db621fdec8",path="roblox-tools/walls-hub-v5.0.26-rc27.lua",bytes=409227,markers={"local VERSION = \"5.0.26-rc27\"","Vexed Walls Hub 5.0.26-rc27","self.health.provisionalUnloadInstalled=","self.health.verifiableRuntimeStartup=true","self.health.weaponReadinessReport=","self.health.subsystemPerformanceProfile=true","self.health.dualMenuBackquoteRightCtrl=true","cfg.settingsRevision=26"},health=true},
  {version="5.0.24-rc25",commit="c7148881fea9f33e41bd4f6de3cc973040aed56f",path="roblox-tools/walls-hub-v5.0.24-rc25.lua",bytes=401232,markers={"local VERSION = \"5.0.24-rc25\"","Vexed Walls Hub 5.0.24-rc25","self.health.boundedWorldLabels=true","self.health.unlimitedPlayerAndDepositLabelsPreserved=true","self.health.oreFilterRefreshNoBroadScan=true","self.health.oreHiddenNodeReducedChurn=true","self.health.worldObserverReuse=true","self.health.dualMenuBackquoteRightCtrl=true","cfg.settingsRevision=26"},health=true},
  {version="5.0.23-rc24",commit="50bfde77016e16bdee34e3dd00c68e460445ba27",path="roblox-tools/walls-hub-v5.0.23-rc24.lua",bytes=399679,markers={"local VERSION = \"5.0.23-rc24\"","Vexed Walls Hub 5.0.23-rc24","self.health.dualMenuBackquoteRightCtrl=true","self.health.menuPerKeyDeduplication=true","self.health.mineableOffDefaultAndMigration=true","cfg.settingsRevision=26"},health=true},
  {version="5.0.22-rc23",commit="e71a4bb3d72882ab2d0854ae39f3fd7e2b27f40c",path="roblox-tools/walls-hub-v5.0.22-rc23.lua",bytes=397132,markers={"local VERSION = \"5.0.22-rc23\"","Vexed Walls Hub 5.0.22-rc23","self.health.ukUnknownMenuKeyRecovery=true","self.health.physicalMenuPolling=true","self.health.menuReleaseFallback=true","self.health.mineableOffDefaultAndMigration=true","cfg.settingsRevision=26"},health=true},
@@ -115,8 +116,23 @@ local function run(spec)
  end
  if not body then return nil,"fetch/size" end
  for _,m in ipairs(spec.markers) do if not body:find(m,1,true) then return nil,"identity" end end
- local chunk,err=loadstring(body); if not chunk then return nil,"compile: "..tostring(err) end
- local ran,result=pcall(chunk); if not ran or type(result)~="table" or result.active~=true then
+ -- A compiler error must not abort the fallback chain.
+ local compiled,chunk,compileError=pcall(loadstring,body)
+ if not compiled or type(chunk)~="function" then
+  return nil,"compile: "..tostring(compileError or chunk)
+ end
+ local ran,result=pcall(chunk)
+ if not ran then
+  -- An early exception publishes a partial hub before the chunk can return.
+  -- RC27 registers provisional cleanup before creating event subscriptions.
+  local currentEnv=type(getgenv)=="function" and getgenv() or _G
+  local partial=currentEnv.VEXED_WALLS_HUB
+  if type(partial)=="table" and tostring(partial.version)==spec.version then
+   rejectCandidate(partial,"candidate runtime exception")
+  end
+  return nil,"runtime: "..tostring(result)
+ end
+ if type(result)~="table" or result.active~=true then
   if type(result)=="table" then rejectCandidate(result,"runtime rejected") end
   return nil,"runtime: "..tostring(result)
  end
