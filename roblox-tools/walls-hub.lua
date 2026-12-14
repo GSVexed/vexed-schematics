@@ -1,7 +1,9 @@
--- Vexed Walls Hub stable loader (RC19 tested material names, manifest freshness, pinned rollback).
+-- Vexed Walls Hub stable loader (RC20 material-aware deposits, persistent UK menu binding; RC19 rollback).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="5.0.19-rc20",commit="96cc99fe158cb33b855d3182c2045f099ace6057",path="roblox-tools/walls-hub-v5.0.19-rc20.lua",bytes=386047,markers={"local VERSION = \"5.0.19-rc20\"","Vexed Walls Hub 5.0.19-rc20","self.health.depositGenericIdRejected=true","self.health.depositMaterialMetadataRecovery=true","self.health.depositLateMaterialRefresh=true","self.health.persistentPhysicalMenuBind=true","self.health.menuRawKeyDiagnostics=true","self.health.sectorTeleportSettings=true","cfg.settingsRevision=25"},health=true},
+
  {version="5.0.18-rc19",commit="f9688177e5c2ae6fa77a7092c8ad8bb081d5aa97",path="roblox-tools/walls-hub-v5.0.18-rc19.lua",bytes=378086,markers={"local VERSION = \"5.0.18-rc19\"","Vexed Walls Hub 5.0.18-rc19","self.health.originalDepositNamePreserved=true","self.health.oreCanonicalCleanupBounded=true","self.health.serializedTaggedOreScan=true","self.health.menuMissedKeyReleaseRecovery=true","self.health.nativeBowGuideOriginGate=true","self.health.sectorTeleportSettings=true","cfg.settingsRevision=25"},health=true},
 
  {version="5.0.17-rc18",commit="d08f474ce966985233b17bdac9849dd1298ffb6b",path="roblox-tools/walls-hub-v5.0.17-rc18.lua",bytes=377344,markers={"local VERSION = \"5.0.17-rc18\"","Vexed Walls Hub 5.0.17-rc18","self.health.oreCanonicalCleanupBounded=true","self.health.serializedTaggedOreScan=true","self.health.menuMissedKeyReleaseRecovery=true","self.health.nativeBowGuideOriginGate=true","self.health.separateBowNativeInputCalibration=true","self.health.sectorTeleportSettings=true","self.health.oreSectionStatusHonesty=true","cfg.settingsRevision=25"},health=true},
