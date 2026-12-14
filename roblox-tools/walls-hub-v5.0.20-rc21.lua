@@ -7905,7 +7905,7 @@ function U.bindMenuHotkeys()
     local okCode,code=pcall(function()
         return Enum.KeyCode[cfg.input.menuKeyCode]
     end)
-    if okCode and code and not table.find(keys,code) then
+    if okCode and code and code~=Enum.KeyCode.Unknown and not table.find(keys,code) then
         keys[#keys+1]=code
     end
     local ok=pcall(function()
@@ -7972,9 +7972,12 @@ connect(UserInputService.InputBegan,function(input,gp)
         return
     end
     local isOreKey=input.KeyCode==Enum.KeyCode.E
-    local intent=U.wallsHotkeyIntent(input.KeyCode,gp,
-        UserInputService:GetFocusedTextBox()~=nil,
-        isOreKey and U.oreInteractionActive() or false)
+    -- Unknown is a valid explicit UK keyboard binding, but mouse inputs also
+    -- have KeyCode.Unknown. Never let a mouse click open or close the menu.
+    local intent=input.UserInputType==Enum.UserInputType.Keyboard
+        and U.wallsHotkeyIntent(input.KeyCode,gp,
+            UserInputService:GetFocusedTextBox()~=nil,
+            isOreKey and U.oreInteractionActive() or false) or nil
     if intent=="MENU" then
         U.wallsMenuKeyDown(input.KeyCode)
         return
@@ -7996,7 +7999,8 @@ connect(UserInputService.InputBegan,function(input,gp)
     end
 end)
 connect(UserInputService.InputEnded,function(input,gp)
-    if U.wallsIsMenuKey(input.KeyCode) then
+    if input.UserInputType==Enum.UserInputType.Keyboard
+        and U.wallsIsMenuKey(input.KeyCode) then
         U.wallsMenuKeyUp(input.KeyCode)
         return
     end
