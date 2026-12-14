@@ -2,8 +2,8 @@
   "schema": 1,
   "version": "5.0.33-rc34",
   "source": "roblox-tools/walls-hub-v5.0.33-rc34.lua",
-  "output_bytes": 444646,
-  "output_git_blob_sha1": "5500e1d0eb9b08d559a393e353b2ecabb1d98860",
+  "output_bytes": 444674,
+  "output_git_blob_sha1": "c81fd3209a4e25e5e7820052c70612213712cec8",
   "gameId": 10771328092,
   "parts": [
     {
@@ -16,7 +16,7 @@
     },
     {
       "name": "20_entities_and_weapon_profiles.lua",
-      "bytes": 139562
+      "bytes": 139590
     },
     {
       "name": "30_esp_and_streaming.lua",

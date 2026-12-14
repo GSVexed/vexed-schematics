@@ -1462,7 +1462,8 @@ function U.explicitDead(model)
         for _,name in ipairs({"Alive","IsAlive"}) do
             local value=model:GetAttribute(name)
             local flag=model:FindFirstChild(name)
-            local childValue=flag and flag:IsA("BoolValue") and flag.Value or nil
+            local childValue=nil
+            if flag and flag:IsA("BoolValue") then childValue=flag.Value end
             if value==true or childValue==true then
                 evidence.modelAliveFlags[name]=true
             elseif evidence.modelAliveFlags[name] and (value==false or childValue==false) then
