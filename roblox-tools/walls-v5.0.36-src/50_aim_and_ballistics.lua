@@ -467,6 +467,23 @@ local function activeAimContext()
     return true,equipped
 end
 
+-- The extra predicted-point overlay is exclusively for throwable arcs.
+-- Gun identity wins even if a generic shared viewmodel incorrectly advertises
+-- projectile data, so pistols/rifles/snipers get ONLY Walls' native crosshair.
+function U.isGunVisualContext(profile)
+    if type(profile)~="table" then return false end
+    if profile.firearm==true then return true end
+    local kind=tostring(profile.kind or ""):lower()
+    if kind=="firearm" or kind=="gun" or kind=="pistol"
+        or kind=="rifle" or kind=="sniper" or kind=="shotgun"
+        or kind=="revolver" or kind=="musket" then return true end
+    local name=type(profile.name)=="string" and profile.name:lower() or ""
+    local obj=profile.object
+    if typeof(obj)=="Instance" then name=name.." "..itemIdentity(obj) end
+    if U.containsAny(name,CONST.bowWeaponTokens)
+        or U.containsAny(name,CONST.throwableSpearTokens) then return false end
+    return U.containsAny(name,CONST.gunWeaponTokens)
+end
 local function hideAimGuide()
     if aimGuide then aimGuide.Visible=false end
 end
@@ -1121,8 +1138,14 @@ local function applyAimHelper(target,dt)
 
     -- The visual lead marker is useful only for projectile weapons.  Guns lock
     -- straight to the head, so drawing another marker on top of it adds clutter.
+    local firearmVisual=U.isGunVisualContext(target.profile)
+    local projectileVisual=projectileKind=="spear"
+        or U.isBowProjectileKind(projectileKind)
     local showGuide=target.profile and target.profile.projectile==true
-        and target.profile.firearm~=true and not nativeProjectileGuide and onScreen
+        and projectileVisual and not firearmVisual
+        and not nativeProjectileGuide and onScreen
+    hub.aimDiagnostics.gunVisualSuppressed=firearmVisual==true
+    hub.aimDiagnostics.projectilePointVisible=showGuide==true
     if aimGuide then
         aimGuide.Position=UDim2.fromOffset(
             math.clamp(screen.X,8,math.max(Camera.ViewportSize.X-8,8)),
