@@ -127,8 +127,8 @@ function hub:debugEspCoverage(maxDistance)
     local observer=U.espObserverPosition()
     local report={
         version=VERSION,range=range,
-        players={inRange=0,outlined=0,missingOutline=0,unreplicated=0},
-        hostiles={tracked=0,outlined=0,missingOutline=0},
+        players={inRange=0,outlined=0,backup=0,missingOutline=0,missingBoth=0,unreplicated=0},
+        hostiles={tracked=0,outlined=0,backup=0,missingOutline=0,missingBoth=0},
         examples={},highlightBudget=200,
         highlightsCreated=self.highlightStats.created,
         highlightsEvicted=self.highlightStats.evicted,
@@ -140,6 +140,10 @@ function hub:debugEspCoverage(maxDistance)
         local h=self.highlights[model]
         return h~=nil and h.Parent~=nil and h.Enabled==true
             and h.Adornee==model and h.OutlineTransparency<1
+    end
+    local function backed(model)
+        local b=self.emergencyMarkers[model]
+        return b~=nil and b.Parent~=nil and b.Enabled==true and b.Adornee~=nil
     end
     local function example(kind,model,distance)
         if #report.examples>=10 then return end
@@ -159,11 +163,16 @@ function hub:debugEspCoverage(maxDistance)
                     local distance=(root.Position-observer).Magnitude
                     if range==0 or distance<=range then
                         report.players.inRange+=1
+                        local ring=backed(model)
+                        if ring then report.players.backup+=1 end
                         if outlined(model) then
                             report.players.outlined+=1
                         else
                             report.players.missingOutline+=1
-                            example("PLAYER",model,distance)
+                            if not ring then
+                                report.players.missingBoth+=1
+                                example("PLAYER",model,distance)
+                            end
                         end
                     end
                 end
@@ -178,11 +187,16 @@ function hub:debugEspCoverage(maxDistance)
                 local distance=(root.Position-observer).Magnitude
                 if range==0 or distance<=range then
                     report.hostiles.tracked+=1
+                    local ring=backed(model)
+                    if ring then report.hostiles.backup+=1 end
                     if outlined(model) then
                         report.hostiles.outlined+=1
                     else
                         report.hostiles.missingOutline+=1
-                        example("MOB",model,distance)
+                        if not ring then
+                            report.hostiles.missingBoth+=1
+                            example("MOB",model,distance)
+                        end
                     end
                 end
             end
