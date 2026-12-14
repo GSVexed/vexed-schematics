@@ -175,7 +175,7 @@ do
             self.runtime.characterChildConnections
         }) do
             for _,value in pairs(collection) do
-                if type(value)=="table" then
+                if type(value)=="table" and type(value.Disconnect)~="function" then
                     for _,connection in ipairs(value) do disconnectOne(connection) end
                 else disconnectOne(value) end
             end
