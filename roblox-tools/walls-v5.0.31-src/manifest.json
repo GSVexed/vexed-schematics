@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.31-rc32",
+  "source": "roblox-tools/walls-hub-v5.0.31-rc32.lua",
+  "output_bytes": 426719,
+  "output_git_blob_sha1": "3a3e9a571ee7a739fd5628fac8b56a8ccc325f44",
+  "gameId": 10771328092,
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 39261
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 11695
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 136080
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 52034
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36600
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 51283
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19290
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 58645
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 21831
+    }
+  ],
+  "policy": "Corpse evidence suppresses all combat acquisition and retained locks. Lootable body outlines/tags are World ESP only. Native collision preserved."
+}
