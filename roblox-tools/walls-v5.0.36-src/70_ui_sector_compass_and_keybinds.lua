@@ -785,6 +785,8 @@ connect(copyReportButton.MouseButton1Click,function()
             runtime=hub:debugRuntimeHealth(),
             registry=hub:debugEntityRegistry(450),
             esp=hub:debugEspCoverage(450),
+            nearThreatGaps=hub:debugNearbyThreatGaps(75),
+            aimReliability=hub:debugAimReliability(),
             interaction=hub:debugInteractionMode(),
             worldStreaming=hub:debugWorldStreaming(),
             playerRange=hub:debugPlayerRangeCoverage(),
@@ -794,7 +796,8 @@ connect(copyReportButton.MouseButton1Click,function()
                 nodes=cfg.visuals.oreNodes,labels=cfg.visuals.oreLabels,
                 enabled=cfg.visuals.ores,source=hub.settingsLoadSource,
                 save=hub.saveState,write=hub.capability.persistence,
-                saveError=hub.lastSaveError},
+                saveError=hub.lastSaveError,
+                backup=hub.settingsBackupState},
             hotkeys={bound=cfg.input.menuKeyCode,dual={"Backquote","RightControl"},
                 last=hub.runtime.lastKeyboardKey,
                 glyph=hub.runtime.lastKeyboardGlyph,
@@ -1386,7 +1389,13 @@ connect(RunService.RenderStepped,function()
             hudValue="SEARCH  •  "..mode:upper().."  •  "..tostring(diag.reason or "NO TARGET"):upper()
             hudColour=Color3.fromRGB(255,113,126)
         end
-        aimHudFrame.Visible=cfg.combat.aimAssist and not cfg.menuVisible and not freecamActive and not uiPaused
+        -- No extra aiming indicator for firearms. Projectiles keep the small
+        -- feedback HUD; guns use their normal reticle and no overlay.
+        local gunContext=diag.firearm==true
+            or (idleProfile and U.isGunVisualContext(idleProfile))
+        hub.aimDiagnostics.gunHudSuppressed=gunContext==true
+        aimHudFrame.Visible=cfg.combat.aimAssist and not gunContext
+            and not cfg.menuVisible and not freecamActive and not uiPaused
         aimHudText.Text=hudValue
         aimHudDot.BackgroundColor3=hudColour
     end
