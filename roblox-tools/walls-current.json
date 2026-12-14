@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.21-rc22",
-  "commit": "c2b48cf704407c65a5c26253abeaf731103a5b0c",
-  "path": "roblox-tools/walls-hub-v5.0.21-rc22.lua",
-  "bytes": 393014,
+  "version": "5.0.22-rc23",
+  "commit": "e71a4bb3d72882ab2d0854ae39f3fd7e2b27f40c",
+  "path": "roblox-tools/walls-hub-v5.0.22-rc23.lua",
+  "bytes": 397132,
   "publishedOn": "2026-12-14",
-  "purpose": "RC22: hold AltGr/RightAlt for client-side character noclip; restore collisions on release, focus loss, respawn and unload; RC21 fallback"
+  "purpose": "RC23: UK backquote physical input + release/unknown fallbacks; mineable ore nodes OFF as persisted default, schema 26; RC22 fallback"
 }
