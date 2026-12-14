@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.35-rc36",
-  "commit": "4bdea8f59eebfe4069cda250c29369fa5d7649a7",
-  "path": "roblox-tools/walls-hub-v5.0.35-rc36.lua",
-  "bytes": 455456,
+  "version": "5.0.36-rc37",
+  "commit": "b75ca7f27771a1cc3c55d2f566873a6967b71536",
+  "path": "roblox-tools/walls-hub-v5.0.36-rc37.lua",
+  "bytes": 479933,
   "publishedOn": "2026-12-14",
-  "purpose": "Fix missed close zombies: uncapped 48-stud urgent threat scan alongside capped broad scan; priority separate queue; initial actor watcher forward declaration; early streaming/metadata recovery; visible outline and marker repair. Live Potassium compilation passed. Retains RC35 and RC31 safe rollbacks."
+  "purpose": "Full RC37 stabilisation of zombie stream-in detection, death-state recovery, scoped urgent queue, cheaper ESP background rescues, firearm overlay removal, NPC metadata watchers, faction updates, measured scanners, saved settings backup and health diagnostics. Immutable RC36 and RC35 rollback plus RC31 emergency; source and Potassium compile gates passed."
 }
