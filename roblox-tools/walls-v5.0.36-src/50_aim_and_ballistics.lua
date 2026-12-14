@@ -1174,6 +1174,32 @@ local function applyAimHelper(target,dt)
     return true
 end
 
+-- Read-only weapon-specific aiming audit. Real server-confirmed hits require
+-- game results and must never be inferred merely from a camera/input lock.
+function hub:debugAimReliability()
+    local d=self.aimDiagnostics or {}
+    local last=self.runtime.lastShotAimSnapshot or {}
+    local kind=tostring(d.weaponKind or "unknown")
+    return {version=VERSION,inputAvailable=self.capability.aimInput==true,
+        inputRoute=self.aimInputRoute,weapon=tostring(d.weapon or "unknown"),
+        weaponKind=kind,firearm=d.firearm==true,projectile=d.projectile==true,
+        nativeGuide=d.spearNativeGuide==true or d.bowNativeGuide==true,
+        gunVisualSuppressed=d.gunVisualSuppressed==true,
+        gunHudSuppressed=d.gunHudSuppressed==true,
+        projectilePointVisible=d.projectilePointVisible==true,
+        state=tostring(self.aimState or "IDLE"),reason=tostring(d.reason or "UNKNOWN"),
+        screenErrorPixels=tonumber(d.screenError),
+        servoErrorPixels=tonumber(d.servoErrorPixels),
+        servoSamples=tonumber(d.servoSamples) or 0,
+        calibrationSamples=tonumber(d.calibrationSamples) or 0,
+        gravitySamples=tonumber(d.gravitySamples) or 0,
+        gravityMeasured=d.gravityMeasured==true,
+        predictionBounded=d.predictionBounded==true,
+        mountedThirdPerson=d.mountedThirdPerson==true,
+        lastShot=deepCopy(last),serverConfirmedHits=nil,
+        hitValidation="NOT OBSERVED - INPUT LOCK IS NOT A CONFIRMED HIT"}
+end
+
 -- Track RMB independently of gameProcessedEvent. Walls consumes RMB in its own
 -- controller, but the helper still needs an authoritative held/released state.
 connect(UserInputService.InputBegan,function(input)
