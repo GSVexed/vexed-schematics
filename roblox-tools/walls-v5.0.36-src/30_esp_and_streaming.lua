@@ -582,7 +582,8 @@ end
 -- Sort urgent work by actual proximity, never by unpredictable pairs order.
 task.spawn(function()
     while hub.active do
-        local t=now()
+        local startedAt=now()
+        local t=startedAt
         local observer=U.espObserverPosition()
         local jobs={}
         for model,reason in pairs(pendingUrgentCombat) do
@@ -634,6 +635,7 @@ task.spawn(function()
                 end
             end
         end
+        U.profileWork("urgentCombat",startedAt)
         task.wait(0.055)
     end
 end)
