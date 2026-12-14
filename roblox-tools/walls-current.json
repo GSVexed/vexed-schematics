@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.29-rc30",
-  "commit": "b5a55cd1ff230e53c0c41d138afbb19b97d0d370",
-  "path": "roblox-tools/walls-hub-v5.0.29-rc30.lua",
-  "bytes": 423752,
+  "version": "5.0.30-rc31",
+  "commit": "58efc0426798199b070f74f43b073f6640a55d12",
+  "path": "roblox-tools/walls-hub-v5.0.30-rc31.lua",
+  "bytes": 419658,
   "publishedOn": "2026-12-14",
-  "purpose": "Remove floating compass overlay while retaining Utility sector info, terminal dead player aim and ESP eviction, player-only cover prefire aiming, nested zombie ESP recovery and bounded missing-outline repair. RC28/RC27 rollback retained."
+  "purpose": "Completely remove local character collision override and AltGr handler, menu control, stored preference, status and cleanup hooks. Keep sector intelligence, zombie/player ESP, ore discovery, aim helper and all prior non-collision features. Automatic downgrade to old collision-modifying releases disabled."
 }
