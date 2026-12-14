@@ -23,6 +23,7 @@ if type(previous)=="table" and previous.job==game.JobId then
 end
 
 local url="https://raw.githubusercontent.com/GSVexed/vexed-schematics/main/roblox-tools/walls-hub.lua"
+    .."?wallsloader="..tostring(os.time()).."-"..tostring(math.floor(os.clock()*1000))
 local state={job=game.JobId,dynamicBoot=true,startedAt=os.clock(),
     loading=true,release=nil,hub=nil,lastError=nil}
 env.VEXED_WALLS_BOOT=state
