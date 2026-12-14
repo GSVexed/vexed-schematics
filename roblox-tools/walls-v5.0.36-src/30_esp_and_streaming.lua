@@ -507,6 +507,7 @@ end
 -- Previously the initial scan's watchActorAttributes name resolved as a global
 -- nil (its local was declared below task.spawn), skipping late metadata watches.
 local watchActorAttributes
+local watchActorValue
 local updateWorldVisual
 -- Incremental DFS avoids materialising every Workspace descendant in a
 -- single giant table at join. Yield on TOTAL nodes, not just models (the old
@@ -522,6 +523,7 @@ local function initialWorldScan()
         stack[#stack]=nil
         if d and d.Parent then
             if d:IsA("BillboardGui") then U.registerPinnedBillboard(d) end
+            if d:IsA("ValueBase") and watchActorValue then watchActorValue(d) end
             if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then
                 registerWorld(d)
                 if d:IsA("Model") then
@@ -661,6 +663,7 @@ end)
 -- Passive actor metadata watchers: species, hostility and NPC attributes
 -- often arrive AFTER the streamed model. A new descendant is not guaranteed.
 local actorAttributeConnections=setmetatable({}, {__mode="k"})
+local actorValueConnections=setmetatable({}, {__mode="k"})
 local actorAttrKeys={
     Species=true,species=true,AnimalSpecies=true,EntitySpecies=true,
     MobSpecies=true,NPCSpecies=true,AnimalType=true,MobType=true,NPCType=true,
@@ -694,6 +697,42 @@ watchActorAttributes=function(model)
             end
             hub.streamingGuard.actorAttributeEvents=(hub.streamingGuard.actorAttributeEvents or 0)+1
         end
+    end)
+end
+
+-- StringValue/BoolValue metadata can change Value without emitting a model
+-- AttributeChanged or DescendantAdded event. Subscribe only to named NPC
+-- status/species values already inside plausible wildlife containers.
+watchActorValue=function(value)
+    if not value or not value:IsA("ValueBase") or actorValueConnections[value] then return end
+    local name=value.Name
+    if not actorAttrKeys[name] and name~="EntityId" and name~="AnimalId"
+        and name~="NPCType" and name~="MobType" and name~="State"
+        and name~="Status" and name~="LifeState" then return end
+    local model=value:FindFirstAncestorOfClass("Model")
+    if not model or U.playerCharacterAncestor(model) then return end
+    local n=model.Name:lower()
+    local plausible=U.creatureViewAncestor(model) or n:find("zombie",1,true)
+        or n:find("undead",1,true) or U.potentialNPC(model)
+    if not plausible then return end
+    actorValueConnections[value]=value:GetPropertyChangedSignal("Value"):Connect(function()
+        if not hub.active or not value.Parent then return end
+        local parent=value:FindFirstAncestorOfClass("Model")
+        for _=1,5 do
+            if not parent or parent==Workspace then break end
+            if parent:IsA("Model") then
+                queueCombatModel(parent)
+                queueWorldModel(parent)
+                local root=U.getRoot(parent)
+                local observer=U.espObserverPosition()
+                if root and observer and (root.Position-observer).Magnitude<180 then
+                    queueUrgentCombat(parent,"metadata")
+                end
+            end
+            parent=parent.Parent and parent.Parent:FindFirstAncestorOfClass("Model") or nil
+        end
+        if hub.runtime.targetDiscoveryCache then hub.runtime.targetDiscoveryCache.expires=0 end
+        hub.streamingGuard.actorValueEvents=(hub.streamingGuard.actorValueEvents or 0)+1
     end)
 end
 
@@ -1168,6 +1207,7 @@ connect(Workspace.DescendantAdded,function(d)
         hub.runtime.targetDiscoveryCache.expires=0
     end
     if d:IsA("BillboardGui") then U.registerPinnedBillboard(d) end
+    if d:IsA("ValueBase") then watchActorValue(d) end
     if d:IsA("Model") or (d:IsA("BasePart") and (isSleepingBag(d) or isAirdrop(d))) then
         queueWorldModel(d)
     end
@@ -1201,6 +1241,10 @@ connect(Workspace.DescendantRemoving,function(d)
     if d:IsA("Model") and actorAttributeConnections[d] then
         pcall(function() actorAttributeConnections[d]:Disconnect() end)
         actorAttributeConnections[d]=nil
+    end
+    if d:IsA("ValueBase") and actorValueConnections[d] then
+        pcall(function() actorValueConnections[d]:Disconnect() end)
+        actorValueConnections[d]=nil
     end
     if d:IsA("Model") then
         pendingUrgentCombat[d]=nil
@@ -1653,6 +1697,7 @@ U.clearVisual=clearVisual
 U.pendingWorldModels=pendingWorldModels
 U.pendingCombatModels=pendingCombatModels
 U.actorAttributeConnections=actorAttributeConnections
+U.actorValueConnections=actorValueConnections
 U.threatRescueStats=threatRescueStats
 U.setWorldESP=setWorldESP
 U.updateWorldVisual=updateWorldVisual
