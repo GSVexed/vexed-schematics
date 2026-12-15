@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.45-rc46",
-  "commit": "e65a1babcc68403ee46758a4a6df43ec6f8d1dd1",
-  "path": "roblox-tools/walls-hub-v5.0.45-rc46.lua",
-  "bytes": 549729,
+  "version": "5.0.47-rc48",
+  "commit": "18a5247242f6e9060e597bb2eedd1fa191df4395",
+  "path": "roblox-tools/walls-hub-v5.0.47-rc48.lua",
+  "bytes": 560733,
   "publishedOn": "2026-12-15",
-  "purpose": "RC46 live-forensic fix: stale AnimalEvent death records on recycled/dormant zombie AnimalIds caused invisible mobs and missing aim targets. Instance-scoped death binding, initial Alive=false guard, animated scenery filtering, close-lane retry throttle, melee/ballistic aim HUD isolation, camera/freecam recovery. RC45 first rollback. Full Luau compiler, 6000 cross-feature and 6000 lifecycle/scenery cases passed; live RC46 game testing pending."
+  "purpose": "RC48: own VIP wolf/ridden mount identification via explicit owner/rider, seat, weld/assembly and native mounted ID with no proximity-only false positives; consistent ESP and aim exclusion even from cached targets, stale visual cleanup. Includes RC47 hostile ESP independence from Z world objects and RC46 recovered zombie classification. 6000 cross-feature + 6000 wildlife/world + real-source mount cases passed with official Luau; live mounted wolf gameplay check still pending. RC46 first rollback, RC45 second."
 }
