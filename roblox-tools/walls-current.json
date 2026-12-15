@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.39-rc40",
-  "commit": "662c7722bfa9a07923d5b03736e7daca86d4c370",
-  "path": "roblox-tools/walls-hub-v5.0.39-rc40.lua",
-  "bytes": 489405,
+  "version": "5.0.40-rc41",
+  "commit": "a98e2cabf1771584f634d4b10f790392b563190a",
+  "path": "roblox-tools/walls-hub-v5.0.40-rc41.lua",
+  "bytes": 500849,
   "publishedOn": "2026-12-15",
-  "purpose": "RC40: explicit crosshair-intent player switching with hysteresis; prefire through cover requires a tightly centred real enemy; release covered-player tracking when the reticle moves away; sniper zoom reacquire is time-bounded. Maintains existing firearm tracking/shot mechanics and RC39/RC38/RC37/RC36/RC35/RC31 rollback. In-game confirmation still required."
+  "purpose": "RC41: crosshair-sized combat acquisition and screen prefilter; visible firearm body fallback when head blocked; paced native Highlight budgeting against 255-slot ceiling; input-route nonresponse backoff and truthful on-demand combat diagnostics. RC40/RC39/RC38/RC37/RC36/RC35/RC31 verified rollback. No firing/shot remote modifications; live combat acceptance pending."
 }
