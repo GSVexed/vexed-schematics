@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.47-rc48",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.47-rc48.lua",
+  "output_bytes": 560733,
+  "output_git_blob_sha1": "1dc8bf4c75795a858997301de9c2fdf5da95cb12",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 42307
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 20524
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 168343
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 96645
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 52392
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 63894
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 21849
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 59230
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 35549
+    }
+  ],
+  "policy": "RC48 mounts: verified owner/rider links, physical seat/assembly, native camera and exact native mount ID; remember own mount instance and nested wrappers; reject owned wolf from combat discovery and retained aim locks, evict stale ESP/registry-repair targets; no proximity-only false exclusions. RC47 independent hostiles from Z loot/world. RC46 death tombstone and scenery fixes; ore, camera and aim unchanged. Live mounted evidence still necessary."
+}
