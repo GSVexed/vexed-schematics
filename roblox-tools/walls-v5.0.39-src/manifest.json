@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.39-rc40",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.39-rc40.lua",
+  "output_bytes": 489405,
+  "output_git_blob_sha1": "5785021614b58c01b3f52364622d5ad6485b886e",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 40431
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 14458
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 150936
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 81180
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36628
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 61398
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19290
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 59163
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 25921
+    }
+  ],
+  "policy": "RC40 combat safety candidate: only intentional, crosshair-centred enemy prefire behind cover; immediate but hysteresis-guarded user-intended enemy-player switches; release stale covered locks when player turns away; scope recovery bounded to zoom transition. Unchanged firing/strafe solution, preserved RC39 rollback. Compilation and in-game tests required."
+}
