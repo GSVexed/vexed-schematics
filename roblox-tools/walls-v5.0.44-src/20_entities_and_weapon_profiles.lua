@@ -71,6 +71,30 @@ function U.ownedCreature(model)
         if child and (child:IsA("StringValue") or child:IsA("NumberValue")
             or child:IsA("IntValue")) and tostring(child.Value):lower()==uname then return true end
     end
+    -- VIP wolves can render as a nested "Wolf" rig beneath a named mount
+    -- wrapper carrying the owner identity. Preserve the own-mount exclusion
+    -- even if the inner Wolf body has no Owner attribute.
+    if U.explicitWolfName(model.Name) then
+        local wrapper=model.Parent
+        for _=1,3 do
+            if not wrapper or not wrapper:IsA("Model") then break end
+            local name=wrapper.Name:lower()
+            if not (name:find("wolf",1,true) or name:find("mount",1,true)
+                or name:find("pet",1,true)) then break end
+            for _,key in ipairs({"OwnerUserId","OwnerId","UserId","PlayerUserId"}) do
+                if tonumber(wrapper:GetAttribute(key))==uid then return true end
+                local marker=wrapper:FindFirstChild(key)
+                if marker and (marker:IsA("StringValue") or marker:IsA("IntValue")
+                    or marker:IsA("NumberValue"))
+                    and tonumber(marker.Value)==uid then return true end
+            end
+            for _,key in ipairs({"Owner","OwnerName","PlayerName"}) do
+                local v=wrapper:GetAttribute(key)
+                if type(v)=="string" and v:lower()==uname then return true end
+            end
+            wrapper=wrapper.Parent
+        end
+    end
     local localHum=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
     if not localHum then return false end
     local t=now()
