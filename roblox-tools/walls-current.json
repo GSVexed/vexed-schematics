@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.44-rc45",
-  "commit": "a3453d74946f3fe5945ec92f3f20fc6d44dd1c64",
-  "path": "roblox-tools/walls-hub-v5.0.44-rc45.lua",
-  "bytes": 544733,
+  "version": "5.0.45-rc46",
+  "commit": "e65a1babcc68403ee46758a4a6df43ec6f8d1dd1",
+  "path": "roblox-tools/walls-hub-v5.0.45-rc46.lua",
+  "bytes": 549729,
   "publishedOn": "2026-12-15",
-  "purpose": "RC45 missing zombie/wolf ESP: classify physical wolves before Species/rig fully streams, detect nested animal humanoids/bodies, requeue late Body/Muzzle/Snout changes, bounded retries on early unclassified/marker misses, larger hollow backup indicators, owned-wolf exclusions. Full Luau and 6000 cross-feature tests passed; RC44 rollback retained. Live gameplay/replication coverage not yet validated."
+  "purpose": "RC46 live-forensic fix: stale AnimalEvent death records on recycled/dormant zombie AnimalIds caused invisible mobs and missing aim targets. Instance-scoped death binding, initial Alive=false guard, animated scenery filtering, close-lane retry throttle, melee/ballistic aim HUD isolation, camera/freecam recovery. RC45 first rollback. Full Luau compiler, 6000 cross-feature and 6000 lifecycle/scenery cases passed; live RC46 game testing pending."
 }
