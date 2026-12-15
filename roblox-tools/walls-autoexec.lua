@@ -88,6 +88,53 @@ end
 local ran,result=pcall(chunk)
 state.loading=false
 if ran and healthy(result) then
+    -- RC45 hotfix: only show our aiming indicators during an active
+    -- ballistic bow/spear aim. Never keep a floating aim circle with axes,
+    -- consumables, firearms, or when RMB is released.
+    -- This modifies only the hub's UI; it does not touch combat or input.
+    local function installProjectileOverlayGuard(h)
+        local ok,reason=pcall(function()
+            local rs=game:GetService("RunService")
+            local input=game:GetService("UserInputService")
+            local players=game:GetService("Players")
+            local binding="VexedWallsProjectileOverlayPolicy"
+            pcall(function() rs:UnbindFromRenderStep(binding) end)
+            rs:BindToRenderStep(binding,Enum.RenderPriority.Last.Value+20,function()
+                if h.active~=true then
+                    pcall(function() rs:UnbindFromRenderStep(binding) end)
+                    return
+                end
+                local gui=h.aimGui
+                if not gui or not gui.Parent then return end
+                local hud=h.aimHud or gui:FindFirstChild("AimStatusHUD")
+                local point=gui:FindFirstChild("PredictedAimPoint")
+                local d=h.aimDiagnostics or {}
+                local kind=tostring(d.weaponKind or ""):lower()
+                local weapon=tostring(d.weapon or ""):lower()
+                local projectile=d.projectile==true
+                    and not d.firearm
+                    and (kind:find("bow",1,true) or kind:find("spear",1,true)
+                        or kind:find("crossbow",1,true) or kind:find("javelin",1,true))
+                local char=players.LocalPlayer and players.LocalPlayer.Character
+                local tool=char and char:FindFirstChildOfClass("Tool")
+                local toolName=tool and tool.Name:lower() or ""
+                local melee=toolName:find("axe",1,true)
+                    or toolName:find("hammer",1,true)
+                    or toolName:find("pickaxe",1,true)
+                    or toolName:find("sword",1,true)
+                    or toolName:find("hatchet",1,true)
+                local valid=projectile and not melee
+                    and not weapon:find("axe",1,true)
+                    and input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+                if not valid then
+                    if hud then hud.Visible=false end
+                    if point then point.Visible=false end
+                end
+            end)
+        end)
+        if not ok then warn("[Walls Overlay] UI visibility guard: "..tostring(reason)) end
+    end
+    installProjectileOverlayGuard(result)
     state.hub=result
     state.release=tostring(result.version)
     state.loadedAt=os.clock()
