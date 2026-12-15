@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.42-rc43",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.42-rc43.lua",
+  "output_bytes": 522419,
+  "output_git_blob_sha1": "c5e21341fd4b236bd09e69c3dc8642a9b51a657e",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 42180
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 17471
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 155620
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 91667
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 37122
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 63735
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 21405
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 58759
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 34460
+    }
+  ],
+  "purpose": "Correct AND-versus-OR threat ESP coverage and false missing-marker spam; prevent ring-covered actors from repeated reconciliation; isolate recovery errors. Replace full-list world visual sort with near-first bounded planning and fair far-sector rotation, expose native scheduler and CPU counters. All nine modules retained, RC42 rollback. Full source and offline performance/regression gates required; live gameplay not yet verified."
+}
