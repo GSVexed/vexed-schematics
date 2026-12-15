@@ -1,4 +1,4 @@
--- Vexed Walls Hub autoexec (dynamic main plus immutable RC45 stale-cache recovery).
+-- Vexed Walls Hub autoexec (verified RC46 preferred, RC45 safe rollback, immutable cache recovery).
 -- Run in Potassium autoexec; only acts in Walls universe 10771328092.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
@@ -16,9 +16,10 @@ end
 -- Keep autoexec deduplication separate from the stable loader's boot report.
 -- The stable loader replaces VEXED_WALLS_BOOT while it starts.
 local previous=env.VEXED_WALLS_AUTOEXEC_BOOT
-if healthy(env.VEXED_WALLS_HUB) then return env.VEXED_WALLS_HUB end
+if healthy(env.VEXED_WALLS_HUB) and tostring(env.VEXED_WALLS_HUB.version)=="5.0.45-rc46" then return env.VEXED_WALLS_HUB end
 if type(previous)=="table" and previous.job==game.JobId then
-    if previous.dynamicBoot==true and healthy(previous.hub) then
+    if previous.dynamicBoot==true and healthy(previous.hub)
+        and tostring(previous.hub.version)=="5.0.45-rc46" then
         return previous.hub
     end
     if previous.loading and type(previous.startedAt)=="number"
@@ -33,17 +34,17 @@ env.VEXED_WALLS_AUTOEXEC_BOOT=state
 
 -- raw.githubusercontent.com/main has previously served old releases for
 -- minutes after GitHub's repository API had advanced. Cache busting alone
--- cannot fix that: reject any loader older than the pinned verified RC45.
+-- cannot fix that: reject any loader older than the pinned verified RC46.
 -- Future valid main releases remain preferred whenever they propagate.
 local pinnedUrl="https://raw.githubusercontent.com/GSVexed/vexed-schematics/"
-    .."b8977973cbcf8c0225354e390d12ef887120e769/roblox-tools/walls-hub.lua"
+    .."3150e41d1612fe0cdf831962a3d3934e9393b2a2/roblox-tools/walls-hub.lua"
 local function versionRank(version)
     if type(version)~="string" then return -1 end
     local a,b,c,d=version:match("^(%d+)%.(%d+)%.(%d+)%-rc(%d+)$")
     if not a then return -1 end
     return (((tonumber(a)*1000+tonumber(b))*1000+tonumber(c))*1000+tonumber(d))
 end
-local minimumRank=versionRank("5.0.44-rc45")
+local minimumRank=versionRank("5.0.45-rc46")
 local function goodLoader(candidate)
     if type(candidate)~="string" or #candidate<5000 or #candidate>=80000
         or not candidate:find("local releases={",1,true)
@@ -52,7 +53,7 @@ local function goodLoader(candidate)
     return versionRank(first)>=minimumRank,first
 end
 local body,err,loaderSource
-for index,item in ipairs({{url,"main"},{pinnedUrl,"pinned-rc45"}}) do
+for index,item in ipairs({{url,"main"},{pinnedUrl,"pinned-rc46"}}) do
     for attempt=1,(index==1 and 2 or 3) do
         local ok,result=pcall(function() return game:HttpGet(item[1]) end)
         local valid,foundVersion=false,nil
@@ -68,8 +69,8 @@ for index,item in ipairs({{url,"main"},{pinnedUrl,"pinned-rc45"}}) do
     if body then break end
 end
 state.loaderSource=loaderSource
-if loaderSource=="pinned-rc45" then
-    warn("[Walls Hub Autoexec] Stale main loader bypassed; using verified RC45")
+if loaderSource=="pinned-rc46" then
+    warn("[Walls Hub Autoexec] Stale main loader bypassed; using verified RC46")
 end
 if not body then
     state.loading=false
@@ -88,7 +89,7 @@ end
 local ran,result=pcall(chunk)
 state.loading=false
 if ran and healthy(result) then
-    -- RC45 hotfix: only show our aiming indicators during an active
+    -- RC46 retained hotfix: only show our aiming indicators during an active
     -- ballistic bow/spear aim. Never keep a floating aim circle with axes,
     -- consumables, firearms, or when RMB is released.
     -- This modifies only the hub's UI; it does not touch combat or input.
@@ -136,7 +137,7 @@ if ran and healthy(result) then
     end
     installProjectileOverlayGuard(result)
 
-    -- RC45 freecam handoff hotfix: Roblox owns ordinary avatar visibility,
+    -- RC46 retained freecam handoff guard: Roblox owns ordinary avatar visibility,
     -- but an entry-time transparency snapshot can briefly override its
     -- current first-person/third-person state when freecam exits.
     -- Reconcile only the local head and near-head accessories after exit;
