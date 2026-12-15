@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (RC39 cover-prefire and strafe polish; RC38/RC37/RC36/RC35/RC31 rollback).
+-- Vexed Walls Hub stable loader (RC40 aim-intent protection; RC39/RC38/RC37/RC36/RC35/RC31 rollback).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="5.0.39-rc40",commit="662c7722bfa9a07923d5b03736e7daca86d4c370",path="roblox-tools/walls-hub-v5.0.39-rc40.lua",bytes=489405,markers={"local VERSION = \"5.0.39-rc40\"","Vexed Walls Hub 5.0.39-rc40","function U.firearmIntentRadius(","function U.shouldSwitchFirearmTarget(","local function humanScreenPixels(model)","diag.coverLockReleased=true","and pixels<=coveredIntentRadius","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.38-rc39",commit="de8cf90fd81af57beb052750f3de3b234f8110dd",path="roblox-tools/walls-hub-v5.0.38-rc39.lua",bytes=486540,markers={"local VERSION = \"5.0.38-rc39\"","Vexed Walls Hub 5.0.38-rc39","local function focusedFirearmPlayer()","diag.coverTarget=best.category==\"EnemyPlayer\" and not best.visible","hub.aimDiagnostics.coverShotBlocked=covered","local trackingGain=math.clamp(responseBoost,1,1.24)","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.37-rc38",commit="e4fff33e11d00d9559214ff551207ef0ca0bdb58",path="roblox-tools/walls-hub-v5.0.37-rc38.lua",bytes=483780,markers={"local VERSION = \"5.0.37-rc38\"","Vexed Walls Hub 5.0.37-rc38","local function scopedFocusedPlayer()","diag.scopedPlayerOverride=true","maxDistance=math.max(maxDistance,5000)","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.36-rc37",commit="b75ca7f27771a1cc3c55d2f566873a6967b71536",path="roblox-tools/walls-hub-v5.0.36-rc37.lua",bytes=479933,markers={"local VERSION = \"5.0.36-rc37\"","Vexed Walls Hub 5.0.36-rc37","do -- isolated ESP scope","end -- ESP scope","local queueUrgentCombat","local watchActorValue","function hub:debugNearbyThreatGaps(radius)","U.actorValueConnections=actorValueConnections","self.health.rc37LateNpcValueWatcher=","function U.isGunVisualContext(profile)","and not gunContext","U.settingsBackupPath=","self.health.rc37AimReliabilityAudit=","self.health.playerSafetyHollowRing=true","self.health.corpseAimGuard=true","self.health.nativeCharacterCollisions=true","cfg.settingsRevision=28"},health=true},
@@ -92,7 +93,7 @@ do
     and type(c)=="string" and #c==40 and not c:find("[^0-9a-f]")
     and type(p)=="string" and p=="roblox-tools/walls-hub-v"..v..".lua"
     and type(b)=="number" and b>=250000 and b<=850000 and b%1==0
-    and v=="5.0.38-rc39" -- pinned manifest cannot re-enable retired/collision editions
+    and v=="5.0.39-rc40" -- pinned manifest cannot re-enable retired/collision editions
    if valid then
     if releases[1].version~=v then
      table.insert(releases,1,{version=v,commit=c,path=p,bytes=b,
@@ -164,7 +165,7 @@ local lastErr
 for index,spec in ipairs(releases) do
  -- Previously published builds remain in this file for audit/rollback history.
  -- Do not automatically execute them: some had now-retired collision changes.
- if spec.version~="5.0.38-rc39" and spec.version~="5.0.37-rc38" and spec.version~="5.0.36-rc37" and spec.version~="5.0.35-rc36" and spec.version~="5.0.34-rc35" and spec.version~="5.0.30-rc31" then continue end
+ if spec.version~="5.0.39-rc40" and spec.version~="5.0.38-rc39" and spec.version~="5.0.37-rc38" and spec.version~="5.0.36-rc37" and spec.version~="5.0.35-rc36" and spec.version~="5.0.34-rc35" and spec.version~="5.0.30-rc31" then continue end
  local result,err=run(spec)
  boot.attempted[#boot.attempted+1]=spec.version
  if result then

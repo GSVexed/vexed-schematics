@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.38-rc39",
-  "commit": "de8cf90fd81af57beb052750f3de3b234f8110dd",
-  "path": "roblox-tools/walls-hub-v5.0.38-rc39.lua",
-  "bytes": 486540,
+  "version": "5.0.39-rc40",
+  "commit": "662c7722bfa9a07923d5b03736e7daca86d4c370",
+  "path": "roblox-tools/walls-hub-v5.0.39-rc40.lua",
+  "bytes": 489405,
   "publishedOn": "2026-12-15",
-  "purpose": "RC39 tested cover-prefire and strafing focus: tight player reticle intent behind obstacles can supersede a wildlife lock, covered targets are not reported as clear hits, head-bounded fast strafe reversal follow and scoped servo tuning; retains RC38/RC37/RC36/RC35/RC31 rollback. No shot remote modification; live hit accuracy not yet verified."
+  "purpose": "RC40: explicit crosshair-intent player switching with hysteresis; prefire through cover requires a tightly centred real enemy; release covered-player tracking when the reticle moves away; sniper zoom reacquire is time-bounded. Maintains existing firearm tracking/shot mechanics and RC39/RC38/RC37/RC36/RC35/RC31 rollback. In-game confirmation still required."
 }
