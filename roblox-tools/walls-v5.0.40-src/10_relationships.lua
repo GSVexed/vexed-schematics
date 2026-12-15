@@ -1,0 +1,328 @@
+-- ---------- relationship / faction safety ----------
+local function relationValue(player)
+    if not player then return nil end
+    for _,name in ipairs(CONST.relationAttrs) do
+        local value = player:GetAttribute(name)
+        if value ~= nil and value ~= "" and value ~= 0 then return name, tostring(value) end
+    end
+    local character = player.Character
+    if character then
+        for _,name in ipairs(CONST.relationAttrs) do
+            local value = character:GetAttribute(name)
+            if value ~= nil and value ~= "" and value ~= 0 then return name, tostring(value) end
+        end
+    end
+end
+-- Walls exposes FactionAllies and FactionId; accept exact game IDs only.
+-- Cached parsing avoids JSON work inside per-frame target filtering.
+function U.explicitFactionAlly(player)
+    if not player then return false end
+    local theirId=player:GetAttribute("FactionId")
+    if theirId==nil and player.Character then
+        theirId=player.Character:GetAttribute("FactionId")
+    end
+    if theirId==nil then return false end
+    local raw=LocalPlayer:GetAttribute("FactionAllies")
+    if type(raw)~="string" or raw=="" then return false end
+    local cache=hub.runtime.explicitAlliesCache
+    if not cache or cache.raw~=raw then
+        local ids={[raw]=true}
+        local ok,decoded=pcall(function() return HttpService:JSONDecode(raw) end)
+        if ok and type(decoded)=="table" then
+            for key,item in pairs(decoded) do
+                if type(item)=="string" or type(item)=="number" then
+                    ids[tostring(item)]=true
+                elseif item==true then
+                    ids[tostring(key)]=true
+                end
+            end
+        end
+        for token in raw:gmatch("[^,%s;|]+") do
+            local cleaned=token:gsub('^[%[{}"]+',""):gsub('[%]{}"]+$',"")
+            if cleaned~="" then ids[cleaned]=true end
+        end
+        cache={raw=raw,ids=ids}
+        hub.runtime.explicitAlliesCache=cache
+    end
+    return cache.ids[tostring(theirId)]==true
+end
+
+local function isFriendly(player)
+    if not player or player == LocalPlayer then return true end
+    if hub.factionMates[player.UserId] or hub.factionGuiMates[player.UserId]
+        or U.explicitFactionAlly(player) then return true end
+    if LocalPlayer.Team and player.Team and not LocalPlayer.Neutral and not player.Neutral and LocalPlayer.Team == player.Team then return true end
+    local lk,lv = relationValue(LocalPlayer)
+    local pk,pv = relationValue(player)
+    if lk and pk and lk == pk and lv == pv then return true end
+    return false
+end
+hub.isFriendly = isFriendly
+
+local function absorbFactionValue(value, hint, depth)
+    depth = depth or 0
+    if depth > 5 then return end
+    if typeof(value) == "Instance" and value:IsA("Player") then
+        hub.factionMates[value.UserId] = true
+        return
+    end
+    if type(value) == "number" and type(hint) == "string" then
+        local h = hint:lower()
+        if h:find("userid",1,true) or h:find("playerid",1,true) or h:find("member",1,true) or h:find("mate",1,true) or h:find("player",1,true) then
+            hub.factionMates[value] = true
+        end
+        return
+    end
+    if type(value) ~= "table" then return end
+    for k,v in pairs(value) do
+        local ks = tostring(k)
+        local low = ks:lower()
+        if low:find("member",1,true) or low:find("mate",1,true) or low:find("player",1,true) or low:find("faction",1,true) then
+            absorbFactionValue(v, ks, depth+1)
+        elseif depth < 2 then
+            absorbFactionValue(v, hint, depth+1)
+        end
+    end
+end
+
+local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+if not Remotes then
+    for _,d in ipairs(ReplicatedStorage:GetDescendants()) do
+        if d:IsA("Folder") and d.Name == "Remotes" then Remotes = d break end
+    end
+end
+hub.capability.shootRemote = Remotes and Remotes:FindFirstChild("Shoot") ~= nil
+local FactionSyncRemote = Remotes and Remotes:FindFirstChild("FactionSync")
+local MapMatesRemote = Remotes and Remotes:FindFirstChild("MapMates")
+local AnimalEventRemote = Remotes and Remotes:FindFirstChild("AnimalEvent")
+local VipMountRemote = Remotes and Remotes:FindFirstChild("VipMount")
+hub.capability.vipMount = VipMountRemote ~= nil and VipMountRemote:IsA("RemoteFunction")
+
+-- Observe the game's wolf button without invoking the summon remote.
+-- All server summon requests belong to Walls' own native WolfPaw handler.
+local mountState={cachedWolfPaw=nil,nextWolfPawScanAt=0}
+hub.mountState=mountState
+
+local function findWolfPaw()
+    if mountState.cachedWolfPaw and mountState.cachedWolfPaw.Parent then return mountState.cachedWolfPaw end
+    local t=now()
+    if t<mountState.nextWolfPawScanAt then return nil end
+    mountState.nextWolfPawScanAt=t+1.25
+    local pg=LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    for _,obj in ipairs(pg:GetDescendants()) do
+        if obj:IsA("GuiButton") and obj.Name=="WolfPaw" then
+            mountState.cachedWolfPaw=obj
+            return obj
+        end
+    end
+    return nil
+end
+
+local function passiveWolfMountStatus()
+    local paw=findWolfPaw()
+    if paw then
+        return paw.Visible and "GAME PAW VISIBLE" or "GAME PAW HIDDEN"
+    end
+    return "GAME PAW NOT FOUND"
+end
+hub.passiveWolfMountStatus=passiveWolfMountStatus
+
+-- Passive only: Walls tells the client which streamed wildlife IDs/species exist.
+-- This lets numeric zombie models be identified without firing or mutating remotes.
+function hub.queueWildlifeRefresh(key,ttl)
+    key=tostring(key)
+    local t=now()
+    local record=hub.pendingWildlifeIds[key]
+    if type(record)~="table" then record={attempts=0,nextCheck=t} end
+    record.expires=math.max(tonumber(record.expires) or 0,t+math.max(tonumber(ttl) or 2,0.5))
+    hub.pendingWildlifeIds[key]=record
+end
+local function absorbAnimalEvent(value,depth)
+    if type(value)~="table" or (depth or 0)>3 then return end
+    local id=value.id or value.Id or value.entityId or value.EntityId or value.animalId or value.AnimalId
+    local species=value.species or value.Species or value.animal or value.Animal or value.mob or value.Mob
+    local kind=tostring(value.kind or value.Kind or value.event or value.Event or value.action or value.Action or ""):lower()
+    if id~=nil then
+        local key=tostring(id)
+        local terminal=kind=="death" or kind=="dead" or kind=="died" or kind=="kill" or kind=="killed"
+            or kind=="despawn" or kind=="remove" or kind=="removed"
+            or value.dead==true or value.Dead==true or value.isDead==true or value.IsDead==true
+            or value.alive==false or value.Alive==false or value.isAlive==false or value.IsAlive==false
+        local revived=kind=="spawn" or kind=="spawned" or kind=="create" or kind=="created"
+            or kind=="add" or kind=="added" or kind=="respawn" or kind=="respawned"
+            or value.alive==true or value.Alive==true or value.isAlive==true or value.IsAlive==true
+        if terminal then
+            hub.wildlifeDeadById[key]=true
+            if kind=="despawn" or kind=="remove" or kind=="removed" then
+                hub.wildlifeSpeciesById[key]=nil
+                hub.pendingWildlifeIds[key]=nil
+            else
+                hub.queueWildlifeRefresh(key,1.5)
+            end
+        elseif revived then
+            hub.wildlifeDeadById[key]=nil
+            hub.queueWildlifeRefresh(key,6)
+            if type(species)=="string" and species~="" then hub.wildlifeSpeciesById[key]=species:lower() end
+        elseif type(species)=="string" and species~="" then
+            hub.wildlifeSpeciesById[key]=species:lower()
+            hub.queueWildlifeRefresh(key,6)
+        end
+    end
+    for _,child in pairs(value) do
+        if type(child)=="table" then absorbAnimalEvent(child,(depth or 0)+1) end
+    end
+end
+if AnimalEventRemote and AnimalEventRemote:IsA("RemoteEvent") then
+    connect(AnimalEventRemote.OnClientEvent,function(...)
+        local args=table.pack(...)
+        for i=1,args.n do absorbAnimalEvent(args[i],0) end
+    end)
+end
+for _,remote in ipairs({FactionSyncRemote, MapMatesRemote}) do
+    if remote and remote:IsA("RemoteEvent") then
+        connect(remote.OnClientEvent, function(...)
+            local args = table.pack(...)
+            for i=1,args.n do absorbFactionValue(args[i], remote.Name, 0) end
+            hub.factionMates[LocalPlayer.UserId] = true
+        end)
+    end
+end
+
+-- The capture did not include a live FactionSync/MapMates payload.  Walls does,
+-- however, keep a FactionScreen in PlayerGui.  Treat exact player-name labels
+-- inside faction/member UI as a second, deliberately conservative source of
+-- friendly evidence.  False positives here only make silent aim refuse a PvP
+-- target; they never make it attack somebody.
+local function factionUiContext(guiObject)
+    local node = guiObject
+    local sawFaction = false
+    local sawMemberList = false
+    for _=1,7 do
+        if not node or node == LocalPlayer.PlayerGui then break end
+        local low = node.Name:lower()
+        if low:find("faction",1,true) or low:find("clan",1,true) or low:find("tribe",1,true) then sawFaction = true end
+        if low:find("member",1,true) or low:find("roster",1,true) or low:find("mate",1,true)
+            or low:find("party",1,true) or low:find("squad",1,true) or low:find("list",1,true) then
+            sawMemberList = true
+        end
+        node = node.Parent
+    end
+    return sawFaction and sawMemberList
+end
+local function refreshFactionGuiMates()
+    table.clear(hub.factionGuiMates)
+    hub.runtime.factionGuiDirty=false
+    hub.runtime.factionGuiLastScanAt=now()
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return end
+    local byText = {}
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            byText[player.Name:lower()] = player
+            local display = tostring(player.DisplayName or ""):lower()
+            if display ~= "" and display ~= player.Name:lower() then byText[display] = player end
+        end
+    end
+    for _,obj in ipairs(pg:GetDescendants()) do
+        if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and factionUiContext(obj) then
+            local text = tostring(obj.Text or ""):gsub("^%s+",""):gsub("%s+$",""):lower()
+            local player = byText[text]
+            if player then hub.factionGuiMates[player.UserId] = true end
+        end
+    end
+end
+hub.refreshFactionGuiMates = refreshFactionGuiMates
+local factionPlayerGui=LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:FindFirstChild("PlayerGui")
+local function markFactionGuiDirty(obj)
+    if not obj or obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("GuiButton") then
+        hub.runtime.factionGuiDirty=true
+    end
+end
+refreshFactionGuiMates()
+connect(Players.PlayerAdded, function()
+    hub.runtime.factionGuiDirty=true
+end)
+connect(Players.PlayerRemoving, function(player)
+    hub.factionMates[player.UserId] = nil
+    hub.factionGuiMates[player.UserId] = nil
+    hub.runtime.factionGuiDirty=true
+end)
+if factionPlayerGui then
+    connect(factionPlayerGui.DescendantAdded,markFactionGuiDirty)
+    connect(factionPlayerGui.DescendantRemoving,markFactionGuiDirty)
+end
+task.spawn(function()
+    while hub.active do
+        task.wait(1)
+        if not hub.active then break end
+        local t=now()
+        if hub.runtime.factionGuiDirty or t-(hub.runtime.factionGuiLastScanAt or 0)>=12 then
+            pcall(refreshFactionGuiMates)
+        end
+    end
+end)
+
+-- Faction and team membership can change mid-session. Invalidate target
+-- discovery immediately rather than leaving an obsolete ally in a cached
+-- candidate list. Every per-player connection is released on PlayerRemoving
+-- and on the hub's own unload.
+hub.runtime.factionAttrConnections=setmetatable({}, {__mode="k"})
+local function invalidateFactionTargets(key)
+    if not hub.active then return end
+    local changed=tostring(key or ""):lower()
+    if changed=="factionallies" or changed=="factionid" or changed=="faction"
+        or changed=="squadid" or changed=="partyid" or changed=="clanid"
+        or changed=="tribeid" or changed=="team" or changed=="neutral" then
+        hub.runtime.factionGuiDirty=true
+        if hub.runtime.targetDiscoveryCache then
+            hub.runtime.targetDiscoveryCache.expires=0
+        end
+        hub.runtime.factionIdentityChanges=(hub.runtime.factionIdentityChanges or 0)+1
+    end
+end
+local function watchFactionPlayer(player)
+    if hub.runtime.factionAttrConnections[player] then return end
+    local watchers={}
+    watchers[#watchers+1]=player.AttributeChanged:Connect(invalidateFactionTargets)
+    watchers[#watchers+1]=player:GetPropertyChangedSignal("Team"):Connect(function()
+        invalidateFactionTargets("Team")
+    end)
+    watchers[#watchers+1]=player:GetPropertyChangedSignal("Neutral"):Connect(function()
+        invalidateFactionTargets("Neutral")
+    end)
+    hub.runtime.factionAttrConnections[player]=watchers
+end
+for _,player in ipairs(Players:GetPlayers()) do watchFactionPlayer(player) end
+connect(Players.PlayerAdded,watchFactionPlayer)
+connect(Players.PlayerRemoving,function(player)
+    local watchers=hub.runtime.factionAttrConnections[player]
+    if watchers then
+        for _,watcher in ipairs(watchers) do
+            pcall(function() watcher:Disconnect() end)
+        end
+        hub.runtime.factionAttrConnections[player]=nil
+    end
+end)
+function hub:debugFactionRelations()
+    local report={version=VERSION,identityChanges=hub.runtime.factionIdentityChanges or 0,
+        players={}}
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player~=LocalPlayer then
+            local theirs=player:GetAttribute("FactionId")
+            local ally=U.explicitFactionAlly(player)
+            report.players[#report.players+1]={
+                name=player.Name,friendly=isFriendly(player),
+                faction=tostring(theirs or "?"),
+                explicitAlly=ally,remoteMate=hub.factionMates[player.UserId]==true,
+                guiMate=hub.factionGuiMates[player.UserId]==true,
+                sameTeam=LocalPlayer.Team~=nil and player.Team==LocalPlayer.Team,
+            }
+        end
+        if #report.players>=25 then break end
+    end
+    return report
+end
+
+-- F6 is intentionally left unbound; only the native WolfPaw button summons.
+
