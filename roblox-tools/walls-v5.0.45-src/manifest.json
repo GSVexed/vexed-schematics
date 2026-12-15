@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.45-rc46",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.45-rc46.lua",
+  "output_bytes": 549729,
+  "output_git_blob_sha1": "2beec9fe54b9af651bfc528741bd46a3cac322a0",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 42307
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 20524
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 159374
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 95343
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 52392
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 63894
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 21849
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 59099
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 34947
+    }
+  ],
+  "policy": "RC46 forensic live fix for zombies with stale AnimalEvent ID death records (missing ESP and aim), animation-only building noise, bounded urgent retry, melee HUD and freecam handoff. RC45 remains rollback until candidate passes tests. Live verification outstanding."
+}
