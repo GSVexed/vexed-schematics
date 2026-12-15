@@ -1,4 +1,4 @@
--- Vexed Walls Hub stable autoexec (dynamic, version-independent).
+-- Vexed Walls Hub autoexec (dynamic main plus immutable RC38 stale-cache recovery).
 -- Run in Potassium autoexec; only acts in Walls universe 10771328092.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
@@ -31,17 +31,44 @@ local state={job=game.JobId,dynamicBoot=true,startedAt=os.clock(),
     loading=true,release=nil,hub=nil,lastError=nil}
 env.VEXED_WALLS_AUTOEXEC_BOOT=state
 
-local body,err
-for attempt=1,3 do
-    local ok,result=pcall(function() return game:HttpGet(url) end)
-    if ok and type(result)=="string" and #result>=5000 and #result<80000
-        and result:find("local releases={",1,true)
-        and result:find("10771328092",1,true) then
-        body=result
-        break
+-- raw.githubusercontent.com/main has previously served old releases for
+-- minutes after GitHub's repository API had advanced. Cache busting alone
+-- cannot fix that: reject any loader older than the pinned verified RC38.
+-- Future valid main releases remain preferred whenever they propagate.
+local pinnedUrl="https://raw.githubusercontent.com/GSVexed/vexed-schematics/"
+    .."604fb68f18cd0fcf69024ab257a38ea630a14cb1/roblox-tools/walls-hub.lua"
+local function versionRank(version)
+    if type(version)~="string" then return -1 end
+    local a,b,c,d=version:match("^(%d+)%.(%d+)%.(%d+)%-rc(%d+)$")
+    if not a then return -1 end
+    return (((tonumber(a)*1000+tonumber(b))*1000+tonumber(c))*1000+tonumber(d))
+end
+local minimumRank=versionRank("5.0.37-rc38")
+local function goodLoader(candidate)
+    if type(candidate)~="string" or #candidate<5000 or #candidate>=80000
+        or not candidate:find("local releases={",1,true)
+        or not candidate:find("10771328092",1,true) then return false,nil end
+    local first=candidate:match('local releases=%{%s*%{version="([^"]+)"')
+    return versionRank(first)>=minimumRank,first
+end
+local body,err,loaderSource
+for index,item in ipairs({{url,"main"},{pinnedUrl,"pinned-rc38"}}) do
+    for attempt=1,(index==1 and 2 or 3) do
+        local ok,result=pcall(function() return game:HttpGet(item[1]) end)
+        local valid,foundVersion=ok and goodLoader(result) or false,nil
+        if valid then
+            body=result
+            loaderSource=item[2]
+            break
+        end
+        err=ok and ("outdated/invalid "..tostring(foundVersion)) or tostring(result)
+        if attempt<(index==1 and 2 or 3) then task.wait(attempt*0.2) end
     end
-    err=tostring(result)
-    if attempt<3 then task.wait(attempt*0.2) end
+    if body then break end
+end
+state.loaderSource=loaderSource
+if loaderSource=="pinned-rc38" then
+    warn("[Walls Hub Autoexec] Stale main loader bypassed; using verified RC38")
 end
 if not body then
     state.loading=false
