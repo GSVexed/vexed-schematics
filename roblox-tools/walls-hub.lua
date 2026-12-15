@@ -13,29 +13,26 @@ local function __wallsJoinSafeStart()
 
  local __players=game:GetService("Players")
  local __player=__players.LocalPlayer
- local __playerDeadline=os.clock()+20
+ local __playerDeadline=os.clock()+8
  while not __player and os.clock()<__playerDeadline do
-  task.wait(0.25)
+  task.wait(0.1)
   __player=__players.LocalPlayer
  end
  if not __player then error("LocalPlayer unavailable after game load") end
 
- -- IsLoaded() can become true while Walls is still constructing the playable
- -- client. Wait in the background for a stable camera/UI/character, but never
- -- block the game if character replication is slow.
- local __readyDeadline=os.clock()+20
- local __readyPasses=0
- while os.clock()<__readyDeadline and __readyPasses<3 do
-  local __ready=workspace.CurrentCamera~=nil
-   and __player:FindFirstChildOfClass("PlayerGui")~=nil
-   and __player.Character~=nil
-  __readyPasses=__ready and (__readyPasses+1) or 0
-  task.wait(0.15)
+ -- Do not wait for Character: Walls can legitimately keep it nil while its
+ -- loading screen/sector handoff is still active. We only need a usable client
+ -- context before starting the hub, and we cap this wait so startup cannot hang.
+ local __readyDeadline=os.clock()+5
+ while os.clock()<__readyDeadline do
+  if workspace.CurrentCamera~=nil
+      and __player:FindFirstChildOfClass("PlayerGui")~=nil then break end
+  task.wait(0.1)
  end
 
- -- Quiet window: let terrain, character and Walls' own startup finish before
- -- compiling the large hub chunk.
- task.wait(3)
+ -- Small quiet window prevents competing with the first post-load frame while
+ -- keeping the hub visibly quick to appear.
+ task.wait(0.8)
 local releases={
  {version="5.0.47-rc48",commit="18a5247242f6e9060e597bb2eedd1fa191df4395",path="roblox-tools/walls-hub-v5.0.47-rc48.lua",bytes=560733,markers={"local VERSION = \"5.0.47-rc48\"","Vexed Walls Hub 5.0.47-rc48","function U.confirmOwnMountEvidence(","function U.knownOwnMount(","function U.worldVisualCategoryEnabled(","function U.wildlifeDeathTargetsModel(","return nil,\"own-mount\"","self.health.rc48LocalRiddenWolfExclusion==true","cfg.settingsRevision=28"},health=true},
  {version="5.0.45-rc46",commit="e65a1babcc68403ee46758a4a6df43ec6f8d1dd1",path="roblox-tools/walls-hub-v5.0.45-rc46.lua",bytes=549729,markers={"local VERSION = \"5.0.45-rc46\"","Vexed Walls Hub 5.0.45-rc46","function U.wildlifeEventTerminal(","function U.wildlifeDeathTargetsModel(","function hub:debugWildlifeEventLifecycle()","local function plausibleImmediateThreat(model)","local projectileHUD=diag.projectile==true","self.health.rc46ModelScopedAnimalDeaths=","cfg.settingsRevision=28"},health=true},
