@@ -9275,7 +9275,8 @@ do
             or key:find("swamp",1,true) or key:find("bog",1,true) then
             return "WETLANDS",true
         end
-        if key:find("frost",1,true) or key:find("snow",1,true)
+        if key:find("frost",1,true) or key:find("frozen",1,true)
+            or key:find("snow",1,true) or key:find("glacier",1,true)
             or key:find("winter",1,true) then return "HIGHLANDS",true end
         if key:find("desert",1,true) or key:find("dryland",1,true)
             or key:find("arid",1,true) or key:find("dune",1,true) then

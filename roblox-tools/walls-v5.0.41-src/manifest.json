@@ -3,8 +3,8 @@
   "version": "5.0.41-rc42",
   "gameId": 10771328092,
   "source": "roblox-tools/walls-hub-v5.0.41-rc42.lua",
-  "output_bytes": 519489,
-  "output_git_blob_sha1": "9db986d6a63d3b506010b4e22a3de01dc7cc3b2f",
+  "output_bytes": 519560,
+  "output_git_blob_sha1": "18b0539cff6cb6421f21a6472afd52d879e66d07",
   "parts": [
     {
       "name": "00_bootstrap_settings.lua",
@@ -36,7 +36,7 @@
     },
     {
       "name": "70_ui_sector_compass_and_keybinds.lua",
-      "bytes": 58688
+      "bytes": 58759
     },
     {
       "name": "80_health_and_cleanup.lua",
