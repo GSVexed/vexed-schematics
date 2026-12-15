@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.37-rc38",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.37-rc38.lua",
+  "output_bytes": 483780,
+  "output_git_blob_sha1": "85fe25d40d74178b3317d2ae65f88913f607f1e0",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 40431
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 14458
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 146886
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 81180
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36628
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 59823
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19290
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 59163
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 25921
+    }
+  ],
+  "policy": "Scoped firearm player acquisition: retain normal animal targeting unless opposing human character is under the reticle; extended 5000-stud player-only scoped range; safe LoS and faction validation; camera-only no shot remotes. RC37 unchanged as rollback."
+}
