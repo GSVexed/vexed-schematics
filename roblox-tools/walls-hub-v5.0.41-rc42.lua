@@ -9000,17 +9000,47 @@ RunService:BindToRenderStep(CAMERA_RENDER_ACTION,Enum.RenderPriority.Last.Value+
     end
 
     local aimStartedAt=now()
-    local aiming,weapon=activeAimContext()
+    -- A bad streaming actor or input state must not poison RenderStep and
+    -- silently remove control for the rest of the match. Pause assistance
+    -- briefly on exceptional failure; ordinary mouse aiming remains native.
+    local paused=now()<(hub.runtime.aimExceptionPauseUntil or 0)
+    local aiming,weapon=false,nil
+    if not paused then
+        local ok,active,equipped=U.safeSubsystemCall("aimContext",activeAimContext)
+        if ok then
+            aiming=active==true
+            weapon=equipped
+        else
+            hub.runtime.aimExceptionPauseUntil=now()+0.75
+            hub.aimDiagnostics.reason="AIM CONTEXT ERROR"
+        end
+    end
     local diagMode=hub.aimDiagnostics
-    hub.recordInteractionMode(U.resolveInteractionMode(
+    local okMode,mode=U.safeSubsystemCall("interactionMode",U.resolveInteractionMode,
         cfg.menuVisible,freecamActive,aimUiBlocked,
         diagMode and diagMode.reason=="ITEM USE",
-        aiming,diagMode and diagMode.weaponKind),
-        diagMode and diagMode.reason)
+        aiming,diagMode and diagMode.weaponKind)
+    if okMode then
+        U.safeSubsystemCall("recordInteractionMode",hub.recordInteractionMode,
+            mode,diagMode and diagMode.reason)
+    end
     if aiming then
-        local target=selectTarget(false,weapon)
-        if target then
-            applyAimHelper(target,dt)
+        local gotTarget,target=U.safeSubsystemCall("selectTarget",selectTarget,false,weapon)
+        if not gotTarget then
+            hub.runtime.aimExceptionPauseUntil=now()+0.75
+            hub.aimState="INPUT WARNING"
+            hub.aimDiagnostics.reason="TARGET SELECTION ERROR"
+            hideAimGuide()
+            resetAimInputServo(false)
+        elseif target then
+            local applied=U.safeSubsystemCall("applyAimHelper",applyAimHelper,target,dt)
+            if not applied then
+                hub.runtime.aimExceptionPauseUntil=now()+0.75
+                hub.aimState="INPUT WARNING"
+                hub.aimDiagnostics.reason="AIM INPUT ERROR"
+                hideAimGuide()
+                resetAimInputServo(false)
+            end
         else
             disableAimCameraGuard()
             hideAimGuide()

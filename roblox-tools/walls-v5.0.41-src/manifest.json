@@ -3,8 +3,8 @@
   "version": "5.0.41-rc42",
   "gameId": 10771328092,
   "source": "roblox-tools/walls-hub-v5.0.41-rc42.lua",
-  "output_bytes": 518082,
-  "output_git_blob_sha1": "373ef2c49667ef021aeb17feb370727706f9b584",
+  "output_bytes": 519489,
+  "output_git_blob_sha1": "9db986d6a63d3b506010b4e22a3de01dc7cc3b2f",
   "parts": [
     {
       "name": "00_bootstrap_settings.lua",
@@ -32,7 +32,7 @@
     },
     {
       "name": "60_camera_and_mounts.lua",
-      "bytes": 19998
+      "bytes": 21405
     },
     {
       "name": "70_ui_sector_compass_and_keybinds.lua",
