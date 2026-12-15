@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.40-rc41",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.40-rc41.lua",
+  "output_bytes": 500849,
+  "output_git_blob_sha1": "de80f26faedb4666eb9ac1561f1d33c2898e8d78",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 40431
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 14458
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 153257
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 85549
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36628
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 63735
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19290
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 59163
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 28338
+    }
+  ],
+  "policy": "RC41 scoped and unscoped fighter safety: narrow crosshair target acquisition, fast root-screen rejection before raycasts, firearm exposed-body fallback, dynamic non-hub Highlight accounting with paced scan and deferred pruning, executor aim non-response backoff, honest diagnostics. No shot remotes/terrain/server-side writes. RC40 preserved for rollback. Live shot verification still required."
+}
