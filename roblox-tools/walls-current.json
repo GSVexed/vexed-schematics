@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.36-rc37",
-  "commit": "b75ca7f27771a1cc3c55d2f566873a6967b71536",
-  "path": "roblox-tools/walls-hub-v5.0.36-rc37.lua",
-  "bytes": 479933,
+  "version": "5.0.37-rc38",
+  "commit": "e4fff33e11d00d9559214ff551207ef0ca0bdb58",
+  "path": "roblox-tools/walls-hub-v5.0.37-rc38.lua",
+  "bytes": 483780,
   "publishedOn": "2026-12-14",
-  "purpose": "Full RC37 stabilisation of zombie stream-in detection, death-state recovery, scoped urgent queue, cheaper ESP background rescues, firearm overlay removal, NPC metadata watchers, faction updates, measured scanners, saved settings backup and health diagnostics. Immutable RC36 and RC35 rollback plus RC31 emergency; source and Potassium compile gates passed."
+  "purpose": "RC38 tested scoped-firearm player intent: a visible enemy player under the actual scope centre may replace a sticky animal, even after zoom; player-only long-range acquisition to 5000 studs; retain faction, LoS, camera-only aim and RC37/RC36/RC35/RC31 rollback."
 }
