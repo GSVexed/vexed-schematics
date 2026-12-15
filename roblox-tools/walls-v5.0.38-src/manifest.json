@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.38-rc39",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.38-rc39.lua",
+  "output_bytes": 486540,
+  "output_git_blob_sha1": "b8cb7aa4cf639a395b1cafea09cb59b20665fd9b",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 40431
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 14458
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 148071
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 81180
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 36628
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 61398
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19290
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 59163
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 25921
+    }
+  ],
+  "policy": "RC39 rifle/sniper aiming: tightly crosshair-selected covered enemy players can override wildlife during RMB pre-aim; covers cannot be declared actual hits. Increased head-bounded response to reversing strafers without guessed firearm bullet travel or shot/network interception. In-game confirmation required."
+}
