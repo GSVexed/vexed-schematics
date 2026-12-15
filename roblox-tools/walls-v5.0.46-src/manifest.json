@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.46-rc47",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.46-rc47.lua",
+  "output_bytes": 550868,
+  "output_git_blob_sha1": "e5368fcd521de96d9e113e0074e96138bdeef175",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 42307
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 20524
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 159374
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 95994
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 52392
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 63894
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 21849
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 59230
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 35304
+    }
+  ],
+  "policy": "RC47 live-proven category dependency fix. 13 alive bison/deer/rabbit had missing outline and fallback while hostiles=true because Z/World ESP was false. Make hostile PvE independent of loot/world master in live visual rendering, urgent scanning, repair, and clear-on-world-off. Refine labels, keep settings, aim, freecam, ore as RC46. RC46/RC45 immutable rollbacks. Luau + regression acceptance before promotion, in-game recheck required."
+}
