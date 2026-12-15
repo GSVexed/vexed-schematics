@@ -799,6 +799,15 @@ do
     end
 end
 
+-- Pure criterion for temporarily releasing a demonstrably unresponsive
+-- native input route. Kept separate so the exact combat threshold is testable.
+function U.shouldBackoffAimInput(frames,sentMagnitude,priorError,responseError)
+    return (tonumber(frames) or 0)>=17
+        and (tonumber(sentMagnitude) or 0)>=2
+        and (tonumber(priorError) or 0)>=12
+        and (tonumber(responseError) or 0)>=12
+end
+
 local function applyAimHelper(target,dt)
     Camera=Workspace.CurrentCamera or Camera
     if target and target.model and not U.alive(target.model) then
@@ -1079,10 +1088,10 @@ local function applyAimHelper(target,dt)
     -- Measured non-response must not become increasingly aggressive input.
     -- A probe is only meaningful when both the attempted mouse movement and
     -- the previous aim error were substantial, with fixed-camera reprojection.
-    local stalled=aimInputServo.stalledFrames>=17
-        and aimInputServo.lastSent.Magnitude>=2
-        and aimInputServo.prevError and aimInputServo.prevError.Magnitude>=12
-        and responseError and responseError.Magnitude>=12
+    local stalled=U.shouldBackoffAimInput(
+        aimInputServo.stalledFrames,aimInputServo.lastSent.Magnitude,
+        aimInputServo.prevError and aimInputServo.prevError.Magnitude,
+        responseError and responseError.Magnitude)
     if stalled then
         hub.runtime.aimInputCooldownUntil=now()+0.55
         hub.aimDiagnostics.inputUnresponsiveEvents=
