@@ -1,4 +1,4 @@
--- Vexed Walls Hub autoexec (dynamic main plus immutable RC38 stale-cache recovery).
+-- Vexed Walls Hub autoexec (dynamic main plus immutable RC39 stale-cache recovery).
 -- Run in Potassium autoexec; only acts in Walls universe 10771328092.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
@@ -33,17 +33,17 @@ env.VEXED_WALLS_AUTOEXEC_BOOT=state
 
 -- raw.githubusercontent.com/main has previously served old releases for
 -- minutes after GitHub's repository API had advanced. Cache busting alone
--- cannot fix that: reject any loader older than the pinned verified RC38.
+-- cannot fix that: reject any loader older than the pinned verified RC39.
 -- Future valid main releases remain preferred whenever they propagate.
 local pinnedUrl="https://raw.githubusercontent.com/GSVexed/vexed-schematics/"
-    .."604fb68f18cd0fcf69024ab257a38ea630a14cb1/roblox-tools/walls-hub.lua"
+    .."db0589e49ebe9a357dd06dd3eb3fda8af2d60ddd/roblox-tools/walls-hub.lua"
 local function versionRank(version)
     if type(version)~="string" then return -1 end
     local a,b,c,d=version:match("^(%d+)%.(%d+)%.(%d+)%-rc(%d+)$")
     if not a then return -1 end
     return (((tonumber(a)*1000+tonumber(b))*1000+tonumber(c))*1000+tonumber(d))
 end
-local minimumRank=versionRank("5.0.37-rc38")
+local minimumRank=versionRank("5.0.38-rc39")
 local function goodLoader(candidate)
     if type(candidate)~="string" or #candidate<5000 or #candidate>=80000
         or not candidate:find("local releases={",1,true)
@@ -52,10 +52,11 @@ local function goodLoader(candidate)
     return versionRank(first)>=minimumRank,first
 end
 local body,err,loaderSource
-for index,item in ipairs({{url,"main"},{pinnedUrl,"pinned-rc38"}}) do
+for index,item in ipairs({{url,"main"},{pinnedUrl,"pinned-rc39"}}) do
     for attempt=1,(index==1 and 2 or 3) do
         local ok,result=pcall(function() return game:HttpGet(item[1]) end)
-        local valid,foundVersion=ok and goodLoader(result) or false,nil
+        local valid,foundVersion=false,nil
+        if ok then valid,foundVersion=goodLoader(result) end
         if valid then
             body=result
             loaderSource=item[2]
@@ -67,8 +68,8 @@ for index,item in ipairs({{url,"main"},{pinnedUrl,"pinned-rc38"}}) do
     if body then break end
 end
 state.loaderSource=loaderSource
-if loaderSource=="pinned-rc38" then
-    warn("[Walls Hub Autoexec] Stale main loader bypassed; using verified RC38")
+if loaderSource=="pinned-rc39" then
+    warn("[Walls Hub Autoexec] Stale main loader bypassed; using verified RC39")
 end
 if not body then
     state.loading=false
