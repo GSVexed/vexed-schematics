@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.43-rc44",
-  "commit": "f5836de58a0fabb8443a655f7b23271613b67620",
-  "path": "roblox-tools/walls-hub-v5.0.43-rc44.lua",
-  "bytes": 538116,
+  "version": "5.0.44-rc45",
+  "commit": "a3453d74946f3fe5945ec92f3f20fc6d44dd1c64",
+  "path": "roblox-tools/walls-hub-v5.0.44-rc45.lua",
+  "bytes": 544733,
   "publishedOn": "2026-12-15",
-  "purpose": "RC44: reject phantom Mineable ore signals; validate non-depleted node state, visible mesh and Workspace ancestry; anchor OreNode labels to real geometry; budget stale-source revalidation; promptly hide disabled node filters. Verified by full Luau compilation, production ore lifecycle fixtures and 6000 cross-feature cases. RC43 first rollback; live in-game verification remains necessary."
+  "purpose": "RC45 missing zombie/wolf ESP: classify physical wolves before Species/rig fully streams, detect nested animal humanoids/bodies, requeue late Body/Muzzle/Snout changes, bounded retries on early unclassified/marker misses, larger hollow backup indicators, owned-wolf exclusions. Full Luau and 6000 cross-feature tests passed; RC44 rollback retained. Live gameplay/replication coverage not yet validated."
 }

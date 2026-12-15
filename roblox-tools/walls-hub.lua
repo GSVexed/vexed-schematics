@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (RC44 mineable-ore integrity; RC43/RC42/RC41/RC40/RC39/RC38/RC37/RC36/RC35/RC31 rollback).
+-- Vexed Walls Hub stable loader (RC45 creature ESP stream-in; RC44/RC43/RC42/RC41/RC40/RC39/RC38/RC37/RC36/RC35/RC31 rollback).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="5.0.44-rc45",commit="a3453d74946f3fe5945ec92f3f20fc6d44dd1c64",path="roblox-tools/walls-hub-v5.0.44-rc45.lua",bytes=544733,markers={"local VERSION = \"5.0.44-rc45\"","Vexed Walls Hub 5.0.44-rc45","function U.explicitWolfName(","function U.creatureRigEvidence(","function U.urgentCreatureRetryDelay(","pendingUrgentCombat[model]=\"retry\"","UDim2.fromOffset(19,19)","function U.visualCoverageSufficient(","function U.oreNodeStateAllows(","function U.planWorldVisualJobs(","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.43-rc44",commit="f5836de58a0fabb8443a655f7b23271613b67620",path="roblox-tools/walls-hub-v5.0.43-rc44.lua",bytes=538116,markers={"local VERSION = \"5.0.43-rc44\"","Vexed Walls Hub 5.0.43-rc44","function U.oreNodeStateAllows(","function U.oreVisiblePartAnchor(","function U.oreHasVisibleGeometry(","local function clearOreRecord(","oreFinder.validationRemaining=16","U.addTag(visual,category,label,labelDistance,10,","function U.visualCoverageSufficient(","function U.planWorldVisualJobs(","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.42-rc43",commit="345cff9144fe898ddddbcf3b107ff0a2dfcfe5c4",path="roblox-tools/walls-hub-v5.0.42-rc43.lua",bytes=522419,markers={"local VERSION = \"5.0.42-rc43\"","Vexed Walls Hub 5.0.42-rc43","function U.visualCoverageSufficient(","function U.planWorldVisualJobs(","local covered=hasAnyThreatVisual(model)","and not hasAnyThreatVisual(model)","function hub:debugSystemAudit()","and self.health.rc43FairVisualPlanner==true","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.41-rc42",commit="19da1a547e03b23273bfebe461933b30996e3aad",path="roblox-tools/walls-hub-v5.0.41-rc42.lua",bytes=519560,markers={"local VERSION = \"5.0.41-rc42\"","Vexed Walls Hub 5.0.41-rc42","function U.safeSubsystemCall(","function U.sameKnownFactionId(","function U.shouldBroadPhaseAimNPC(","local shortlist={}","function U.effectiveHubHighlightLimit(","U.safeSubsystemCall(\"oreBroadScan\"","function U.shouldToggleFreecamAlt(","function hub:debugSystemAudit()","self.health.rc42SystemAudit=type(self.debugSystemAudit)==\"function\"","cfg.settingsRevision=28"},health=true},
@@ -97,7 +98,7 @@ do
     and type(c)=="string" and #c==40 and not c:find("[^0-9a-f]")
     and type(p)=="string" and p=="roblox-tools/walls-hub-v"..v..".lua"
     and type(b)=="number" and b>=250000 and b<=850000 and b%1==0
-    and v=="5.0.43-rc44" -- pinned manifest cannot re-enable retired/collision editions
+    and v=="5.0.44-rc45" -- pinned manifest cannot re-enable retired/collision editions
    if valid then
     if releases[1].version~=v then
      table.insert(releases,1,{version=v,commit=c,path=p,bytes=b,
@@ -169,7 +170,7 @@ local lastErr
 for index,spec in ipairs(releases) do
  -- Previously published builds remain in this file for audit/rollback history.
  -- Do not automatically execute them: some had now-retired collision changes.
- if spec.version~="5.0.43-rc44" and spec.version~="5.0.42-rc43" and spec.version~="5.0.41-rc42" and spec.version~="5.0.40-rc41" and spec.version~="5.0.39-rc40" and spec.version~="5.0.38-rc39" and spec.version~="5.0.37-rc38" and spec.version~="5.0.36-rc37" and spec.version~="5.0.35-rc36" and spec.version~="5.0.34-rc35" and spec.version~="5.0.30-rc31" then continue end
+ if spec.version~="5.0.44-rc45" and spec.version~="5.0.43-rc44" and spec.version~="5.0.42-rc43" and spec.version~="5.0.41-rc42" and spec.version~="5.0.40-rc41" and spec.version~="5.0.39-rc40" and spec.version~="5.0.38-rc39" and spec.version~="5.0.37-rc38" and spec.version~="5.0.36-rc37" and spec.version~="5.0.35-rc36" and spec.version~="5.0.34-rc35" and spec.version~="5.0.30-rc31" then continue end
  local result,err=run(spec)
  boot.attempted[#boot.attempted+1]=spec.version
  if result then
