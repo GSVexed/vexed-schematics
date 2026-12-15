@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.44-rc45",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.44-rc45.lua",
+  "output_bytes": 544733,
+  "output_git_blob_sha1": "ab6f5a2055e5091dbf17346249757da1f6dbedc0",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 42180
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 17471
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 159213
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 95118
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 52392
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 63735
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 21405
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 58759
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 34460
+    }
+  ],
+  "policy": "RC45 wolves/zombies ESP stream-in: nested animated creature rig evidence, exact wild wolf physical fallback (reject WolfStatue/WolfPaw), verified view fallback, pending/late anatomy triggers (Muzzle/Body/Snout/Root etc), urgent threat retries with bounded exponential backoff, more legible outline-only fallback marker, nested owned-VIP-wolf suppression. No shot remote edits. RC44 rollback. Synthetic tests prove code paths but live detection depends on actual replication and server hit evidence."
+}
