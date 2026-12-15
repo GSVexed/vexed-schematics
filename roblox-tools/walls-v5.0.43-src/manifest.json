@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.43-rc44",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.43-rc44.lua",
+  "output_bytes": 538116,
+  "output_git_blob_sha1": "7c4215d0b4f252b9c5c27dfe85761ec1b9b821f1",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 42180
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 17471
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 155620
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 92094
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 52392
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 63735
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 21405
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 58759
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 34460
+    }
+  ],
+  "policy": "RC44 mineable ore false-positive repair: strict ore-specific signals (not bare material rock or generic Mineable tags), controlled prompt identity, explicit depletion and availability state, Workspace provenance and visible physical geometry, label anchored to real rock mesh, canonical source revalidation with per-cycle budget, prompt/source removal cleanup, independent drill-deposit behavior. No terrain/server writes; RC43 rollback and live gameplay verification remain necessary."
+}
