@@ -1,7 +1,8 @@
--- Vexed Walls Hub stable loader (RC42 systemwide hardening; RC41/RC40/RC39/RC38/RC37/RC36/RC35/RC31 rollback).
+-- Vexed Walls Hub stable loader (RC43 validated scheduler and ESP coverage; RC42/RC41/RC40/RC39/RC38/RC37/RC36/RC35/RC31 rollback).
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 10771328092 then return end
 local releases={
+ {version="5.0.42-rc43",commit="345cff9144fe898ddddbcf3b107ff0a2dfcfe5c4",path="roblox-tools/walls-hub-v5.0.42-rc43.lua",bytes=522419,markers={"local VERSION = \"5.0.42-rc43\"","Vexed Walls Hub 5.0.42-rc43","function U.visualCoverageSufficient(","function U.planWorldVisualJobs(","local covered=hasAnyThreatVisual(model)","and not hasAnyThreatVisual(model)","function hub:debugSystemAudit()","and self.health.rc43FairVisualPlanner==true","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
  {version="5.0.41-rc42",commit="19da1a547e03b23273bfebe461933b30996e3aad",path="roblox-tools/walls-hub-v5.0.41-rc42.lua",bytes=519560,markers={"local VERSION = \"5.0.41-rc42\"","Vexed Walls Hub 5.0.41-rc42","function U.safeSubsystemCall(","function U.sameKnownFactionId(","function U.shouldBroadPhaseAimNPC(","local shortlist={}","function U.effectiveHubHighlightLimit(","U.safeSubsystemCall(\"oreBroadScan\"","function U.shouldToggleFreecamAlt(","function hub:debugSystemAudit()","self.health.rc42SystemAudit=type(self.debugSystemAudit)==\"function\"","cfg.settingsRevision=28"},health=true},
  {version="5.0.40-rc41",commit="a98e2cabf1771584f634d4b10f790392b563190a",path="roblox-tools/walls-hub-v5.0.40-rc41.lua",bytes=500849,markers={"local VERSION = \"5.0.40-rc41\"","Vexed Walls Hub 5.0.40-rc41","function U.combatAcquisitionRadius(","headLabel=\"Exposed body\"","function U.effectiveHubHighlightLimit(","function U.shouldBackoffAimInput(","function hub:debugCombatSafety()","self.health.rc41DynamicHighlightBudget=type(U.effectiveHubHighlightLimit)==\"function\"","self.health.corpseAimGuard=true"},health=true},
  {version="5.0.39-rc40",commit="662c7722bfa9a07923d5b03736e7daca86d4c370",path="roblox-tools/walls-hub-v5.0.39-rc40.lua",bytes=489405,markers={"local VERSION = \"5.0.39-rc40\"","Vexed Walls Hub 5.0.39-rc40","function U.firearmIntentRadius(","function U.shouldSwitchFirearmTarget(","local function humanScreenPixels(model)","diag.coverLockReleased=true","and pixels<=coveredIntentRadius","self.health.corpseAimGuard=true","cfg.settingsRevision=28"},health=true},
@@ -95,7 +96,7 @@ do
     and type(c)=="string" and #c==40 and not c:find("[^0-9a-f]")
     and type(p)=="string" and p=="roblox-tools/walls-hub-v"..v..".lua"
     and type(b)=="number" and b>=250000 and b<=850000 and b%1==0
-    and v=="5.0.41-rc42" -- pinned manifest cannot re-enable retired/collision editions
+    and v=="5.0.42-rc43" -- pinned manifest cannot re-enable retired/collision editions
    if valid then
     if releases[1].version~=v then
      table.insert(releases,1,{version=v,commit=c,path=p,bytes=b,
@@ -167,7 +168,7 @@ local lastErr
 for index,spec in ipairs(releases) do
  -- Previously published builds remain in this file for audit/rollback history.
  -- Do not automatically execute them: some had now-retired collision changes.
- if spec.version~="5.0.41-rc42" and spec.version~="5.0.40-rc41" and spec.version~="5.0.39-rc40" and spec.version~="5.0.38-rc39" and spec.version~="5.0.37-rc38" and spec.version~="5.0.36-rc37" and spec.version~="5.0.35-rc36" and spec.version~="5.0.34-rc35" and spec.version~="5.0.30-rc31" then continue end
+ if spec.version~="5.0.42-rc43" and spec.version~="5.0.41-rc42" and spec.version~="5.0.40-rc41" and spec.version~="5.0.39-rc40" and spec.version~="5.0.38-rc39" and spec.version~="5.0.37-rc38" and spec.version~="5.0.36-rc37" and spec.version~="5.0.35-rc36" and spec.version~="5.0.34-rc35" and spec.version~="5.0.30-rc31" then continue end
  local result,err=run(spec)
  boot.attempted[#boot.attempted+1]=spec.version
  if result then

@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "gameId": 10771328092,
-  "version": "5.0.41-rc42",
-  "commit": "19da1a547e03b23273bfebe461933b30996e3aad",
-  "path": "roblox-tools/walls-hub-v5.0.41-rc42.lua",
-  "bytes": 519560,
+  "version": "5.0.42-rc43",
+  "commit": "345cff9144fe898ddddbcf3b107ff0a2dfcfe5c4",
+  "path": "roblox-tools/walls-hub-v5.0.42-rc43.lua",
+  "bytes": 522419,
   "publishedOn": "2026-12-15",
-  "purpose": "RC42 systemwide hardening: faction-aware human and roster identification; bounded NPC aim selection; error-isolated camera, urgent ESP, world and ore loops; fair/pressure-aware refresh budgets; UI-safe freecam; safe nonblocking diagnostics; frozen biome detection; unchanged gun ballistics. Source and 6000-case Luau fixtures passed. RC41/RC40/... rollback retained; live game combat acceptance still required."
+  "purpose": "RC43 proof-driven overhaul: correct false ESP gap classification when only one marker path renders; isolate reconciliation errors; optimise near-first world scheduler with fair far-sector progress, passing 12k-actor offline benchmark, 10k simulated marker states and 6000 cross-feature cases. RC42 rollback preserved. Real server hit registration and streaming coverage still require live gameplay evidence."
 }
