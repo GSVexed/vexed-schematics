@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "5.0.41-rc42",
+  "gameId": 10771328092,
+  "source": "roblox-tools/walls-hub-v5.0.41-rc42.lua",
+  "output_bytes": 518082,
+  "output_git_blob_sha1": "373ef2c49667ef021aeb17feb370727706f9b584",
+  "parts": [
+    {
+      "name": "00_bootstrap_settings.lua",
+      "bytes": 42180
+    },
+    {
+      "name": "10_relationships.lua",
+      "bytes": 17471
+    },
+    {
+      "name": "20_entities_and_weapon_profiles.lua",
+      "bytes": 155620
+    },
+    {
+      "name": "30_esp_and_streaming.lua",
+      "bytes": 89845
+    },
+    {
+      "name": "40_ore_finder.lua",
+      "bytes": 37122
+    },
+    {
+      "name": "50_aim_and_ballistics.lua",
+      "bytes": 63735
+    },
+    {
+      "name": "60_camera_and_mounts.lua",
+      "bytes": 19998
+    },
+    {
+      "name": "70_ui_sector_compass_and_keybinds.lua",
+      "bytes": 58688
+    },
+    {
+      "name": "80_health_and_cleanup.lua",
+      "bytes": 33423
+    }
+  ],
+  "policy": "RC42 holistic hardening: nil/error-isolated subsystem calls; time-bounded faction GUI roster identity and duplicate-safe display names; nearby-first NPC selection plus per-frame precision budget; cooperative uncapped close-hostile physics; paced world and combat refresh with fairness; retryable ore broad scan; inventory-safe Left Alt freecam; compact nonblocking diagnostics. No server writes, no collision modification, no firing remote hooks. RC41 kept as immediate rollback; live combat/streaming acceptance not yet established."
+}
