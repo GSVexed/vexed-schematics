@@ -1,0 +1,36 @@
+{
+  "schema": "VD_IMMUTABLE_RELEASE_V1",
+  "version": "2.0.0-rc.50",
+  "build": "20261223-rc50.1",
+  "universe": 6739698191,
+  "hubCommit": "333ef79157ba934e3f672062ca5b34e50000a2e5",
+  "files": {
+    "hub": {
+      "name": "violence-district-hub-v2.0.0-rc.50.lua",
+      "sha256": "5d2b12fe215774bacd8fc9b9db9012c24e82a47b2369f0143ddb34963034e04e",
+      "bytes": 575369
+    },
+    "bootstrap": {
+      "name": "violence-district-autoexec-v2.0.0-rc.50.lua",
+      "sha256": "dd0dd35da6c072b2fd640c4932877e56111c552666860ed78cd2eed055f9cd14",
+      "bytes": 11959
+    }
+  },
+  "compilerCommit": "97b2f4bf9cd935bed666f3e643a3b749b4d22f38",
+  "baselineCommit": "1dd8e044cf3e67994e3d8768e4da48254719ae06",
+  "freshJoinsOnly": true,
+  "rollback": {
+    "version": "2.0.0-rc.49",
+    "file": "violence-district-autoexec-v2.0.0-rc.49.lua",
+    "hubCommit": "85f2212fc9e7cfcbe7867c94931ace6939a90a09",
+    "sha256": "29ea383b512aa5277379ea5a169ee2853f99ee6dcc143803d0bfcfef1a85a37b"
+  },
+  "validation": {
+    "officialLuauCompile": true,
+    "parryRegression": true,
+    "zombieRegression": true,
+    "fullBundleFixture": true,
+    "liveDiagnosticBaseline": true,
+    "postReleaseLiveValidation": false
+  }
+}
