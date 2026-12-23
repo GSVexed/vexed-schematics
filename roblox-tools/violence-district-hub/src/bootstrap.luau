@@ -1,11 +1,11 @@
 local Bootstrap={}
 Bootstrap.template=[====[
 -- Vexed Violence District bootstrap v2 (owned autoexec file).
--- rc.49: immutable source, SHA-256 checked before execution, VD universe only.
+-- rc.50: immutable source, SHA-256 checked before execution, VD universe only.
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.GameId ~= 6739698191 then return end
 local env=type(getgenv)=="function" and getgenv() or _G
-local release={ref="@COMMIT@",sha256="@HASH@",version="2.0.0-rc.49"}
+local release={ref="@COMMIT@",sha256="@HASH@",version="2.0.0-rc.50"}
 local old=env.VEXED_VD_BOOT
 local initialJob=game.JobId
 local known={
@@ -13,7 +13,8 @@ local known={
     ["2.0.0-rc.45"]={ref="07cf3359d142f665b491bfcc474950ce8834464d",sha256="076c7e4ecd5489fda98bf43b2fb1ecc7373f17cb1cc79d77bf5bb89f785188ea",bytes=535110},
     ["2.0.0-rc.46"]={ref="3e65a3a49d63b450aea04b08019974176812efca",sha256="7547e0fa034a0943beb7eae33058efc9fade584d35cad910c73827e8ba92330c",bytes=546852},
     ["2.0.0-rc.47"]={ref="216290c97f7fc05213be21ae8d4dcb065281c96d",sha256="9dcea2a4b314efd358ee1330addc741bfa4826586026014a29885c8e9b04adb0",bytes=557754},
-    ["2.0.0-rc.48"]={ref="aae2e1c5359bd4d16585feb4b913aff7cef9f7c4",sha256="714a026b8fa863c8e515c8576fd0b64d57c346ece83ab73def977ee5b8b45060",bytes=559939}
+    ["2.0.0-rc.48"]={ref="aae2e1c5359bd4d16585feb4b913aff7cef9f7c4",sha256="714a026b8fa863c8e515c8576fd0b64d57c346ece83ab73def977ee5b8b45060",bytes=559939},
+    ["2.0.0-rc.49"]={ref="85f2212fc9e7cfcbe7867c94931ace6939a90a09",sha256="9ad575641c33415e4e84f8fb01db8e417ccb8321ff99533ca0aaf9f580c3d989",bytes=571331}
 }
 if type(old)=="table" and old.job==initialJob and old.unloaded then return end
 if type(old)=="table" and old.job==initialJob and old.loading then
@@ -147,16 +148,16 @@ end)()
 for attempt=1,3 do
     if state.unloaded then break end
     local ok,body=pcall(function()
-        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..release.ref.."/roblox-tools/violence-district-hub-v2.0.0-rc.49.lua")
+        return game:HttpGet("https://raw.githubusercontent.com/GSVexed/vexed-schematics/"..release.ref.."/roblox-tools/violence-district-hub-v2.0.0-rc.50.lua")
     end)
     if ok and type(body)=="string" and #body<=1048576 then
         if sha256(body)~=release.sha256 then
             warn("[VD HUB] Integrity check failed; downloaded code was not executed.") break
         end
-        if not body:sub(1,64):find("Violence District Hub 2.0.0-rc.49",1,true) then
+        if not body:sub(1,64):find("Violence District Hub 2.0.0-rc.50",1,true) then
             warn("[VD HUB] Unexpected release identity; code was not executed.") break
         end
-        local chunk,err=loadstring(body,"VexedVD-rc49")
+        local chunk,err=loadstring(body,"VexedVD-rc50")
         if not chunk then warn("[VD HUB] Release did not compile: "..tostring(err)) break end
         local rollback
         if previous then
@@ -204,7 +205,7 @@ function Bootstrap.make(release)
     if type(release)~="table" or type(release.ref)~="string" or #release.ref~=40
         or not release.ref:match("^[0-9a-f]+$") or type(release.sha256)~="string"
         or #release.sha256~=64 or not release.sha256:match("^[0-9a-f]+$")
-        or release.version~="2.0.0-rc.49" then return nil end
+        or release.version~="2.0.0-rc.50" then return nil end
     return (Bootstrap.template:gsub("@COMMIT@",release.ref):gsub("@HASH@",release.sha256))
 end
 return Bootstrap
