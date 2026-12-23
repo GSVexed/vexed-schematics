@@ -1,5 +1,5 @@
 -- Item-aware defensive helper. Uses observed attack playback, relative motion and local RTT only.
--- rc49 candidate: impact-window timing with strict lifecycle cancellation.
+-- rc49: impact-window timing with strict lifecycle cancellation.
 local Parry={}
 local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function flat(v) return Vector3.new(v.X,0,v.Z) end
