@@ -1,0 +1,96 @@
+name: VD rc49 auto-parry release
+on:
+  push:
+    branches: ['vd-rc48-parry-polish-20261223']
+    paths:
+      - 'roblox-tools/violence-district-hub/src/**'
+      - 'roblox-tools/violence-district-hub/build.py'
+      - 'roblox-tools/violence-district-hub/tests/rc49_*'
+      - 'roblox-tools/VD_RC49_*'
+      - '.github/workflows/validate-vd-rc49.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vd-rc49-release
+  cancel-in-progress: false
+jobs:
+  validate-and-publish:
+    if: github.repository == 'GSVexed/vexed-schematics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: true
+          fetch-depth: 1
+      - name: Build pinned official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/luau"
+          git -C "$RUNNER_TEMP/luau" remote add origin https://github.com/luau-lang/luau.git
+          git -C "$RUNNER_TEMP/luau" fetch --depth 1 origin 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
+          git -C "$RUNNER_TEMP/luau" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+      - name: Build immutable rc49 payload and loader
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/violence-district-hub/build.py
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' add -f roblox-tools/violence-district-hub-v2.0.0-rc.49.lua
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' commit -m 'Build exact rc49 hub payload from reviewed source'
+          HUB_COMMIT="$(git rev-parse HEAD)"
+          python3 roblox-tools/violence-district-hub/build.py --bootstrap-ref "$HUB_COMMIT"
+          HUB_COMMIT="$HUB_COMMIT" python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          root=pathlib.Path('roblox-tools')
+          def artifact(name):
+              payload=(root/name).read_bytes()
+              return {'name':name,'sha256':hashlib.sha256(payload).hexdigest(),'bytes':len(payload)}
+          manifest={
+              'schema':'VD_IMMUTABLE_RELEASE_V1','version':'2.0.0-rc.49','build':'20261223-rc49.1',
+              'universe':6739698191,'hubCommit':os.environ['HUB_COMMIT'],
+              'files':{
+                  'hub':artifact('violence-district-hub-v2.0.0-rc.49.lua'),
+                  'bootstrap':artifact('violence-district-autoexec-v2.0.0-rc.49.lua')},
+              'compilerCommit':'97b2f4bf9cd935bed666f3e643a3b749b4d22f38',
+              'baselineCommit':'2727d5cd4fbad9d35909b5ab7dd94d9f3e21fce5',
+              'freshJoinsOnly':True,
+              'rollback':{
+                  'version':'2.0.0-rc.48',
+                  'file':'violence-district-autoexec-v2.0.0-rc.48.lua',
+                  'hubCommit':'aae2e1c5359bd4d16585feb4b913aff7cef9f7c4',
+                  'sha256':'1d5f4f846d9766ee470c3956a74449bee812d794df0cc8b03c7b0e8d91e06fe2'},
+              'validation':{'officialLuauCompile':True,'parryRegression':True,'fullBundleFixture':True,'liveServerValidation':False}
+          }
+          (root/'violence-district-rc49-release.json').write_text(json.dumps(manifest,indent=2)+'\n')
+          print('RC49_HUB_COMMIT='+os.environ['HUB_COMMIT'])
+          PY
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' add -f             roblox-tools/violence-district-autoexec-v2.0.0-rc.49.lua roblox-tools/violence-district-rc49-release.json
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' commit -m 'Pin rc49 loader and release manifest to exact payload'
+      - name: Compile and run rc49 regression gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          for path in roblox-tools/violence-district-hub/src/*.luau               roblox-tools/violence-district-hub-v2.0.0-rc.49.lua               roblox-tools/violence-district-autoexec-v2.0.0-rc.49.lua; do
+            "$RUNNER_TEMP/luau/build/release/luau-compile" "$path" >/dev/null
+          done
+          python3 roblox-tools/violence-district-hub/tests/rc49_parry.py             --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/tests/rc49_integration.py             --luau "$RUNNER_TEMP/luau/build/release/luau"
+          python3 roblox-tools/violence-district-hub/build.py --check --bootstrap-ref "$(python3 -c "import json;print(json.load(open('roblox-tools/violence-district-rc49-release.json'))['hubCommit'])")"
+          git diff --check 2727d5cd4fbad9d35909b5ab7dd94d9f3e21fce5
+      - name: Push validated release and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git push origin "HEAD:refs/heads/vd-rc48-parry-polish-20261223"
+          commit="$(git rev-parse HEAD)"
+          tag='vd-v2.0.0-rc.49'
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo 'Refusing to republish existing rc49 tag'; exit 1
+          fi
+          gh release create "$tag" --target "$commit" --prerelease             --title 'Violence District Hub 2.0.0-rc.49'             --notes-file roblox-tools/VD_RC49_PARRY_RELEASE_NOTES.md             roblox-tools/violence-district-hub-v2.0.0-rc.49.lua             roblox-tools/violence-district-autoexec-v2.0.0-rc.49.lua             roblox-tools/violence-district-rc49-release.json
