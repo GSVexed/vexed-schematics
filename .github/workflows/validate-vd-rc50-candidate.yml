@@ -1,0 +1,40 @@
+name: VD rc50 parry and zombie candidate
+on:
+  push:
+    branches: ['vd-rc50-parry-zombie-polish-20261223']
+    paths:
+      - 'roblox-tools/violence-district-hub/src/parry.luau'
+      - 'roblox-tools/violence-district-hub/src/visuals.luau'
+      - 'roblox-tools/violence-district-hub/tests/rc50_*'
+      - '.github/workflows/validate-vd-rc50-candidate.yml'
+permissions:
+  contents: read
+concurrency:
+  group: vd-rc50-candidate
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Build pinned official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/luau"
+          git -C "$RUNNER_TEMP/luau" remote add origin https://github.com/luau-lang/luau.git
+          git -C "$RUNNER_TEMP/luau" fetch --depth 1 origin 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
+          git -C "$RUNNER_TEMP/luau" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+      - name: Compile changed modules and run rc50 regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          LUAU="$RUNNER_TEMP/luau/build/release/luau"
+          COMPILE="$RUNNER_TEMP/luau/build/release/luau-compile"
+          "$COMPILE" roblox-tools/violence-district-hub/src/parry.luau >/dev/null
+          "$COMPILE" roblox-tools/violence-district-hub/src/visuals.luau >/dev/null
+          python3 roblox-tools/violence-district-hub/tests/rc50_parry.py --luau "$LUAU"
+          python3 roblox-tools/violence-district-hub/tests/rc50_zombies.py --luau "$LUAU" --compile "$COMPILE"
+          git diff --check
