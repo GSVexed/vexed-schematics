@@ -1,0 +1,102 @@
+name: VD rc50 parry and zombie release
+on:
+  push:
+    branches: ['vd-rc50-parry-zombie-polish-20261223']
+    paths:
+      - 'roblox-tools/violence-district-hub/src/**'
+      - 'roblox-tools/violence-district-hub/build.py'
+      - 'roblox-tools/violence-district-hub/tests/rc50_*'
+      - 'roblox-tools/VD_RC50_*'
+      - '.github/workflows/validate-vd-rc50.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vd-rc50-release
+  cancel-in-progress: true
+jobs:
+  validate-and-publish:
+    if: github.repository == 'GSVexed/vexed-schematics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: true
+          fetch-depth: 1
+      - name: Build pinned official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/luau"
+          git -C "$RUNNER_TEMP/luau" remote add origin https://github.com/luau-lang/luau.git
+          git -C "$RUNNER_TEMP/luau" fetch --depth 1 origin 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
+          git -C "$RUNNER_TEMP/luau" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+      - name: Build immutable rc50 payload and loader
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 roblox-tools/violence-district-hub/build.py
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' add -f roblox-tools/violence-district-hub-v2.0.0-rc.50.lua
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' commit -m 'Build exact rc50 hub payload from reviewed source'
+          HUB_COMMIT="$(git rev-parse HEAD)"
+          python3 roblox-tools/violence-district-hub/build.py --bootstrap-ref "$HUB_COMMIT"
+          HUB_COMMIT="$HUB_COMMIT" python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          root=pathlib.Path('roblox-tools')
+          def artifact(name):
+              payload=(root/name).read_bytes()
+              return {'name':name,'sha256':hashlib.sha256(payload).hexdigest(),'bytes':len(payload)}
+          manifest={
+              'schema':'VD_IMMUTABLE_RELEASE_V1','version':'2.0.0-rc.50','build':'20261223-rc50.1',
+              'universe':6739698191,'hubCommit':os.environ['HUB_COMMIT'],
+              'files':{
+                  'hub':artifact('violence-district-hub-v2.0.0-rc.50.lua'),
+                  'bootstrap':artifact('violence-district-autoexec-v2.0.0-rc.50.lua')},
+              'compilerCommit':'97b2f4bf9cd935bed666f3e643a3b749b4d22f38',
+              'baselineCommit':'1dd8e044cf3e67994e3d8768e4da48254719ae06',
+              'freshJoinsOnly':True,
+              'rollback':{
+                  'version':'2.0.0-rc.49',
+                  'file':'violence-district-autoexec-v2.0.0-rc.49.lua',
+                  'hubCommit':'85f2212fc9e7cfcbe7867c94931ace6939a90a09',
+                  'sha256':'29ea383b512aa5277379ea5a169ee2853f99ee6dcc143803d0bfcfef1a85a37b'},
+              'validation':{
+                  'officialLuauCompile':True,'parryRegression':True,'zombieRegression':True,
+                  'fullBundleFixture':True,'liveDiagnosticBaseline':True,'postReleaseLiveValidation':False}
+          }
+          (root/'violence-district-rc50-release.json').write_text(json.dumps(manifest,indent=2)+'\n')
+          print('RC50_HUB_COMMIT='+os.environ['HUB_COMMIT'])
+          PY
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' add -f             roblox-tools/violence-district-autoexec-v2.0.0-rc.50.lua roblox-tools/violence-district-rc50-release.json
+          git -c user.name='VD Release Bot' -c user.email='vd-release@users.noreply.github.com' commit -m 'Pin rc50 loader and release manifest to exact payload'
+      - name: Compile and run rc50 full regression gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          LUAU="$RUNNER_TEMP/luau/build/release/luau"
+          COMPILE="$RUNNER_TEMP/luau/build/release/luau-compile"
+          for path in roblox-tools/violence-district-hub/src/*.luau               roblox-tools/violence-district-hub-v2.0.0-rc.50.lua               roblox-tools/violence-district-autoexec-v2.0.0-rc.50.lua; do
+            "$COMPILE" "$path" >/dev/null
+          done
+          python3 roblox-tools/violence-district-hub/tests/rc50_parry.py --luau "$LUAU"
+          python3 roblox-tools/violence-district-hub/tests/rc50_zombies.py --luau "$LUAU" --compile "$COMPILE"
+          python3 roblox-tools/violence-district-hub/tests/rc50_integration.py --luau "$LUAU"
+          PIN="$(python3 -c "import json;print(json.load(open('roblox-tools/violence-district-rc50-release.json'))['hubCommit'])")"
+          python3 roblox-tools/violence-district-hub/build.py --check --bootstrap-ref "$PIN"
+          git diff --check
+      - name: Push validated release and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git push origin "HEAD:refs/heads/vd-rc50-parry-zombie-polish-20261223"
+          commit="$(git rev-parse HEAD)"
+          tag='vd-v2.0.0-rc.50'
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo 'Refusing to republish existing rc50 tag'; exit 1
+          fi
+          gh release create "$tag" --target "$commit" --prerelease             --title 'Violence District Hub 2.0.0-rc.50'             --notes-file roblox-tools/VD_RC50_PARRY_ZOMBIE_RELEASE_NOTES.md             roblox-tools/violence-district-hub-v2.0.0-rc.50.lua             roblox-tools/violence-district-autoexec-v2.0.0-rc.50.lua             roblox-tools/violence-district-rc50-release.json
