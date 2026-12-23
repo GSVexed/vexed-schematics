@@ -73,53 +73,63 @@ local function zombieAwake(entry,now)
     end
     local memory=entry.zombieMotion
     if not memory or memory.root~=root then
-        memory={root=root,position=root.Position,at=now,continuous=0,replicated=0,awakened=false}
+        memory={root=root,position=root.Position,at=now,firstSeen=now,continuous=0,replicated=0,awakened=false}
         entry.zombieMotion=memory
     end
     local signal,reason=zombieSignal(model,humanoid,root)
     if signal==false then
         memory.awakened=false
         memory.continuous,memory.replicated=0,0
+        memory.firstSeen=now
     elseif signal==true then
         memory.awakened=true
     elseif not memory.awakened then
-        local dt=now-memory.at
-        if dt>=.12 and dt<=.7 then
-            local displacement=root.Position-memory.position
-            local horizontal=Vector3.new(displacement.X,0,displacement.Z).Magnitude
-            local speed=horizontal/dt
-            local velocity=root.AssemblyLinearVelocity
-            local physical=Vector3.new(velocity.X,0,velocity.Z).Magnitude
-            -- Ignore stationary dormant rigs and isolated spawn/reposition
-            -- jumps; require two consecutive plausible walking samples.
-            local plausible=speed>=1.15 and speed<=34
-            local movingHumanoid=humanoid and humanoid.WalkSpeed>.1
-            local walking=not root.Anchored and movingHumanoid and plausible
-                and (physical>=.5 or humanoid.MoveDirection.Magnitude>.1)
-            if walking then
-                memory.walkOrigin=memory.continuous==0 and memory.position or memory.walkOrigin
-                memory.continuous=math.min(memory.continuous+1,2)
-            else memory.continuous=0 memory.walkOrigin=nil end
-            local walkDelta=memory.walkOrigin and root.Position-memory.walkOrigin
-            if memory.continuous>=2 and walkDelta and Vector3.new(walkDelta.X,0,walkDelta.Z).Magnitude>=.65 then
-                memory.awakened=true reason="locomotion-confirmed"
+        local velocity=root.AssemblyLinearVelocity
+        local physical=Vector3.new(velocity.X,0,velocity.Z).Magnitude
+        local directed=humanoid and humanoid.MoveDirection and humanoid.MoveDirection.Magnitude or 0
+        -- A real moving NPC should appear immediately; waiting for three
+        -- transform samples was the rc49 false-negative path seen live.
+        if physical>=.35 or directed>=.06 then
+            memory.awakened=true reason="live-motion-signal"
+        -- Explicit zombie identity is authoritative unless the game has
+        -- replicated a dormant/dead state. Some live waves expose no separate
+        -- awake flag at all, so keep only a short spawn grace.
+        elseif explicit and now-(memory.firstSeen or now)>=.35 then
+            memory.awakened=true reason="explicit-live-fallback"
+        else
+            local dt=now-memory.at
+            if dt>=.12 and dt<=.7 then
+                local displacement=root.Position-memory.position
+                local horizontal=Vector3.new(displacement.X,0,displacement.Z).Magnitude
+                local speed=horizontal/dt
+                local plausible=speed>=.75 and speed<=42
+                local movingHumanoid=humanoid and humanoid.WalkSpeed>.1
+                local walking=not root.Anchored and movingHumanoid and plausible
+                    and (physical>=.25 or directed>.04)
+                if walking then
+                    memory.walkOrigin=memory.continuous==0 and memory.position or memory.walkOrigin
+                    memory.continuous=math.min(memory.continuous+1,2)
+                else memory.continuous=0 memory.walkOrigin=nil end
+                local walkDelta=memory.walkOrigin and root.Position-memory.walkOrigin
+                if memory.continuous>=2 and walkDelta and Vector3.new(walkDelta.X,0,walkDelta.Z).Magnitude>=.45 then
+                    memory.awakened=true reason="locomotion-confirmed"
+                end
+                -- Generic round NPCs still need sustained replicated motion;
+                -- this keeps unrelated humanoid rigs and lobby scenery hidden.
+                local replicated=plausible and (explicit or (not root.Anchored and movingHumanoid))
+                if replicated then
+                    if (memory.replicated or 0)==0 then memory.replicatedOrigin=memory.position memory.replicatedTravel=0 end
+                    memory.replicated=math.min((memory.replicated or 0)+1,3)
+                    memory.replicatedTravel=(memory.replicatedTravel or 0)+horizontal
+                else memory.replicated=0 memory.replicatedOrigin=nil memory.replicatedTravel=0 end
+                local net=memory.replicatedOrigin and root.Position-memory.replicatedOrigin
+                local netTravel=net and Vector3.new(net.X,0,net.Z).Magnitude or 0
+                if memory.replicated>=2 and netTravel>=.65 and netTravel>=memory.replicatedTravel*.5 then
+                    memory.awakened=true reason="replicated-locomotion-confirmed"
+                end
+            elseif dt>.7 then
+                memory.continuous,memory.replicated=0,0
             end
-            -- Server-driven NPCs can walk via replicated transforms while
-            -- velocity and MoveDirection remain zero (including anchored
-            -- scripted rigs). Require an extra position sample for that path.
-            local replicated=plausible and (explicit or not root.Anchored and movingHumanoid)
-            if replicated then
-                if (memory.replicated or 0)==0 then memory.replicatedOrigin=memory.position memory.replicatedTravel=0 end
-                memory.replicated=math.min((memory.replicated or 0)+1,3)
-                memory.replicatedTravel=(memory.replicatedTravel or 0)+horizontal
-            else memory.replicated=0 memory.replicatedOrigin=nil memory.replicatedTravel=0 end
-            local net=memory.replicatedOrigin and root.Position-memory.replicatedOrigin
-            local netTravel=net and Vector3.new(net.X,0,net.Z).Magnitude or 0
-            if memory.replicated>=3 and netTravel>=1 and netTravel>=memory.replicatedTravel*.55 then
-                memory.awakened=true reason="replicated-locomotion-confirmed"
-            end
-        elseif dt>.7 then
-            memory.continuous,memory.replicated=0,0
         end
     end
     memory.position,memory.at=root.Position,now
