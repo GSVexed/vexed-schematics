@@ -1,0 +1,53 @@
+local Parry=assert(loadstring(PARRY))()
+local passed,failed,checks=0,0,0
+local function expect(ok,why) checks+=1 assert(ok,why) end
+local function test(name,fn)
+    local ok,err=pcall(fn)
+    if ok then passed+=1 print("PASS "..name) else failed+=1 print("FAIL "..name..": "..tostring(err)) end
+end
+local function decide(overrides)
+    local s={attacking=true,stunned=false,distance=5.5,height=0,facingDot=.9,closing=0,
+        attackAge=.08,attackProgress=.1,ping=.05,jitter=.005,confidence=.9}
+    for k,v in pairs(overrides or {}) do s[k]=v end
+    return Parry.decide(s)
+end
+test("close committed swing fires",function()
+    local ok,reason,w=decide({distance=5.2,closing=0})
+    expect(ok and reason=="inside-melee-reach" and w.lead>=.10,"close threat missed")
+end)
+test("distant early swing does not panic",function()
+    local ok,reason=decide({distance=10.5,closing=4,attackAge=.03})
+    expect(not ok and (reason=="impact-not-imminent" or reason=="outside-predicted-reach"),"far attack fired too early")
+end)
+test("fast lunge predicts imminent impact",function()
+    local ok,reason,w=decide({distance=9,closing=18,attackAge=.10,ping=.055,jitter=.01,confidence=.95})
+    expect(ok and reason=="predicted-impact" and w.impact<=w.lead,"lunge was not predicted")
+end)
+test("player separation cancels speculative parry",function()
+    local ok,reason=decide({distance=7,closing=-4})
+    expect(not ok and reason=="threat-separating","retreating threat triggered")
+end)
+test("rear-facing animation is rejected",function()
+    local ok,reason=decide({distance=5.8,facingDot=-.2})
+    expect(not ok and reason=="attack-facing-away","rear swing triggered")
+end)
+test("high ping widens lead but remains bounded",function()
+    local ok,_,w=decide({distance=9.4,closing=12,ping=.32,jitter=.10,confidence=.7})
+    expect(ok and w.lead<=.34 and w.lead>=.30,"high-ping budget not bounded")
+end)
+test("late recovery cannot retrigger at range",function()
+    local ok,reason=decide({distance=7.4,closing=8,attackAge=.72,attackProgress=.94})
+    expect(not ok and (reason=="attack-too-late" or reason=="attack-recovery-phase"),"recovery tail retriggered")
+end)
+test("inside reach still has bounded late tolerance",function()
+    local ok=decide({distance=5.3,closing=0,attackAge=.68,attackProgress=.75})
+    expect(ok,"late close contact lost protection")
+    local later=decide({distance=5.3,closing=0,attackAge=.9,attackProgress=.95})
+    expect(not later,"stale close animation remained actionable")
+end)
+test("invalid telemetry fails closed",function()
+    local ok,reason=decide({distance=0/0})
+    expect(not ok and reason=="invalid-threat-data","nonfinite threat data accepted")
+end)
+print(string.format("VD_RC49_PARRY=%s cases_passed=%d cases_failed=%d assertions=%d",failed==0 and "PASS" or "FAIL",passed,failed,checks))
+if failed>0 then error("rc49 parry regression failures",0) end
