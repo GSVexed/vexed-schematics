@@ -91,11 +91,6 @@ local function zombieAwake(entry,now)
         -- transform samples was the rc49 false-negative path seen live.
         if physical>=.35 or directed>=.06 then
             memory.awakened=true reason="live-motion-signal"
-        -- Explicit zombie identity is authoritative unless the game has
-        -- replicated a dormant/dead state. Some live waves expose no separate
-        -- awake flag at all, so keep only a short spawn grace.
-        elseif explicit and now-(memory.firstSeen or now)>=.35 then
-            memory.awakened=true reason="explicit-live-fallback"
         else
             local dt=now-memory.at
             if dt>=.12 and dt<=.7 then
@@ -114,9 +109,11 @@ local function zombieAwake(entry,now)
                 if memory.continuous>=2 and walkDelta and Vector3.new(walkDelta.X,0,walkDelta.Z).Magnitude>=.45 then
                     memory.awakened=true reason="locomotion-confirmed"
                 end
-                -- Generic round NPCs still need sustained replicated motion;
-                -- this keeps unrelated humanoid rigs and lobby scenery hidden.
-                local replicated=plausible and (explicit or (not root.Anchored and movingHumanoid))
+                -- The live wave rigs can be anchored and driven by replicated
+                -- CFrame changes with no explicit Zombie flag. Accept sustained,
+                -- directional displacement even for anchored generic NPCs; the
+                -- net-travel ratio below still rejects in-place bobbing.
+                local replicated=plausible
                 if replicated then
                     if (memory.replicated or 0)==0 then memory.replicatedOrigin=memory.position memory.replicatedTravel=0 end
                     memory.replicated=math.min((memory.replicated or 0)+1,3)
