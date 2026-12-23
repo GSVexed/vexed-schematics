@@ -16,6 +16,7 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # rc50 source gate
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Build pinned official Luau
