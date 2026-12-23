@@ -13,7 +13,7 @@ permissions:
   contents: write
 concurrency:
   group: vd-rc49-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   validate-and-publish:
     if: github.repository == 'GSVexed/vexed-schematics'
@@ -79,7 +79,7 @@ jobs:
           python3 roblox-tools/violence-district-hub/tests/rc49_parry.py             --luau "$RUNNER_TEMP/luau/build/release/luau"
           python3 roblox-tools/violence-district-hub/tests/rc49_integration.py             --luau "$RUNNER_TEMP/luau/build/release/luau"
           python3 roblox-tools/violence-district-hub/build.py --check --bootstrap-ref "$(python3 -c "import json;print(json.load(open('roblox-tools/violence-district-rc49-release.json'))['hubCommit'])")"
-          git diff --check 2727d5cd4fbad9d35909b5ab7dd94d9f3e21fce5
+          git diff --check
       - name: Push validated release and publish
         shell: bash
         env:
