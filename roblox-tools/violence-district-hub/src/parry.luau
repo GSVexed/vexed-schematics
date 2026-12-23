@@ -1,38 +1,68 @@
 -- Item-aware defensive helper. Uses observed attack playback, relative motion and local RTT only.
--- rc49: impact-window timing with strict lifecycle cancellation and bounded cooldown recovery.
+-- rc50: broad live cue recognition, impact-window timing and fast recovery.
 local Parry={}
 local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function flat(v) return Vector3.new(v.X,0,v.Z) end
 local function vector(v) return typeof(v)=="Vector3" and finite(v.X) and finite(v.Y) and finite(v.Z) end
+local function normalize(value)
+    return type(value)=="string" and value:lower():gsub("[^%w]","") or ""
+end
 local attackIds={["101636125032002"]=true,["77081789642514"]=true,["100014992013740"]=true,["136820376940910"]=true}
-local attackNames={attack=true,basicattack=true,swing=true,lunge=true,slash=true,stab=true,strike=true,melee=true,lightattack=true,heavyattack=true}
-local function normalizedAttackName(value)
-    local name=type(value)=="string" and value:lower():gsub("[%s_%-]","") or ""
-    return attackNames[name]==true or name:match("^attack%d*$")~=nil or name:match("^basicattack%d*$")~=nil
+local attackWords={"basicattack","lightattack","heavyattack","primaryattack","weaponattack","attack","swing","lunge","slash","stab",
+    "strike","melee","thrust","cleave","smash","chop","swipe","bite","claw","punch","m1"}
+local nonAttackWords={"idle","walk","run","sprint","jog","jump","fall","land","vault","climb","crouch","carry","pickup","grab",
+    "hook","stun","recover","intro","spawn","equip","unequip","emote","taunt","inspect","break","destroy","repair","heal"}
+local function containsAny(name,words)
+    for _,word in ipairs(words) do if name:find(word,1,true) then return true end end
+    return false
+end
+local function actionPriority(track)
+    local ok,name=pcall(function() return track.Priority and track.Priority.Name end)
+    if ok and type(name)=="string" and name:lower():find("action",1,true) then return true end
+    local vok,value=pcall(function() return track.Priority and track.Priority.Value end)
+    return vok and finite(value) and value>=2
+end
+function Parry.classify(track)
+    if not track then return nil end
+    local animation=track.Animation
+    local id=animation and type(animation.AnimationId)=="string" and animation.AnimationId:match("(%d+)$") or nil
+    local name=normalize((animation and animation.Name or "").." "..(track.Name or ""))
+    if id and attackIds[id] then return "known-id",1,id,name end
+    if containsAny(name,attackWords) or name:match("^attack%d*$") or name:match("^basicattack%d*$") then
+        return "named-attack",.92,id,name
+    end
+    if containsAny(name,nonAttackWords) then return nil end
+    local length=finite(track.Length) and math.max(0,track.Length) or 0
+    local durationOk=length==0 or length>=.12 and length<=3.2
+    if track.Looped~=true and durationOk and actionPriority(track) then
+        return "action-fallback",.62,id,name
+    end
+    return nil
 end
 function Parry.cooldown(value)
     return type(value)=="number" and value==value and value>=0 and value<=600 and value or nil
 end
-function Parry.cue(character)
+function Parry.cue(character,distance)
     local humanoid=character and character:FindFirstChildOfClass("Humanoid")
     local animator=humanoid and humanoid:FindFirstChildOfClass("Animator")
     local best={attacking=false,stunned=character and character:GetAttribute("IsStunned")==true or false}
     if not animator then return best end
     local ok,tracks=pcall(animator.GetPlayingAnimationTracks,animator)
     if not ok or type(tracks)~="table" then return best end
+    local bestRank=-math.huge
     for _,track in ipairs(tracks) do
-        local animation=track.Animation
-        local id=animation and type(animation.AnimationId)=="string" and animation.AnimationId:match("(%d+)$") or nil
-        local named=normalizedAttackName(animation and animation.Name)
-        local active=(id and attackIds[id]) or named
+        local kind,confidence,id,name=Parry.classify(track)
         local speed=finite(track.Speed) and track.Speed or 1
         local weight=finite(track.WeightCurrent) and track.WeightCurrent or 1
-        if active and track.IsPlaying~=false and speed>0 and weight>.05 then
+        local nearbyFallback=kind~="action-fallback" or not finite(distance) or distance<=12
+        if kind and nearbyFallback and track.IsPlaying~=false and speed>0 and weight>.05 then
             local time=finite(track.TimePosition) and math.max(0,track.TimePosition) or 0
             local age=time/math.max(speed,.1)
-            if not best.attacking or age<(best.age or math.huge) then
-                best={attacking=true,stunned=best.stunned,id=id or (animation and animation.Name) or "named",
-                    track=track,animator=animator,time=time,speed=speed,
+            local rank=confidence*10-math.min(age,2)*.08+math.min(weight,1)*.05
+            if rank>bestRank then
+                bestRank=rank
+                best={attacking=true,stunned=best.stunned,id=id or name or kind,kind=kind,confidence=confidence,name=name,
+                    track=track,animator=animator,time=time,speed=speed,weight=weight,
                     length=finite(track.Length) and math.max(0,track.Length) or 0,age=age}
             end
         end
@@ -45,32 +75,39 @@ function Parry.decide(s)
     for _,key in ipairs({"distance","height","facingDot","closing","attackAge"}) do
         if not finite(s[key]) then return false,"invalid-threat-data" end
     end
-    if s.distance<0 or s.distance>24 or math.abs(s.height)>3.5 then return false,"outside-geometry" end
+    if s.distance<0 or s.distance>28 or math.abs(s.height)>4.5 then return false,"outside-geometry" end
     local ping=finite(s.ping) and math.clamp(s.ping,.015,.45) or .06
-    local jitter=finite(s.jitter) and math.clamp(s.jitter,0,.12) or 0
-    local confidence=finite(s.confidence) and math.clamp(s.confidence,0,1) or .4
-    local facingFloor=s.distance<=5.25 and .08 or s.distance<=7 and .22 or .38
+    local jitter=finite(s.jitter) and math.clamp(s.jitter,0,.14) or 0
+    local confidence=finite(s.confidence) and math.clamp(s.confidence,0,1) or .45
+    local cueConfidence=finite(s.cueConfidence) and math.clamp(s.cueConfidence,0,1) or .8
+    local fallback=s.kind=="action-fallback"
+    local facingFloor=s.distance<=4.5 and -.35 or s.distance<=7.5 and -.05 or s.distance<=10 and .08 or .20
     if s.facingDot<facingFloor then return false,"attack-facing-away" end
-    if s.closing< -2.5 and s.distance>5.5 then return false,"threat-separating" end
-    local lead=math.clamp(.075+ping*1.30+jitter*1.75+(1-confidence)*.025,.10,.34)
-    local baseReach=7
+    if s.closing< -7 and s.distance>9 then return false,"threat-separating" end
+    local lead=math.clamp(.11+ping*1.55+jitter*2.0+(1-confidence)*.045+(1-cueConfidence)*.035,.18,.48)
+    local baseReach=fallback and 7.35 or 8.4
     local gap=math.max(0,s.distance-baseReach)
-    local impact=gap<=0 and 0 or (s.closing>.35 and gap/s.closing or math.huge)
-    local maxAge=.48+math.min(ping,.10)+(s.distance<=5.5 and .08 or 0)
-    if s.attackAge>maxAge and not (gap<=0 and s.attackAge<=.72) then return false,"attack-too-late" end
-    if finite(s.attackProgress) and s.attackProgress>.90 and gap>.15 then return false,"attack-recovery-phase" end
+    local impact=gap<=0 and 0 or (s.closing>.2 and gap/s.closing or math.huge)
+    local progress=finite(s.attackProgress) and s.attackProgress or nil
+    if progress and progress>.96 then return false,"attack-recovery-phase" end
+    local maxAge=fallback and 1.05 or 1.45
+    if not progress and s.attackAge>maxAge then return false,"attack-too-late" end
+    local armAt=math.max(.018,(fallback and .055 or .035)-ping*.12)
+    if s.attackAge<armAt and s.distance>4.25 and s.closing<10 then
+        return false,"windup-not-armed",{lead=lead,impact=impact,gap=gap}
+    end
     if gap>0 and impact>lead then return false,"impact-not-imminent",{lead=lead,impact=impact,gap=gap} end
-    local projectedReach=baseReach+math.max(s.closing,0)*lead+.35
+    local projectedReach=baseReach+math.max(s.closing,0)*lead+(fallback and .4 or .8)
     if s.distance>projectedReach then return false,"outside-predicted-reach",{lead=lead,impact=impact,gap=gap,reach=projectedReach} end
-    local urgency=impact*10+s.distance*.025+s.attackAge*.02
+    local urgency=(impact==math.huge and 1 or impact)*10+s.distance*.02+(1-cueConfidence)*.35
     return true,gap<=0 and "inside-melee-reach" or "predicted-impact",
-        {lead=lead,impact=impact,gap=gap,reach=projectedReach,urgency=urgency,facingFloor=facingFloor}
+        {lead=lead,impact=impact,gap=gap,reach=projectedReach,urgency=urgency,facingFloor=facingFloor,armAt=armAt}
 end
 function Parry.mount(hub)
     local S,scope=hub.S,hub.scope:child()
     local self={next=0,motion={history=setmetatable({},{__mode="k"})},controllers=setmetatable({},{__mode="k"}),
-        attempts=setmetatable({},{__mode="k"}),actorScopes=setmetatable({},{__mode="k"}),
-        stats={attempts=0,results=0,success=0,damage=0,cancelled=0,invalidCooldowns=0,predicted=0},
+        attempts=setmetatable({},{__mode="k"}),actorScopes=setmetatable({},{__mode="k"}),cueSeen=setmetatable({},{__mode="k"}),
+        stats={attempts=0,results=0,success=0,damage=0,cancelled=0,invalidCooldowns=0,predicted=0,fallbackCues=0},
         itemStates=setmetatable({},{__mode="k"}),ping=.06,rawPing=.06,pingJitter=0,nextPing=0,nextPlayers=0}
     local busy={"isVaulting","isSliding","isDroppingPallet","isRepairing","isHealing","isUnhooking","isExiting","vaultYield","interactYield"}
     local blockedStates={"Trapped","Rooted","Immobile","IsStunned","IsCarried","IsHooked","Dying","Aiming"}
@@ -138,7 +175,10 @@ function Parry.mount(hub)
             end
             hub:record("parry.server-result",{success=success,cooldown=duration,validCooldown=duration~=nil,
                 permanent=permanent,reset=reset,pending=correlated,unknownUntil=self.unknownUntil},true)
-            if correlated then pending.result=success pending.resultAt=now end
+            if correlated then
+                pending.result=success pending.resultAt=now
+                self:finish("server-result")
+            end
         end)
     end
     function self:finish(reason)
@@ -148,6 +188,7 @@ function Parry.mount(hub)
         local lands=same and (character:GetAttribute("ParryLands") or 0)>a.lands or false
         local damage=hum and hum.Health<a.health or false
         if damage then self.stats.damage+=1 end
+        if a.track and not a.dispatched then self.attempts[a.track]=nil end
         if reason=="safety-cancelled" or reason=="native-start-cancelled" or reason=="native-readiness-changed" then self.stats.cancelled+=1 end
         hub:record("parry.outcome",{reason=reason,serverSuccess=a.result,lands=lands,damage=damage,
             damagePrevented="unverified-counterfactual",elapsed=os.clock()-a.at,
@@ -164,7 +205,7 @@ function Parry.mount(hub)
         if not animator or self.actorScopes[animator] then return end
         local observer=scope:child() self.actorScopes[animator]=observer
         observer:connect(animator.AnimationPlayed,function(track)
-            self.attempts[track]=nil
+            self.attempts[track]=nil self.cueSeen[track]=nil
         end)
     end
     function self:samplePing(now)
@@ -194,9 +235,15 @@ function Parry.mount(hub)
                     local delta=root.Position-enemyRoot.Position
                     local distance=delta.Magnitude
                     if distance<=24 and distance>.01 then
-                        local cue=Parry.cue(enemyCharacter)
+                        local cue=Parry.cue(enemyCharacter,distance)
                         if cue.attacking and not cue.stunned and cue.track then
                             self:watchAnimator(cue.animator)
+                            if not self.cueSeen[cue.track] then
+                                self.cueSeen[cue.track]=true
+                                if cue.kind=="action-fallback" then self.stats.fallbackCues+=1 end
+                                hub:record("parry.cue-observed",{cue=cue.id,kind=cue.kind,name=cue.name,
+                                    confidence=cue.confidence,length=cue.length,distance=distance},false)
+                            end
                             local previous=self.attempts[cue.track]
                             if previous and (cue.time+.005<(previous.time or cue.time) or now-(previous.at or now)>2.2) then
                                 self.attempts[cue.track]=nil previous=nil
@@ -214,7 +261,8 @@ function Parry.mount(hub)
                                         local progress=cue.length>0 and cue.time/cue.length or nil
                                         local ok,reason,window=Parry.decide({attacking=true,stunned=false,distance=distance,height=delta.Y,
                                             facingDot=facing,closing=relativeClosing,attackAge=cue.age or cue.time/math.max(cue.speed,.1),
-                                            attackProgress=progress,ping=self.ping,jitter=self.pingJitter,confidence=state.confidence})
+                                            attackProgress=progress,ping=self.ping,jitter=self.pingJitter,confidence=state.confidence,
+                                            cueConfidence=cue.confidence,kind=cue.kind})
                                         if ok then
                                             self.rayParams=self.rayParams or RaycastParams.new()
                                             local params=self.rayParams
@@ -244,7 +292,7 @@ function Parry.mount(hub)
     end
     function self:step(now)
         if now<self.next then return end
-        self.next=now+(hub.cfg.assist.parry and self.tool and 1/60 or .2)
+        self.next=now+(hub.cfg.assist.parry and 1/60 or .2)
         local tool=item()
         if tool~=self.tool then
             self:finish("item-changed")
@@ -264,7 +312,7 @@ function Parry.mount(hub)
                 self:finish("character-or-item-changed")
             elseif not self:inputSafe(self.pending.character,tool) then
                 self:finish("safety-cancelled")
-            elseif now-self.pending.at>(self.pending.nativeRunning and 6 or 1.5) then
+            elseif now-self.pending.at>(self.pending.nativeRunning and 2.5 or 1.5) then
                 if self.pending.result==nil then
                     local controller=self.controllers[tool]
                     self.unknownUntil=math.max(self.unknownUntil or 0,now+(controller and 1.25 or 8))
@@ -278,7 +326,16 @@ function Parry.mount(hub)
         if not hub:roundActive() or hub.cfg.menuVisible or hub.inputBlocked or S.Input:GetFocusedTextBox() or not hub:isFocused() then blocked("input-or-round-blocked") return end
         if self.pending or self.locked or now<(self.nextReady or 0) then blocked("cooldown-or-resolving") return end
         local controller=self.controllers[tool]
-        if (self.unknownUntil or 0)>now then blocked("cooldown-uncertain",{remaining=self.unknownUntil-now}) return
+        if (self.unknownUntil or 0)>now then
+            local recovered=false
+            if controller and self.nativeCanUse then
+                local ok,ready=pcall(self.nativeCanUse,controller)
+                if ok and ready then
+                    self.unknownUntil=0 recovered=true
+                    hub:record("parry.cooldown-recovery",{route="native-ready-early"},false)
+                end
+            end
+            if not recovered then blocked("cooldown-uncertain",{remaining=self.unknownUntil-now}) return end
         elseif (self.unknownUntil or 0)>0 then
             self.unknownUntil=0
             hub:record("parry.cooldown-recovery",{route=controller and "native-controller" or "fallback-timeout"},false)
@@ -300,13 +357,12 @@ function Parry.mount(hub)
         self:samplePing(now)
         local enemy,rejected=self:findThreat(root,character,now)
         if not enemy then blocked(rejected or "no-imminent-threat") return end
-        self.attempts[enemy.cue.track]={at=now,time=enemy.cue.time,character=enemy.character}
-        local owner={kind="parry",untilAt=now+1.5}
+        self.attempts[enemy.cue.track]={at=now,time=enemy.cue.time,character=enemy.character,provisional=true}
+        local owner={kind="parry",untilAt=now+1.8}
         hub.actionOwner=owner
         self.pending={at=now,character=character,humanoid=hum,tool=tool,health=hum.Health,
-            lands=character:GetAttribute("ParryLands") or 0,owner=owner,target=enemy.character,
+            lands=character:GetAttribute("ParryLands") or 0,owner=owner,target=enemy.character,track=enemy.cue.track,
             impact=enemy.window.impact,lead=enemy.window.lead,threatScore=enemy.score}
-        self.nextReady=math.max(self.nextReady or 0,now+1.25)
         local ok,result
         if controller and self.nativeParry then
             local attempt=self.pending
@@ -321,6 +377,7 @@ function Parry.mount(hub)
                     if self.pending==attempt then self:finish("native-readiness-changed") end
                     return
                 end
+                attempt.dispatched=true
                 local good,err=pcall(self.nativeParry,controller)
                 attempt.nativeRunning=false
                 if not good then
@@ -333,13 +390,18 @@ function Parry.mount(hub)
             if not self:inputSafe(character,tool) then self:finish("native-start-cancelled") blocked("input-unavailable") return end
             local key=hub.player:GetAttribute("kb_item") or "MouseButton2"
             ok,result=pcall(hub.assist.pulse,hub.assist,key,"parry")
+            if ok and result and self.pending then self.pending.dispatched=true end
         end
-        if not ok or not result then self:finish("input-unavailable") blocked("input-unavailable") return end
+        if not ok or not result then
+            self.attempts[enemy.cue.track]=nil
+            self:finish("input-unavailable") blocked("input-unavailable") return
+        end
         self.stats.attempts+=1 self.stats.predicted+=enemy.reason=="predicted-impact" and 1 or 0
         hub:record("parry.attempt",{cue=enemy.cue.id,time=enemy.cue.time,age=enemy.cue.age,distance=enemy.distance,
             closing=enemy.closing,facing=enemy.facing,ping=self.ping,jitter=self.pingJitter,
             impact=enemy.window.impact,lead=enemy.window.lead,reach=enemy.window.reach,score=enemy.score,
-            decision=enemy.reason,route=controller and "native-controller" or "native-item-input"},true)
+            decision=enemy.reason,cueKind=enemy.cue.kind,cueConfidence=enemy.cue.confidence,
+            route=controller and "native-controller" or "native-item-input"},true)
     end
     scope:connect(hub.player.CharacterRemoving,function()
         self:finish("character-removing") self.tool=nil
