@@ -1,0 +1,33 @@
+name: VD rc49 auto-parry polish candidate
+on:
+  push:
+    branches: ['vd-rc48-parry-polish-20261223']
+    paths:
+      - 'roblox-tools/violence-district-hub/src/parry.luau'
+      - 'roblox-tools/violence-district-hub/tests/rc49_parry.*'
+      - '.github/workflows/validate-vd-rc49-parry.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Build pinned official Luau
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/luau"
+          git -C "$RUNNER_TEMP/luau" remote add origin https://github.com/luau-lang/luau.git
+          git -C "$RUNNER_TEMP/luau" fetch --depth 1 origin 97b2f4bf9cd935bed666f3e643a3b749b4d22f38
+          git -C "$RUNNER_TEMP/luau" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/luau" -j4 config=release luau luau-compile >/dev/null
+      - name: Compile and run parry regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/luau/build/release/luau-compile" roblox-tools/violence-district-hub/src/parry.luau >/dev/null
+          python3 roblox-tools/violence-district-hub/tests/rc49_parry.py --luau "$RUNNER_TEMP/luau/build/release/luau"
+          git diff --check
